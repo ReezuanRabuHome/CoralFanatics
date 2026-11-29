@@ -99,6 +99,26 @@ The domain is **registered directly to the owner** (confirmed 29 Nov 2026). This
 - **Secure the account.** Auto-renew on, a renewal card that won't expire unnoticed, and a Vodien login email the owner controls long-term, with two-factor authentication enabled.
 - **Keep the developer separate.** If the developer ever needs access, use a separate login or delegated access rather than shared credentials.
 
+## Cloudflare switch checklist (account created 29 Nov 2026; developer has access)
+
+Before the switch:
+- [ ] Screenshot the **current nameservers** in Vodien (the rollback plan).
+- [ ] Check **DNSSEC is off** at Vodien. If it's on, switching nameservers makes the domain stop resolving.
+- [ ] Add the domain in Cloudflare (Free plan) and **compare records** against the table above. Quick scan often misses SRV, `_domainkey`, `_acme-challenge`, `_cpanel-dcv-test-record` and `_dmarc`, which must then be added by hand.
+- [ ] All records **DNS only (grey cloud)**. Delete `localhost`.
+- [ ] Do **not** enable Cloudflare Email Routing, which would replace the MX records.
+
+Switch:
+- [ ] Vodien → domain → nameservers → custom → the two Cloudflare nameservers.
+- [ ] Cloudflare → "Check nameservers"; wait for the **Active** status.
+
+After activation:
+- [ ] Email received (send a test from Gmail), email sent (reply), webmail opens.
+- [ ] Turn on DMARC Management in Cloudflare (it adds its report address to `_dmarc`).
+- [ ] Optional: enable DNSSEC in Cloudflare and add the DS record at Vodien.
+
+Rollback: put the screenshotted Vodien nameservers back.
+
 ## Steps (zero-downtime switch)
 1. Shop owner creates a Cloudflare account with the shop's email.
 2. Add `coralfanatics.com.sg` to Cloudflare (Free plan). Compare the imported records with the table above. Add anything missing, especially the SPF, DKIM, SRV and DCV records. Delete `localhost`.
