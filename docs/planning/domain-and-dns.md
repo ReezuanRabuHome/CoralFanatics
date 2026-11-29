@@ -102,7 +102,7 @@ The domain is **registered directly to the owner** (confirmed 29 Nov 2026). This
 ## Cloudflare switch checklist (account created 29 Nov 2026; developer has access)
 
 Before the switch:
-- [ ] Screenshot the **current nameservers** in Vodien (the rollback plan).
+- [x] Screenshot the **current nameservers** in Vodien (the rollback plan). *Recorded 29 Nov 2026: `ns1.vodien.com`, `ns2.vodien.com`.*
 - [ ] Check **DNSSEC is off** at Vodien. If it's on, switching nameservers makes the domain stop resolving.
 - [x] Add the domain in Cloudflare (Free plan) and **compare records** against the table above. Quick scan often misses SRV, `_domainkey`, `_acme-challenge`, `_cpanel-dcv-test-record` and `_dmarc`, which must then be added by hand.
 - [x] All records **DNS only (grey cloud)**. Delete `localhost`. *(Verified 29 Nov 2026: 28 records = 11 A, 1 CNAME, 1 MX, 5 SRV, 9 TXT incl. `_dmarc`; matches the Vodien zone.)*
@@ -117,7 +117,7 @@ After activation:
 - [ ] Turn on DMARC Management in Cloudflare (it adds its report address to `_dmarc`).
 - [ ] Optional: enable DNSSEC in Cloudflare and add the DS record at Vodien.
 
-Rollback: put the screenshotted Vodien nameservers back.
+Rollback: set the nameservers back to `ns1.vodien.com` and `ns2.vodien.com`.
 
 ## Steps (zero-downtime switch)
 1. Shop owner creates a Cloudflare account with the shop's email.
