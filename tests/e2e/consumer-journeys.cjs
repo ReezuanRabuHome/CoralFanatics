@@ -138,8 +138,20 @@ function expect(cond, msg) {
     expect(await d.getByText("Lime Acropora").first().isVisible(), "specimen ID search failed");
   });
 
-  await check("Homepage shelf scrolls with arrow buttons", async () => {
+  await check("Homepage gallery slides sideways as you scroll (desktop)", async () => {
     await d.goto(BASE + "/", { waitUntil: "load" });
+    const gallery = d.locator("section.gallery");
+    await gallery.scrollIntoViewIfNeeded();
+    const box = await gallery.boundingBox();
+    const startX = await d.locator(".gallery-track").evaluate((el) => el.getBoundingClientRect().left);
+    await d.mouse.wheel(0, Math.min(1200, box.height / 2));
+    await d.waitForTimeout(600);
+    const endX = await d.locator(".gallery-track").evaluate((el) => el.getBoundingClientRect().left);
+    expect(endX < startX - 50, `track did not move (${startX} → ${endX})`);
+  });
+
+  await check("Shelf arrows scroll on product pages", async () => {
+    await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
     const fwd = d.getByRole("button", { name: "Scroll forward" }).first();
     await fwd.scrollIntoViewIfNeeded();
     expect(!(await fwd.isDisabled()), "forward arrow disabled at start");

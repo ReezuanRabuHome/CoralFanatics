@@ -9,6 +9,7 @@ import { BuyBox } from "@/components/store/BuyBox";
 import { DetailTabs, Gallery } from "@/components/store/pdp";
 import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
 import { SubNav } from "@/components/store/SubNav";
+import { WordsIn } from "@/components/motion/Text";
 import { fulfilment, policies } from "@/config/placeholders";
 
 export const sectionMeta: Record<Product["section"], { title: string; blurb: string; crumb: string }> = {
@@ -32,8 +33,8 @@ export function ProductListingPage({ section }: { section: Product["section"] })
     <div className="bg-mist">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-8 lg:mb-10">
-          <h1 className="t-section">{meta.title}</h1>
-          <p className="t-sub mt-3 max-w-[46ch] text-ink-2">{meta.blurb}</p>
+          <h1 className="t-section"><WordsIn text={meta.title} /></h1>
+          <p className="t-sub hero-line mt-3 max-w-[46ch] text-ink-2" style={{ "--i": 2 } as React.CSSProperties}>{meta.blurb}</p>
         </header>
         <div className="mb-6 border-b border-hairline">
           <SubNav current={sectionHref[section]} items={siblings[section].map((s) => ({ label: sectionMeta[s].crumb, href: sectionHref[s] }))} />
@@ -83,7 +84,7 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
           </div>
           <div className="lg:col-span-5 lg:pt-4">
             {p.brand && <p className="mb-2 text-[15px] text-ink-2">{p.brand}</p>}
-            <h1 className="t-title">{p.name}</h1>
+            <h1 className="t-title"><WordsIn text={p.name} /></h1>
             {p.scientificName && <p className="mt-2 text-[17px] text-ink-2 italic">{p.scientificName}</p>}
             {p.highlights && <p className="mt-4 text-[17px] text-ink-2">{p.highlights.join(". ")}.</p>}
             <div className="mt-8"><BuyBox p={p} /></div>

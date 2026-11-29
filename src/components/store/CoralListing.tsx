@@ -109,7 +109,7 @@ export function CoralListing({ items }: { items: Specimen[] }) {
         </div>
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-          {results.map((s) => <li key={s.code}><SpecimenCard s={s} className="h-full" /></li>)}
+          {results.map((s, i) => <li key={s.code} className="card-in" style={{ "--i": i } as React.CSSProperties}><SpecimenCard s={s} className="h-full" /></li>)}
         </ul>
       )}
 

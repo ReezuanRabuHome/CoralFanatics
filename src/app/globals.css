@@ -301,6 +301,134 @@ html {
   }
 }
 
+/* ───────── Scroll-linked set pieces (progress in --p from src/lib/motion.ts) ───────── */
+
+/* Word masks for headline motion */
+.word-mask {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
+}
+.word {
+  display: inline-block;
+}
+
+/* Hero: framed photo expands to full-bleed (HeroExpand.tsx) */
+.hero-expand {
+  --side: 5%;
+  --top: 58%;
+}
+@media (min-width: 768px) {
+  .hero-expand {
+    --side: 15%;
+  }
+}
+.hero-clip {
+  --q: calc(1 - var(--p, 0));
+  clip-path: inset(
+    calc(var(--q) * var(--top)) calc(var(--q) * var(--side)) calc(var(--q) * 5%) calc(var(--q) * var(--side)) round calc(var(--q) * 28px)
+  );
+}
+.hero-zoom {
+  transform: scale(calc(1.18 - var(--p, 0) * 0.18));
+}
+.hero-copy {
+  transform: translateY(calc(var(--p, 0) * -22vh));
+  opacity: calc(1 - var(--p, 0) * 2.6);
+}
+.hero-caption {
+  opacity: calc((var(--p, 0) - 0.72) * 4);
+  transform: translateY(calc((1 - var(--p, 0)) * 40px));
+}
+.hero-scrim {
+  opacity: calc((var(--p, 0) - 0.5) * 2);
+}
+.hero-cue {
+  opacity: calc(1 - var(--p, 0) * 10);
+}
+.hero-expand:not([data-late="true"]) .hero-caption,
+.hero-expand[data-late="true"] .hero-copy {
+  pointer-events: none;
+}
+
+/* Statement: words fill from faint to solid (Statement.tsx) */
+.fill-word {
+  opacity: calc(0.14 + clamp(0, var(--p, 1) * var(--n) * 1.3 - var(--i), 1) * 0.86);
+}
+
+/* Horizontal gallery (HorizontalGallery.tsx) */
+.gallery-track {
+  transform: translateX(calc(var(--p, 0) * var(--dist, 0px) * -1));
+}
+.gallery-progress {
+  transform: scaleX(var(--p, 0));
+}
+
+/* Depth: content drifts slower than the page (Parallax.tsx) */
+.parallax-inner {
+  transform: translateY(calc((var(--p, 0.5) - 0.5) * var(--amt, 10) * -1%)) scale(calc(1 + var(--amt, 10) * 0.011));
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Page-load headline: words rise in sequence */
+  .words-in .word {
+    animation: word-up 1000ms var(--ease-reef-slow) both;
+    animation-delay: calc(var(--d, 0ms) + var(--i) * 70ms);
+  }
+  @keyframes word-up {
+    from {
+      transform: translateY(108%);
+    }
+  }
+  /* In-view headline: words rise when scrolled into view */
+  .reveal-words .word {
+    transform: translateY(108%);
+    transition: transform 1000ms var(--ease-reef-slow);
+    transition-delay: calc(var(--i) * 55ms);
+  }
+  .reveal-words[data-shown="true"] .word {
+    transform: none;
+  }
+  /* Hero photo fades in on load */
+  .hero-fade {
+    animation: fade-in 1400ms var(--ease-reef) both;
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  /* Scroll cue: a light running down a thin line */
+  .hero-cue span {
+    animation: cue 1800ms var(--ease-reef) infinite;
+  }
+  @keyframes cue {
+    from {
+      transform: translateY(-100%);
+    }
+    to {
+      transform: translateY(200%);
+    }
+  }
+  /* Product grids cascade in, card by card */
+  .card-in {
+    animation: rise 700ms var(--ease-reef-slow) both;
+    animation-delay: calc(min(var(--i, 0), 11) * 60ms + 80ms);
+  }
+  /* Logo floats gently in the closing section */
+  .float-slow {
+    animation: float 5s ease-in-out infinite alternate;
+  }
+  @keyframes float {
+    to {
+      transform: translateY(-8px);
+    }
+  }
+}
+
 /* Image fade-in once loaded (Photo.tsx), so photos never pop in. */
 .img-fade {
   opacity: 0;

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { CoralListing } from "@/components/store/CoralListing";
 import { SubNav } from "@/components/store/SubNav";
+import { WordsIn } from "@/components/motion/Text";
 import { coralTypes, specimens, type CoralType } from "@/data/sample";
 
 export function generateStaticParams() {
@@ -25,8 +26,8 @@ export default async function CoralTypePage({ params }: { params: Promise<{ type
     <div className="bg-mist">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-8 lg:mb-10">
-          <h1 className="t-section">{meta.title}</h1>
-          <p className="t-sub mt-3 max-w-[46ch] text-ink-2">{meta.blurb}</p>
+          <h1 className="t-section"><WordsIn text={meta.title} /></h1>
+          <p className="t-sub hero-line mt-3 max-w-[46ch] text-ink-2" style={{ "--i": 2 } as React.CSSProperties}>{meta.blurb}</p>
         </header>
         <div className="mb-8 border-b border-hairline">
           <SubNav

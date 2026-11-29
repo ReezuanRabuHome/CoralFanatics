@@ -1,5 +1,21 @@
 # Deliverable 2 — Visual Design System
 
+> ## Revision 3 (29 Nov 2026): motion
+>
+> Owner feedback: "too dull, needs impact". Motion is now scroll-driven set pieces built on the real photography, not decoration. Progress is a CSS variable (`--p`) set once per animation frame by `src/lib/motion.ts`. Only transform, opacity and clip-path are animated, and it works in all browsers.
+>
+> | Piece | Behaviour |
+> |---|---|
+> | Hero (`HeroExpand`) | Pinned. The photo starts framed under the headline and expands to full-bleed while the headline drifts away. A caption for the exact piece fades in with a "View this piece" button |
+> | Statement | Pinned. Words fill from faint to solid with scroll |
+> | Headlines (`WordsIn`, `RevealText`) | Words rise from a mask, on load (titles) or when scrolled into view (sections) |
+> | Gallery (`HorizontalGallery`) | Desktop: pinned, cards slide sideways with scroll, plus a progress line. Mobile: swipeable shelf |
+> | Tiles (`Parallax`) | Photos drift slower than the page |
+> | Grids | Cards cascade in (60ms stagger) |
+> | Closing | Logo floats gently |
+>
+> `prefers-reduced-motion`: no pinning, no word motion, static layout (verified).
+
 > ## Revision 2 (26 Nov 2026): supersedes the sections below where they conflict
 >
 > **Why:** owner feedback on the first prototype was that it looked AI-generated and nothing like the Apple-level quality requested. The causes were decoration: gold uppercase labels on every section, badges/pills on every card, dashed placeholder boxes with icons and captions, bracketed `[TBC]` text, heavy navy throughout, and a repeated "headline left / link right" pattern.

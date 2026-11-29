@@ -25,8 +25,13 @@ export function Header() {
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
     const on = () => {
-      const hero = document.querySelector("[data-dark-hero]");
-      setDark(!!hero && hero.getBoundingClientRect().bottom > 48);
+      // Dark whenever a dark section (data-dark-hero / data-dark) sits under the bar.
+      const probe = 24;
+      const dark = Array.from(document.querySelectorAll("[data-dark-hero],[data-dark]")).some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top <= probe && r.bottom > probe && getComputedStyle(el).display !== "none";
+      });
+      setDark(dark);
     };
     on();
     window.addEventListener("scroll", on, { passive: true });

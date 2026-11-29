@@ -37,7 +37,7 @@ export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
         <p className="py-20 text-center text-ink-2">Nothing here at the moment. <Link href={base} className="link">See everything</Link></p>
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-          {items.map((p) => <li key={p.slug}><ProductCard p={p} className="h-full" /></li>)}
+          {items.map((p, i) => <li key={p.slug} className="card-in" style={{ "--i": i } as React.CSSProperties}><ProductCard p={p} className="h-full" /></li>)}
         </ul>
       )}
     </>

@@ -8,6 +8,7 @@ import { AddToBagButton } from "@/components/store/bag";
 import { CopyId, DetailTabs, Gallery } from "@/components/store/pdp";
 import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
 import { Shelf, SpecimenCard } from "@/components/store/cards";
+import { WordsIn } from "@/components/motion/Text";
 import { fulfilment, policies } from "@/config/placeholders";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
@@ -59,7 +60,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
 
           <div className="lg:col-span-5 lg:pt-4">
             {s.listedDaysAgo <= 1 && <p className="mb-2 text-[15px] font-medium text-coral-ink">New</p>}
-            <h1 className="t-title">{s.species}</h1>
+            <h1 className="t-title"><WordsIn text={s.species} /></h1>
             <p className="mt-2 text-[17px] text-ink-2 italic">{s.scientificName}</p>
             <div className="mt-2"><CopyId id={s.code} /></div>
 
