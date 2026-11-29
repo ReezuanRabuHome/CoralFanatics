@@ -55,6 +55,10 @@ To resolve:
 1. **Ask the owner:** do they send or receive any email ending in `@coralfanatics.com.sg`?
 2. **Ask Vodien support:** is there an active hosting/email product for `coralfanatics.com.sg`, and on which account?
 
+**Current understanding (29 Nov 2026, to be confirmed):** email at `@coralfanatics.com.sg` is in use, and the hosting plan is probably on a **different Vodien account**. Plan accordingly: keep every mail record exactly as listed. To confirm cheaply:
+- Send a test email to the owner's `@coralfanatics.com.sg` address and check it arrives without bouncing.
+- Find out **whose Vodien account** holds the hosting/email plan. If it belongs to someone outside the shop (e.g. a past web designer), move it to the owner's account, because the shop must control its own email (brief §9).
+
 | Answer | What we do |
 |---|---|
 | Email is used and hosting exists (another account) | Keep all mail records as planned; the hosting renewal stays a separate existing cost |
