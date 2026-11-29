@@ -104,8 +104,8 @@ The domain is **registered directly to the owner** (confirmed 29 Nov 2026). This
 Before the switch:
 - [ ] Screenshot the **current nameservers** in Vodien (the rollback plan).
 - [ ] Check **DNSSEC is off** at Vodien. If it's on, switching nameservers makes the domain stop resolving.
-- [ ] Add the domain in Cloudflare (Free plan) and **compare records** against the table above. Quick scan often misses SRV, `_domainkey`, `_acme-challenge`, `_cpanel-dcv-test-record` and `_dmarc`, which must then be added by hand.
-- [ ] All records **DNS only (grey cloud)**. Delete `localhost`.
+- [x] Add the domain in Cloudflare (Free plan) and **compare records** against the table above. Quick scan often misses SRV, `_domainkey`, `_acme-challenge`, `_cpanel-dcv-test-record` and `_dmarc`, which must then be added by hand.
+- [x] All records **DNS only (grey cloud)**. Delete `localhost`. *(Verified 29 Nov 2026: 28 records = 11 A, 1 CNAME, 1 MX, 5 SRV, 9 TXT incl. `_dmarc`; matches the Vodien zone.)*
 - [ ] Do **not** enable Cloudflare Email Routing, which would replace the MX records.
 
 Switch:
