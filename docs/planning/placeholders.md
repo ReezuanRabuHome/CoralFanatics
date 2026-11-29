@@ -17,7 +17,7 @@ Rules:
 | Q5 | Live-arrival / DOA guarantee | Livestock terms box with "[Livestock terms to be provided by Coral Fanatics]" | Checkout, policy page | ☐ |
 | Q6 | POS in store | Assume none; "Mark sold in store" action covers in-store sales | Admin | ☐ |
 | Q7 | Fish stock model | Fish = quantity-based with "Representative photo" label | Fish PDP, listings | ☐ |
-| Q8 | Domain, HitPay account | **Domain confirmed 29 Nov 2026: `coralfanatics.com.sg`, registered with Vodien.** Current DNS reviewed: email and a website run on Vodien cPanel hosting (see `domain-and-dns.md`). Still to confirm: registrant (should be the shop's company/UEN), what the current website is, HitPay account (sandbox only for now) | Config, metadata | Partly |
+| Q8 | Domain, HitPay account | **Domain confirmed 29 Nov 2026: `coralfanatics.com.sg`, registered with Vodien, held by the owner. No website in use; email runs on Vodien cPanel** (see `domain-and-dns.md`). Still to confirm: UEN on the registration, HitPay account (sandbox only for now) | Config, metadata | Partly |
 | Q9 | Existing product list | Clearly fictional sample products marked "SAMPLE" (names of real species and brands, but **invented prices and stock**) | Prototype data | ☐ |
 | Q10 | Staff count / permissions | Default matrix from Deliverable 6 (staff: no revenue, no price changes) | Admin | ☐ |
 | Q11 | Store address, hours, phone, socials | "[Address TBC]", "[Hours TBC]", "[Phone TBC]"; social icons hidden until URLs are provided | Footer, Visit block | ☐ |
