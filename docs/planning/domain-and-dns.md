@@ -13,7 +13,7 @@ The domain sits on **Vodien cPanel shared hosting** (server `sh00032.vodien.com`
 1. **Email.** `MX → mail.coralfanatics.com.sg → 101.100.211.41`, with Vodien SPF and a cPanel DKIM key. **Shop email lives on this hosting plan**, so the Vodien hosting must stay active (or email must be moved) for email to keep working.
 2. **No website in use.** The bare domain and `www` still point to the cPanel server, but the owner confirmed (29 Nov 2026) **there is no website on the domain**. Nothing needs preserving, so `@` and `www` can be repointed whenever we're ready, for example to a private preview.
 
-There is **no DMARC record**. Adding one (starting at `p=none`) is recommended regardless of the new site.
+There was **no DMARC record**. One is being added now at Vodien (see "DMARC" below).
 
 | Record | Type | Value (summary) | Keep? | Cloudflare proxy |
 |---|---|---|---|---|
@@ -44,8 +44,34 @@ Because email runs on the Vodien cPanel plan, **that plan's renewal is an existi
 | `www.coralfanatics.com.sg` | Redirect to apex | One canonical address | Launch |
 | `media.coralfanatics.com.sg` | Cloudflare R2 bucket | Product photos | Phase 3 |
 | `send.coralfanatics.com.sg` (+ `resend._domainkey`) | Resend records | Order emails sent from the shop domain; the existing apex SPF stays as it is | Phase 6 |
-| `_dmarc` TXT | `v=DMARC1; p=none; rua=mailto:<shop address>` | Email spoofing protection (start in monitor mode) | At the switch |
+| `_dmarc` TXT | Copy the record added at Vodien (see "DMARC") | Email spoofing protection | Copied at the switch |
 | Existing email records (table above) | Unchanged | Shop email keeps working | Copied at the switch |
+
+## DMARC (added at Vodien, before the Cloudflare switch)
+
+DMARC tells receiving mail servers what to do with email that claims to be from `@coralfanatics.com.sg` but fails the SPF/DKIM checks, and sends the shop reports about who is sending as its domain.
+
+**Record to add now in Vodien (cPanel → Zone Editor):**
+
+| Field | Value |
+|---|---|
+| Type | TXT |
+| Name | `_dmarc` (shows as `_dmarc.coralfanatics.com.sg`) |
+| TTL | 14400 (same as the other records) |
+| Value | `v=DMARC1; p=none; rua=mailto:REPORTS_ADDRESS; adkim=r; aspf=r` |
+
+- `REPORTS_ADDRESS` is a shop mailbox that will receive daily XML reports, ideally a dedicated one such as `dmarc@coralfanatics.com.sg`. Once DNS moves to Cloudflare, switch `rua` to the address provided by Cloudflare's free DMARC Management, which turns the reports into a readable dashboard.
+- `p=none` is **monitor only**: no email is blocked. This is deliberate, so nothing legitimate breaks while we learn who sends as the domain.
+
+**Roll-out:**
+1. **Now:** `p=none`. Watch reports for 2–4 weeks.
+2. **When reports show only Vodien mail (and later Resend) passing:** change to `p=quarantine; pct=25`, then `pct=100`. Failing mail then goes to spam.
+3. **Optional, later:** `p=reject`, which blocks spoofed mail outright.
+4. **Before Resend sends order emails (Phase 6):** add Resend's DKIM/return-path records first, so order emails pass DMARC.
+
+**Watch out for:** any other service that sends email "from" the shop address, such as a booking tool, a marketplace, or Gmail's "send mail as". Under `p=none` nothing changes, but those senders must be authorised before moving to quarantine.
+
+**Check it worked** (after up to ~4 hours): look up `coralfanatics.com.sg` in any DMARC checker (e.g. MXToolbox "DMARC Lookup"). It should show `p=none` and the `rua` address.
 
 ## Domain ownership
 The domain is **registered directly to the owner** (confirmed 29 Nov 2026). This meets the brief's ownership requirement: it belongs to the shop's owner, not the developer. To keep it safe:
