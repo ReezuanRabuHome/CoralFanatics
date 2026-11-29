@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import { ProductGrid, ProductGridFallback } from "@/components/store/ProductGrid";
 import { notFound } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { getProduct, products, sectionHref, type Product } from "@/data/sample";
@@ -23,14 +25,9 @@ const siblings: Record<Product["section"], Product["section"][]> = {
   additives: ["equipment", "additives"],
 };
 
-export function ProductListingPage({ section, sub }: { section: Product["section"]; sub?: string }) {
+export function ProductListingPage({ section }: { section: Product["section"] }) {
   const meta = sectionMeta[section];
   const all = products.filter((p) => p.section === section);
-  const subs = [...new Set(all.map((p) => p.subCategory))].sort();
-  const active = sub && subs.includes(sub) ? sub : undefined;
-  const items = active ? all.filter((p) => p.subCategory === active) : all;
-  const chip = (on: boolean) =>
-    `inline-flex h-9 items-center rounded-full px-4 text-[14px] whitespace-nowrap transition-colors ${on ? "bg-ink text-white" : "bg-white text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)] hover:bg-mist-2"}`;
   return (
     <div className="bg-mist">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
@@ -41,25 +38,9 @@ export function ProductListingPage({ section, sub }: { section: Product["section
         <div className="mb-6 border-b border-hairline">
           <SubNav current={sectionHref[section]} items={siblings[section].map((s) => ({ label: sectionMeta[s].crumb, href: sectionHref[s] }))} />
         </div>
-        {subs.length > 1 && (
-          <nav aria-label="Filter by type" className="no-scrollbar -mx-5 mb-8 overflow-x-auto px-5 md:mx-0 md:px-0">
-            <ul className="flex gap-2">
-              <li><Link href={sectionHref[section]} scroll={false} aria-current={!active ? "page" : undefined} className={chip(!active)}>All</Link></li>
-              {subs.map((s) => (
-                <li key={s}>
-                  <Link href={`${sectionHref[section]}?sub=${encodeURIComponent(s)}`} scroll={false} aria-current={active === s ? "page" : undefined} className={chip(active === s)}>{s}</Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
-        {items.length === 0 ? (
-          <p className="py-20 text-center text-ink-2">Nothing here at the moment. <Link href={sectionHref[section]} className="link">See everything</Link></p>
-        ) : (
-          <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-            {items.map((p) => <li key={p.slug}><ProductCard p={p} className="h-full" /></li>)}
-          </ul>
-        )}
+        <Suspense fallback={<ProductGridFallback all={all} />}>
+          <ProductGrid all={all} base={sectionHref[section]} />
+        </Suspense>
       </div>
     </div>
   );

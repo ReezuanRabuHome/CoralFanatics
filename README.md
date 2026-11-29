@@ -22,6 +22,11 @@ npm run build && npm start   # production build
 npm run typecheck
 ```
 
+## Private preview
+
+`npm run build:preview` builds a static version of the prototype into `out/` for the private
+preview on Cloudflare Pages (behind Cloudflare Access). Setup steps: [`docs/planning/preview-deploy.md`](docs/planning/preview-deploy.md).
+
 ## Checking the shopper journeys
 
 `tests/e2e/consumer-journeys.cjs` walks the site as a shopper would (browse, filter, add to bag,

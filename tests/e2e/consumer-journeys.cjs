@@ -91,10 +91,10 @@ function expect(cond, msg) {
 
   await check("Checkout: missing details are pointed out, not silently blocked", async () => {
     await m.getByRole("link", { name: "Checkout" }).click();
-    await m.waitForURL(/\/checkout$/);
+    await m.waitForURL(/\/checkout\/?$/);
     await m.getByRole("button", { name: /^Pay/ }).click();
     expect(await m.getByRole("alert").filter({ hasText: "highlighted" }).isVisible(), "no validation message");
-    expect(m.url().endsWith("/checkout"), "should stay on checkout");
+    expect(/\/checkout\/?$/.test(m.url()), "should stay on checkout");
   });
 
   await check("Checkout: phone number with a space is accepted", async () => {
@@ -158,7 +158,7 @@ function expect(cond, msg) {
     await d.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
     await d.getByRole("button", { name: "Add to bag" }).first().click();
     await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
-    await d.waitForURL(/\/checkout$/);
+    await d.waitForURL(/\/checkout\/?$/);
     await d.fill("#email", "desk@example.com");
     await d.fill("#name", "Sam Lim");
     await d.fill("#phone", "91234567");

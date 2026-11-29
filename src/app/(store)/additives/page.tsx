@@ -1,6 +1,5 @@
 import { ProductListingPage } from "@/components/store/ProductPages";
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ sub?: string }> }) {
-  const { sub } = await searchParams;
-  return <ProductListingPage section="additives" sub={sub} />;
+export default function Page() {
+  return <ProductListingPage section="additives" />;
 }
