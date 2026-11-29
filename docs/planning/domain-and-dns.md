@@ -47,7 +47,23 @@ Because email runs on the Vodien cPanel plan, **that plan's renewal is an existi
 | `_dmarc` TXT | Copy the record added at Vodien (see "DMARC") | Email spoofing protection | Copied at the switch |
 | Existing email records (table above) | Unchanged | Shop email keeps working | Copied at the switch |
 
+## Open question: is there still a hosting plan? (29 Nov 2026)
+
+Opening cPanel from the Vodien portal returned **"Can't initialize hosting cluster, maybe product don't setup."** This usually means the account has **no active hosting product** for this domain (expired, cancelled, never set up, or held under a different Vodien account). The DNS zone still lists cPanel records, which are probably left over from a past or separate plan.
+
+To resolve:
+1. **Ask the owner:** do they send or receive any email ending in `@coralfanatics.com.sg`?
+2. **Ask Vodien support:** is there an active hosting/email product for `coralfanatics.com.sg`, and on which account?
+
+| Answer | What we do |
+|---|---|
+| Email is used and hosting exists (another account) | Keep all mail records as planned; the hosting renewal stays a separate existing cost |
+| Email is used but hosting has lapsed | Mail is likely already bouncing. Set up email properly (Google Workspace, Zoho Mail or a Vodien email plan) before or during the Cloudflare switch |
+| No email on the domain | Drop all cPanel records at the switch. Lock the domain against spoofing (`v=spf1 -all`, DMARC `p=reject`) until order emails (Resend) are added in Phase 6. **No ongoing Vodien hosting cost** |
+
 ## DMARC (added at Vodien, before the Cloudflare switch)
+
+> **Update:** since cPanel isn't available, add the record on the **same Vodien DNS page that lists the records**, not in cPanel. Without a working mailbox on the domain, leave out `rua=` for now: `v=DMARC1; p=none; adkim=r; aspf=r`. Reports sent to an outside address such as Gmail are usually discarded unless that domain authorises them. The report address is added after the Cloudflare switch, using Cloudflare's free DMARC Management.
 
 DMARC tells receiving mail servers what to do with email that claims to be from `@coralfanatics.com.sg` but fails the SPF/DKIM checks, and sends the shop reports about who is sending as its domain.
 
