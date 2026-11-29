@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { siteUrl } from "@/config/placeholders";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: { default: "Coral Fanatics · Corals, marine life and reef essentials in Singapore", template: "%s · Coral Fanatics" },
   description: "Discover exceptional corals, marine life and everything you need to build your own reef.",
   // Phase 1 prototype: keep out of search engines.

@@ -16,6 +16,7 @@
 | 8 | Database architecture | [08-database-architecture.md](./08-database-architecture.md) |
 | 9 | Technical architecture | [09-technical-architecture.md](./09-technical-architecture.md) |
 | 10 | Development roadmap | [10-roadmap.md](./10-roadmap.md) |
+| — | Domain and DNS plan (`coralfanatics.com.sg`, Vodien) | [domain-and-dns.md](./domain-and-dns.md) |
 
 ---
 

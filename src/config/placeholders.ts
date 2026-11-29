@@ -6,6 +6,9 @@
  * the design reads naturally; the "PROTOTYPE" marker and placeholders.md make
  * clear none of it is final. These move into admin Settings in Phase 6.
  */
+/** Confirmed 29 Nov 2026: registered with Vodien (see docs/planning/domain-and-dns.md). */
+export const siteUrl = "https://coralfanatics.com.sg";
+
 export const store = {
   name: "Coral Fanatics",
   address: "Shop address to be confirmed",
