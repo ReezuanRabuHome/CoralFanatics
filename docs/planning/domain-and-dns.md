@@ -109,7 +109,8 @@ Before the switch:
 - [ ] Do **not** enable Cloudflare Email Routing, which would replace the MX records.
 
 Switch:
-- [ ] Vodien → domain → nameservers → custom → the two Cloudflare nameservers.
+- [x] Vodien → domain → nameservers → custom → the two Cloudflare nameservers. *Done 29 Nov 2026: `hope.ns.cloudflare.com`, `tadeo.ns.cloudflare.com`.*
+  - Vodien then shows "Update your name servers to activate Account Manager DNS". This is **expected; ignore it**. It only means Vodien's own DNS zone is no longer used. Keep that old zone, unedited, as a backup copy for rollback. **From now on all DNS changes are made in Cloudflare, not Vodien.**
 - [ ] Cloudflare → "Check nameservers"; wait for the **Active** status.
 
 After activation:
