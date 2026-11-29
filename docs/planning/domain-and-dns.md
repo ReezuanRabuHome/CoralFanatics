@@ -103,7 +103,7 @@ The domain is **registered directly to the owner** (confirmed 29 Nov 2026). This
 
 Before the switch:
 - [x] Screenshot the **current nameservers** in Vodien (the rollback plan). *Recorded 29 Nov 2026: `ns1.vodien.com`, `ns2.vodien.com`.*
-- [ ] Check **DNSSEC is off** at Vodien. If it's on, switching nameservers makes the domain stop resolving.
+- [x] Check **DNSSEC is off** at Vodien. *Verified 29 Nov 2026 (Verisign DNSSEC Analyzer: no DS records for coralfanatics.com.sg). At that check the registry still delegated to `ns1/ns2/ns3.vodien.com`, meaning the nameserver change was not yet published.* If it's on, switching nameservers makes the domain stop resolving.
 - [x] Add the domain in Cloudflare (Free plan) and **compare records** against the table above. Quick scan often misses SRV, `_domainkey`, `_acme-challenge`, `_cpanel-dcv-test-record` and `_dmarc`, which must then be added by hand.
 - [x] All records **DNS only (grey cloud)**. Delete `localhost`. *(Verified 29 Nov 2026: 28 records = 11 A, 1 CNAME, 1 MX, 5 SRV, 9 TXT incl. `_dmarc`; matches the Vodien zone.)*
 - [ ] Do **not** enable Cloudflare Email Routing, which would replace the MX records.
