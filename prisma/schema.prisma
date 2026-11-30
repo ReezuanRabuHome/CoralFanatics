@@ -90,13 +90,25 @@ model Verification {
 }
 
 model TwoFactor {
-  id          String @id @default(cuid(2))
-  secret      String
-  backupCodes String
-  userId      String
-  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                      String    @id @default(cuid(2))
+  secret                  String
+  backupCodes             String
+  userId                  String
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean   @default(true)
+  failedVerificationCount Int       @default(0)
+  lockedUntil             DateTime?
 
   @@index([userId])
+  @@index([secret])
+}
+
+/// Better Auth's built-in request limiter (storage: "database"), a second layer behind LoginFailure.
+model RateLimit {
+  id          String @id @default(cuid(2))
+  key         String @unique
+  count       Int
+  lastRequest BigInt
 }
 
 /// Failed sign-in or two-factor attempts, counted over a rolling 15-minute window (src/modules/auth/rate-limit.ts).
