@@ -1,0 +1,21 @@
+# Local development database (Deliverable 9 §8). Start with: docker compose up -d
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: coralfanatics
+      POSTGRES_PASSWORD: coralfanatics
+      POSTGRES_DB: coralfanatics
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coralfanatics -d coralfanatics"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
