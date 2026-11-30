@@ -103,17 +103,17 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
           <div key={s.title} className="container-wide flex min-h-[88dvh] items-center py-16 pr-20 md:pr-28">
             <div className="grid w-full items-center gap-8 md:grid-cols-[1fr_minmax(0,420px)] md:gap-16">
               <div>
-                <p className="eyebrow !text-accent">
+                <p className="eyebrow !text-fg">
                   {s.depth} · {s.light}
                 </p>
                 <h2 className="t-section mt-3">{s.title}</h2>
                 <p className="t-sub mt-4 max-w-[36ch] text-fg">{s.line}</p>
                 <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
-                  <Link href={s.href} className="text-[17px] font-medium text-fg underline decoration-accent/70 underline-offset-4 hover:decoration-accent">
+                  <Link href={s.href} className="text-[17px] font-medium text-fg underline decoration-link/70 underline-offset-4 hover:decoration-link">
                     {s.cta}
                   </Link>
                   {s.extra && (
-                    <Link href={s.extra.href} className="text-[17px] font-medium text-fg underline decoration-accent/70 underline-offset-4 hover:decoration-accent">
+                    <Link href={s.extra.href} className="text-[17px] font-medium text-fg underline decoration-link/70 underline-offset-4 hover:decoration-link">
                       {s.extra.label}
                     </Link>
                   )}

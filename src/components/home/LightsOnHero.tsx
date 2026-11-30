@@ -20,7 +20,7 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
       <div aria-hidden className="led" />
       <div className="container-wide grid items-center gap-6 pt-10 pb-6 md:grid-cols-[1fr_1.1fr] md:pt-6 md:pb-8">
         <div className="relative z-10 flex flex-col gap-4 max-md:order-2">
-          <p className="eyebrow !text-accent">
+          <p className="eyebrow !text-link">
             <span className="t-id">{piece.code}</span> · {piece.listedDaysAgo <= 1 ? "Listed today" : "Just in"}
           </p>
           <h1 className="t-hero">

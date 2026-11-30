@@ -72,20 +72,20 @@
    * swap them per region. Storefront components use only these names; the literal
    * tokens above stay for the admin.
    */
-  --color-surface: #0b0820;
-  --color-surface-2: #17133a;
-  --color-surface-3: #211c4d;
-  --color-line: #2a2566;
-  --color-fg: #e9ebff;
-  --color-fg-2: #a9acdd;
-  --color-fg-3: #7d80b8;
-  --color-accent: #b1e90c;
-  --color-accent-fg: #0b0820;
-  --color-link: #b9b5ff;
-  --color-glow: #8f86ff;
-  --color-glow-2: #4b46d8;
+  --color-surface: #07070c;
+  --color-surface-2: #10111d;
+  --color-surface-3: #181a2b;
+  --color-line: #262a44;
+  --color-fg: #eceeff;
+  --color-fg-2: #a0a5cc;
+  --color-fg-3: #7a7fa6;
+  --color-accent: #4250f0;
+  --color-accent-fg: #ffffff;
+  --color-link: #a9b0ff;
+  --color-glow: #7a83ff;
+  --color-glow-2: #4250f0;
   --color-warn: #e2762e;
-  --color-focus: #b1e90c;
+  --color-focus: #a9b0ff;
 
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans); /* admin headings (unchanged) */
@@ -103,20 +103,20 @@
  * Values are checked by scripts/check-contrast.mjs.
  */
 .surface-actinic {
-  --color-surface: #0b0820;
-  --color-surface-2: #17133a;
-  --color-surface-3: #211c4d;
-  --color-line: #2a2566;
-  --color-fg: #e9ebff;
-  --color-fg-2: #a9acdd;
-  --color-fg-3: #7d80b8;
-  --color-accent: #b1e90c;
-  --color-accent-fg: #0b0820;
-  --color-link: #b9b5ff;
-  --color-glow: #8f86ff;
-  --color-glow-2: #4b46d8;
+  --color-surface: #07070c;
+  --color-surface-2: #10111d;
+  --color-surface-3: #181a2b;
+  --color-line: #262a44;
+  --color-fg: #eceeff;
+  --color-fg-2: #a0a5cc;
+  --color-fg-3: #7a7fa6;
+  --color-accent: #4250f0;
+  --color-accent-fg: #ffffff;
+  --color-link: #a9b0ff;
+  --color-glow: #7a83ff;
+  --color-glow-2: #4250f0;
   --color-warn: #e2762e;
-  --color-focus: #b1e90c;
+  --color-focus: #a9b0ff;
   color-scheme: dark;
 }
 .surface-reading {
@@ -127,18 +127,18 @@
   --color-fg: #12142a;
   --color-fg-2: #565a78;
   --color-fg-3: #8a8da8;
-  --color-accent: #3a35c4;
+  --color-accent: #4250f0;
   --color-accent-fg: #ffffff;
-  --color-link: #3a35c4;
-  --color-glow: #8f86ff;
-  --color-glow-2: #4b46d8;
+  --color-link: #3441d6;
+  --color-glow: #7a83ff;
+  --color-glow-2: #4250f0;
   --color-warn: #b5520e;
-  --color-focus: #3a35c4;
+  --color-focus: #4250f0;
   color-scheme: light;
 }
 /* Dark ground behind the page when the browser overscrolls on actinic pages. */
 html:has(body .surface-actinic[data-surface]) {
-  background-color: #0b0820;
+  background-color: #07070c;
 }
 
 @layer base {
@@ -861,14 +861,14 @@ html {
   inset: 0;
 }
 .depth-l0 {
-  background: linear-gradient(180deg, #1d4f93, #12306b);
+  background: linear-gradient(180deg, #1d3f9a, #132a6b);
 }
 .depth-l1 {
-  background: linear-gradient(180deg, #1b2a7e, #151660);
+  background: linear-gradient(180deg, #141c55, #0e1236);
   opacity: 0;
 }
 .depth-l2 {
-  background: linear-gradient(180deg, #120d36, #0b0820);
+  background: linear-gradient(180deg, #0b0b16, #07070c);
   opacity: 0;
 }
 .depth-snow {
@@ -903,8 +903,8 @@ html {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: var(--color-accent);
-  box-shadow: 0 0 12px var(--color-accent);
+  background: var(--color-link);
+  box-shadow: 0 0 12px var(--color-link);
 }
 .depth-readout {
   align-self: flex-start;

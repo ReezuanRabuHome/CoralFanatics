@@ -6,6 +6,8 @@
 >
 > **Idea:** the site takes the colours of a reef tank under blue LEDs. The shop's coral photos are shot in that light, so they blend into the page instead of sitting on it like dark boxes.
 >
+> **Colours rev 4.2 (30 Nov): "Black actinic".** The client asked for black and blue. Of six tones compared (https://claude.ai/artifact/SqebTwJ7UTJwqfhAKD7zFz) the developer chose Black actinic. Actinic surface now: `surface` #07070C, `surface-2` #10111D, `surface-3` #181A2B, `line` #262A44, `fg` #ECEEFF, `fg-2` #A0A5CC, `fg-3` #7A7FA6, `accent` #4250F0 with white text, `link` #A9B0FF, `glow` #7A83FF / `glow-2` #4250F0. Reading surface accent #4250F0, links #3441D6. Lime is gone; small highlights use `link`. The table below shows the original rev 4 values.
+>
 > **Surfaces.** Semantic tokens in `globals.css`, swapped by `.surface-actinic` (browsing) and `.surface-reading` (checkout, confirmation, order lookup, policies). Contrast is checked by `scripts/check-contrast.mjs`.
 >
 > | Token | Actinic | Reading |

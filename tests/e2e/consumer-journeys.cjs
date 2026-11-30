@@ -449,6 +449,22 @@ function expect(cond, msg) {
     expect(dot === "rgb(235, 196, 85)", `New dot colour is ${dot}`);
   });
 
+  await check("Black actinic colours: near-black page, royal-blue button with white text", async () => {
+    await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+    const rgb = (sel, prop) => d.locator(sel).first().evaluate((el, p) => {
+      const c = document.createElement("canvas").getContext("2d");
+      c.fillStyle = getComputedStyle(el)[p];
+      c.fillRect(0, 0, 1, 1);
+      return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
+    }, prop);
+    const bg = await rgb("[data-surface='actinic']", "backgroundColor");
+    expect(bg === "7,7,12", `page background is ${bg}`);
+    const btn = await rgb("main button.btn-primary", "backgroundColor");
+    expect(btn === "66,80,240", `button is ${btn}`);
+    const txt = await rgb("main button.btn-primary", "color");
+    expect(txt === "255,255,255", `button text is ${txt}`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
