@@ -1,8 +1,7 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useParamsNav } from "./nav";
-import type { SortOption } from "./types";
+import { sortValue, type SortOption, type TableState } from "./types";
 
 /** A Sort select (board view, and inside the phone panel). The empty value is the page's default order. */
 export function SortSelect({
@@ -40,10 +39,9 @@ export function SortSelect({
   );
 }
 
-export function SortMenu({ options, defaultLabel }: { options: SortOption[]; defaultLabel: string }) {
-  const sp = useSearchParams();
+export function SortMenu({ options, defaultLabel, state }: { options: SortOption[]; defaultLabel: string; state: TableState }) {
   const nav = useParamsNav();
-  const value = sp.get("sort") ? `${sp.get("sort")}:${sp.get("dir") === "desc" ? "desc" : "asc"}` : "";
+  const value = sortValue(state.sort);
   return (
     <SortSelect
       options={options}

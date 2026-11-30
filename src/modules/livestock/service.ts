@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import type { MovementType, Prisma } from "@/generated/prisma/client";
+import { Prisma, type MovementType } from "@/generated/prisma/client";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { mediaStorage } from "@/modules/media/storage";
@@ -375,6 +375,7 @@ export type CoralListItem = {
   status: SpecimenStatus;
   primaryImageKey: string | null;
   publishedAt: Date | null;
+  /** Whole days on sale: up to the sale for a sold coral, up to now otherwise. Null for drafts. */
   daysListed: number | null;
   reservedBy: string | null;
   reservedUntil: Date | null;
@@ -383,14 +384,40 @@ export type CoralListItem = {
   soldChannel: "ONLINE" | "IN_STORE" | null;
 };
 
+/** What the Excel sheet adds to a list item (listCorals with `details`). */
+export type CoralListDetails = {
+  sizeNote: string | null;
+  notes: string | null;
+  unavailableReason: UnavailableReason | null;
+  /** Who recorded the in-store sale of a sold coral. */
+  soldBy: string | null;
+  /** The order number of an online sale. */
+  orderNumber: string | null;
+};
+
 export type CoralCategoryOption = { id: string; name: string; depth: 1 | 2 | 3; parentId: string | null };
 export type CoralFacets = { species: { id: string; name: string; count: number }[]; categories: CoralCategoryOption[] };
 type ListQuery = Omit<CoralQuery, "view">;
+export type CoralList<I = CoralListItem> = { corals: I[]; counts: Record<SpecimenStatus, number>; facets: CoralFacets };
 
 const DAY = 86_400_000;
 
+/** Whole days a coral was on sale: until the sale for a sold one, until now for the rest. Drafts have none. */
+function daysOnSale(s: { status: SpecimenStatus; publishedAt: Date | null; soldAt: Date | null }, now: number): number | null {
+  if (!s.publishedAt || s.status === "DRAFT") return null;
+  const end = s.status === "SOLD" && s.soldAt ? s.soldAt.getTime() : now;
+  return Math.floor((end - s.publishedAt.getTime()) / DAY);
+}
+
+type CoralTree = {
+  options: CoralCategoryOption[];
+  path: Map<string, string[]>;
+  /** The ids plus every category under them. Unknown ids simply match nothing. */
+  withDescendants: (ids: string[]) => string[];
+};
+
 /** The coral category tree (depth 1 = SPS, LPS, Soft corals), in tree order, with each category's path. */
-async function coralTree(): Promise<{ options: CoralCategoryOption[]; path: Map<string, string[]> }> {
+async function coralTree(): Promise<CoralTree> {
   const all = await prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
   const root = all.find((c) => c.parentId === null && c.slug === "corals");
   const options: CoralCategoryOption[] = [];
@@ -404,45 +431,57 @@ async function coralTree(): Promise<{ options: CoralCategoryOption[]; path: Map<
     }
   };
   if (root) walk(root.id, 1, []);
-  return { options, path };
+  const children = new Map<string, string[]>();
+  for (const c of all) if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c.id]);
+  const withDescendants = (ids: string[]) => {
+    const out = new Set(ids);
+    const queue = [...ids];
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      for (const k of children.get(id) ?? []) {
+        if (out.has(k)) continue;
+        out.add(k);
+        queue.push(k);
+      }
+    }
+    return [...out];
+  };
+  return { options, path, withDescendants };
 }
 
-/** The ticked categories plus everything under them. Unknown ids simply match nothing. */
-async function withDescendants(ids: string[]): Promise<string[]> {
-  const out = new Set(ids);
-  let frontier = ids;
-  for (let level = 0; level < 3 && frontier.length; level++) {
-    frontier = (await prisma.category.findMany({ where: { parentId: { in: frontier } }, select: { id: true } })).map((c) => c.id).filter((id) => !out.has(id));
-    frontier.forEach((id) => out.add(id));
-  }
-  return [...out];
+/**
+ * The ids of corals whose days on sale are in the range: published, not a draft, and counted to the sale for a
+ * sold coral. Done in the database with bound parameters so the filter, the tab counts and the rows all agree.
+ */
+async function coralIdsByDays(days: NonNullable<ListQuery["days"]>): Promise<string[]> {
+  const n = Prisma.sql`floor(extract(epoch from (CASE WHEN "status" = 'SOLD' THEN "soldAt" ELSE now() END - "publishedAt")) / 86400)`;
+  const rows = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT "id" FROM "Specimen"
+    WHERE "status" <> 'DRAFT' AND "publishedAt" IS NOT NULL
+      ${days.from !== undefined ? Prisma.sql`AND ${n} >= ${days.from}` : Prisma.empty}
+      ${days.to !== undefined ? Prisma.sql`AND ${n} <= ${days.to}` : Prisma.empty}`);
+  return rows.map((r) => r.id);
 }
 
 const between = <T>(r: { from?: T; to?: T } | undefined) =>
   r ? { ...(r.from !== undefined ? { gte: r.from } : {}), ...(r.to !== undefined ? { lte: r.to } : {}) } : undefined;
 
+/** What coralWhere needs besides the query: the category tree and, with a days filter, the matching ids. */
+export type CoralWhereContext = { withDescendants: (ids: string[]) => string[]; dayIds?: string[] };
+
 /** One Prisma filter for the list's query. `except` leaves one filter out (for tab counts and the species list). */
-export async function coralWhere(q: ListQuery, except?: "status" | "species"): Promise<Prisma.SpecimenWhereInput> {
+export function coralWhere(q: ListQuery, ctx: CoralWhereContext, except?: "status" | "species"): Prisma.SpecimenWhereInput {
   const and: Prisma.SpecimenWhereInput[] = [];
   const text = q.q?.trim();
   if (text) and.push({ OR: [{ code: { contains: text, mode: "insensitive" } }, { product: { name: { contains: text, mode: "insensitive" } } }] });
   if (q.status?.length && except !== "status") and.push({ status: { in: q.status } });
   if (q.id) and.push({ code: { contains: q.id, mode: "insensitive" } });
-  if (q.categoryIds?.length) and.push({ product: { categoryId: { in: await withDescendants(q.categoryIds) } } });
+  if (q.categoryIds?.length) and.push({ product: { categoryId: { in: ctx.withDescendants(q.categoryIds) } } });
   if (q.speciesIds?.length && except !== "species") and.push({ productId: { in: q.speciesIds } });
   if (q.price) and.push({ priceCents: between(q.price) });
   if (q.paid) and.push({ soldPriceCents: between(q.paid) });
   if (q.listed) and.push({ publishedAt: between(q.listed) });
   if (q.sold) and.push({ soldAt: between(q.sold) });
-  if (q.days) {
-    // "Listed at least N days" means published on or before N days ago. Drafts have no days listed.
-    const now = Date.now();
-    const range = {
-      ...(q.days.from !== undefined ? { lte: new Date(now - q.days.from * DAY) } : {}),
-      ...(q.days.to !== undefined ? { gt: new Date(now - (q.days.to + 1) * DAY) } : {}),
-    };
-    and.push({ status: { not: "DRAFT" }, publishedAt: { not: null, ...range } });
-  }
+  if (q.days) and.push({ id: { in: ctx.dayIds ?? [] } });
   return and.length ? { AND: and } : {};
 }
 
@@ -450,7 +489,6 @@ export async function coralWhere(q: ListQuery, except?: "status" | "species"): P
 export function coralOrderBy(sort: ListQuery["sort"]): Prisma.SpecimenOrderByWithRelationInput[] {
   if (!sort) return [{ publishedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }, { code: "asc" }];
   const d = sort.dir;
-  const flip = d === "asc" ? "desc" : "asc";
   const by: Record<CoralSortKey, Prisma.SpecimenOrderByWithRelationInput> = {
     id: { code: d },
     category: { code: "asc" }, // re-sorted by the category's place in the tree in listCorals
@@ -458,34 +496,55 @@ export function coralOrderBy(sort: ListQuery["sort"]): Prisma.SpecimenOrderByWit
     price: { priceCents: d },
     status: { status: d },
     listed: { publishedAt: { sort: d, nulls: "last" } },
-    days: { publishedAt: { sort: flip, nulls: "last" } },
+    days: { code: "asc" }, // re-sorted by days on sale (which stop at the sale) in listCorals
     sold: { soldAt: { sort: d, nulls: "last" } },
     paid: { soldPriceCents: { sort: d, nulls: "last" } },
   };
   return sort.key === "id" ? [by.id] : [by[sort.key], { code: "asc" }];
 }
 
+/**
+ * The coral list for the Livestock page and the Excel export (one query, so they always agree).
+ * With `details`, each item also carries what the sheet needs, read in the same query.
+ */
+export function listCorals(actor: Actor, query?: ListQuery): Promise<Result<CoralList>>;
+export function listCorals(actor: Actor, query: ListQuery, opts: { details: true }): Promise<Result<CoralList<CoralListItem & CoralListDetails>>>;
 export function listCorals(
   actor: Actor,
   query: ListQuery = {},
-): Promise<Result<{ corals: CoralListItem[]; counts: Record<SpecimenStatus, number>; facets: CoralFacets }>> {
+  opts: { details?: boolean } = {},
+): Promise<Result<CoralList<CoralListItem & Partial<CoralListDetails>>>> {
   return run(async () => {
     await requireCan(actor, "livestock.status", "You don't have permission to see livestock.");
-    const [where, countWhere, speciesWhere, tree] = await Promise.all([
-      coralWhere(query),
-      coralWhere(query, "status"),
-      coralWhere(query, "species"),
-      coralTree(),
-    ]);
-    const [rows, grouped, bySpecies] = await Promise.all([
-      prisma.specimen.findMany({
-        where,
-        orderBy: coralOrderBy(query.sort),
-        include: { product: true, reservedOrder: { select: { number: true } }, images: { where: { isPrimary: true }, take: 1 } },
-      }),
+    const details = opts.details === true;
+    const [tree, dayIds] = await Promise.all([coralTree(), query.days ? coralIdsByDays(query.days) : undefined]);
+    const ctx: CoralWhereContext = { withDescendants: tree.withDescendants, dayIds };
+    const where = coralWhere(query, ctx);
+    const countWhere = coralWhere(query, ctx, "status");
+    const speciesWhere = coralWhere(query, ctx, "species");
+    const include = {
+      product: true,
+      reservedOrder: { select: { number: true } },
+      images: { where: { isPrimary: true }, take: 1 },
+      ...(details
+        ? {
+            movements: { where: { type: "SALE_IN_STORE" as const }, orderBy: { createdAt: "desc" as const }, take: 1, select: { userId: true } },
+            orderItems: { select: { id: true, order: { select: { number: true } } } },
+          }
+        : {}),
+    };
+    const [found, grouped, bySpecies] = await Promise.all([
+      prisma.specimen.findMany({ where, orderBy: coralOrderBy(query.sort), include }),
       prisma.specimen.groupBy({ by: ["status"], where: countWhere, _count: true }),
       prisma.specimen.groupBy({ by: ["productId"], where: speciesWhere, _count: true }),
     ]);
+    // movements and orderItems are only read with `details`, and then are the narrower selections above.
+    type Row = Omit<(typeof found)[number], "movements" | "orderItems"> & {
+      movements?: { userId: string | null }[];
+      orderItems?: { id: string; order: { number: string } }[];
+    };
+    const rows = found as unknown as Row[];
+    const now = Date.now();
     const counts = { DRAFT: 0, AVAILABLE: 0, RESERVED: 0, SOLD: 0, UNAVAILABLE: 0 } as Record<SpecimenStatus, number>;
     for (const g of grouped) counts[g.status] = g._count;
     // Ticked species stay in the list (count 0) even when the other filters leave none of their corals,
@@ -500,6 +559,23 @@ export function listCorals(
       const sign = query.sort.dir === "asc" ? 1 : -1;
       rows.sort((a, b) => sign * ((place.get(a.product.categoryId) ?? 1e9) - (place.get(b.product.categoryId) ?? 1e9)) || (a.code < b.code ? -1 : 1));
     }
+    // Sorting by days follows the days shown (which stop at the sale); drafts have none and come last.
+    if (query.sort?.key === "days") {
+      const sign = query.sort.dir === "asc" ? 1 : -1;
+      const days = new Map(rows.map((r) => [r.code, daysOnSale(r, now)]));
+      rows.sort((a, b) => {
+        const [x, y] = [days.get(a.code)!, days.get(b.code)!];
+        if (x === null || y === null) return x === y ? (a.code < b.code ? -1 : 1) : x === null ? 1 : -1;
+        return sign * (x - y) || (a.code < b.code ? -1 : 1);
+      });
+    }
+    // Who recorded each in-store sale (names aren't reachable through a relation, so one lookup).
+    const saleUserIds = details ? [...new Set(rows.flatMap((r) => (r.movements?.[0]?.userId ? [r.movements[0].userId] : [])))] : [];
+    const userNames = new Map(
+      saleUserIds.length
+        ? (await prisma.user.findMany({ where: { id: { in: saleUserIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name])
+        : [],
+    );
     return {
       counts,
       facets: {
@@ -508,7 +584,8 @@ export function listCorals(
       },
       corals: rows.map((s) => {
         const path = tree.path.get(s.product.categoryId) ?? [];
-        return {
+        const sold = s.status === "SOLD";
+        const item: CoralListItem = {
           code: s.code,
           species: s.product.name,
           scientificName: s.product.scientificName,
@@ -519,12 +596,22 @@ export function listCorals(
           status: s.status,
           primaryImageKey: s.images[0]?.r2KeyBase ?? null,
           publishedAt: s.publishedAt,
-          daysListed: s.publishedAt && s.status !== "DRAFT" ? Math.floor((Date.now() - s.publishedAt.getTime()) / DAY) : null,
+          daysListed: daysOnSale(s, now),
           reservedBy: s.reservedOrder?.number ?? null,
           reservedUntil: s.reservedUntil,
           soldAt: s.soldAt,
           soldPriceCents: s.soldPriceCents,
           soldChannel: s.soldChannel,
+        };
+        if (!details) return item;
+        const by = s.movements?.[0]?.userId;
+        return {
+          ...item,
+          sizeNote: s.sizeNote,
+          notes: s.specimenNotes,
+          unavailableReason: s.unavailableReason,
+          soldBy: sold && s.soldChannel === "IN_STORE" && by ? (userNames.get(by) ?? null) : null,
+          orderNumber: sold && s.soldOrderItemId ? (s.orderItems?.find((o) => o.id === s.soldOrderItemId)?.order.number ?? null) : null,
         };
       }),
     };

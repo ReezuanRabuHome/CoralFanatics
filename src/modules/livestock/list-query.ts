@@ -132,5 +132,6 @@ export function describeCoralFilters(
 
 export function describeCoralSort(sort: CoralQuery["sort"]): string {
   if (!sort) return "Newest listed first";
+  if (sort.key === "status") return `Status, ${sort.dir === "asc" ? "Draft first" : "Unavailable first"}`;
   return `${SORT_LABEL[sort.key]}, ${sort.dir === "asc" ? "low to high / A to Z / oldest first" : "high to low / Z to A / newest first"}`;
 }

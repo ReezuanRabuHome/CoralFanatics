@@ -18,13 +18,22 @@ export function first(v: string | string[] | undefined): string | undefined {
   return s ? s : undefined;
 }
 
-function range<T>(s: string | undefined, read: (side: string) => T | undefined): Range<T> | undefined {
+/** The first value of each param of an address, for readers that take a plain record (a repeated param reads as its first). */
+export function firstParams(sp: URLSearchParams): SearchParams {
+  const out: SearchParams = {};
+  for (const [k, v] of sp) if (!Object.hasOwn(out, k)) out[k] = v;
+  return out;
+}
+
+function range<T extends number>(s: string | undefined, read: (side: string) => T | undefined): Range<T> | undefined {
   if (!s || s.length > 60) return undefined;
   const parts = s.split("~");
   if (parts.length !== 2) return undefined;
   const from = parts[0]!.trim() ? read(parts[0]!.trim()) : undefined;
   const to = parts[1]!.trim() ? read(parts[1]!.trim()) : undefined;
   if (from === undefined && to === undefined) return undefined;
+  // Entered high to low ("200~50"): the same as "50~200".
+  if (from !== undefined && to !== undefined && from > to) return { from: to, to: from };
   return { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) };
 }
 
@@ -52,8 +61,9 @@ export function parseDayRange(s?: string): Range<Date> | undefined {
   if (!s) return undefined;
   const parts = s.split("~");
   if (parts.length !== 2) return undefined;
-  const from = sgMidnight(parts[0]!.trim());
-  const toStart = sgMidnight(parts[1]!.trim());
+  let from = sgMidnight(parts[0]!.trim());
+  let toStart = sgMidnight(parts[1]!.trim());
+  if (from && toStart && from > toStart) [from, toStart] = [toStart, from]; // entered newest first
   const to = toStart ? new Date(toStart.getTime() + DAY_MS - 1) : undefined;
   if (!from && !to) return undefined;
   return { ...(from ? { from } : {}), ...(to ? { to } : {}) };

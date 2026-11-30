@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { seed } from "../../prisma/seed";
 import { listCorals } from "@/modules/livestock/service";
@@ -152,7 +153,7 @@ describe("sorting", () => {
     price: (c) => c.priceCents,
     status: (c) => c.status,
     listed: (c) => c.publishedAt?.getTime() ?? null,
-    days: (c) => (c.publishedAt ? -c.publishedAt.getTime() : null),
+    days: (c) => c.daysListed,
     sold: (c) => c.soldAt?.getTime() ?? null,
     paid: (c) => c.soldPriceCents,
   };
@@ -183,5 +184,55 @@ describe("sorting", () => {
           if (cmp === 0 && key !== "id" && key !== "category") expect(rows[i - 1]!.code < rows[i]!.code, `${key} ${dir}: ties by ID`).toBe(true);
         }
       }
+  });
+});
+
+describe("days listed", () => {
+  test("days listed stops counting when a coral is sold", async () => {
+    const day = 86_400_000;
+    await db.specimen.update({
+      where: { code: "CF-SPS-0142" },
+      data: {
+        status: "SOLD",
+        soldChannel: "IN_STORE",
+        soldPriceCents: 8000,
+        publishedAt: new Date(Date.now() - 10 * day - 3_600_000),
+        soldAt: new Date(Date.now() - 4 * day - 3_600_000),
+      },
+    });
+    const r = await list({ id: "0142" });
+    expect(r.corals[0]!.daysListed).toBe(6);
+    // The days filter, the tab counts and the rows agree.
+    const filtered = await list({ days: { from: 6, to: 6 } });
+    expect(filtered.corals.map((c) => c.code)).toContain("CF-SPS-0142");
+    expect(filtered.counts.SOLD).toBe(filtered.corals.filter((c) => c.status === "SOLD").length);
+    expect(filtered.corals.length).toBe(Object.values(filtered.counts).reduce((a, b) => a + b, 0));
+    expect(await codes({ days: { from: 10, to: 10 } })).not.toContain("CF-SPS-0142");
+    // Sorting by days uses the same number.
+    const sorted = await list({ sort: { key: "days", dir: "asc" }, status: ["SOLD", "AVAILABLE"] });
+    const days = sorted.corals.map((c) => c.daysListed).filter((d): d is number => d !== null);
+    expect(days).toEqual([...days].sort((a, b) => a - b));
+    expect(sorted.corals.find((c) => c.code === "CF-SPS-0142")!.daysListed).toBe(6);
+  });
+});
+
+describe("list queries", () => {
+  test("a category filter costs no extra category queries", async () => {
+    const sps = await cat("SPS");
+    const spy = vi.spyOn(prisma.category, "findMany");
+    try {
+      const r = await listCorals(actorOf(staff), { categoryIds: [sps.id] });
+      expect(r.ok).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("with details, one query also returns size, notes, reason and sale details", async () => {
+    await db.specimen.update({ where: { code: "CF-SPS-0142" }, data: { sizeNote: "5 cm", specimenNotes: "tip colour" } });
+    const r = await listCorals(actorOf(staff), { id: "0142" }, { details: true });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.corals[0]).toMatchObject({ sizeNote: "5 cm", notes: "tip colour", unavailableReason: null, soldBy: null, orderNumber: null });
   });
 });

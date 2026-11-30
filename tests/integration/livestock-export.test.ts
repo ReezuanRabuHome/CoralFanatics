@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { prisma } from "@/lib/db";
 import { seed } from "../../prisma/seed";
 import { exportCorals } from "@/modules/livestock/export";
 import type { CoralQuery } from "@/modules/livestock/list-query";
@@ -111,6 +112,17 @@ describe("Excel export", () => {
     expect(rowFor(ws, "CF-SPS-0142").getCell(col(ws, "Status")).value).toBe("Sold");
   });
 
+  test("the export reads one list", async () => {
+    const spy = vi.spyOn(prisma.specimen, "findMany");
+    try {
+      const { r } = await sheetOf({ status: ["AVAILABLE"] });
+      expect(r.rows).toBeGreaterThan(0);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test("header frozen, Excel filters on, about sheet filled", async () => {
     const sps = await db.category.findFirstOrThrow({ where: { name: "SPS" } });
     const { ws, about, r } = await sheetOf({ categoryIds: [sps.id], status: ["AVAILABLE"] });
@@ -160,5 +172,16 @@ describe("export route", () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await res.arrayBuffer());
     expect(wb.worksheets[0]!.rowCount - 1).toBe(await db.specimen.count({ where: { status: "AVAILABLE" } }));
+  });
+
+  test("repeated params: the export and the page agree", async () => {
+    const { cookie } = await signIn("staff@example.test");
+    const res = await get(headersFor(cookie), "status=SOLD&status=AVAILABLE");
+    expect(res.status).toBe(200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await res.arrayBuffer());
+    const statuses = wb.worksheets[0]!.getColumn(7).values.slice(2);
+    expect(statuses.length).toBe(await db.specimen.count({ where: { status: "SOLD" } }));
+    expect(new Set(statuses)).toEqual(new Set(["Sold"]));
   });
 });

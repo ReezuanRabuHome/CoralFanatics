@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { CORAL_SORTS, coralQueryToParams, parseCoralQuery, type CoralQuery } from "@/modules/livestock/list-query";
-import { parseDayRange, parseList, parseMoneyRange, parseSort } from "@/modules/shared/table-query";
+import { sortOptions, type TableColumn } from "@/components/admin/table/types";
+import { firstParams, parseDayRange, parseIntRange, parseList, parseMoneyRange, parseSort } from "@/modules/shared/table-query";
 
 describe("address parsing", () => {
   test("money ranges are read in dollars and kept in cents", () => {
@@ -62,5 +63,37 @@ describe("address parsing", () => {
     expect(parseCoralQuery({ status: "SOLD,AVAILABLE" }).status).toEqual(["SOLD", "AVAILABLE"]);
     expect(parseCoralQuery({ status: "ALL" }).status).toBeUndefined();
     expect(parseCoralQuery({ status: ["RESERVED", "SOLD"] }).status).toEqual(["RESERVED"]);
+  });
+});
+
+describe("range order and repeated params", () => {
+  test("a range entered back to front is swapped", () => {
+    expect(parseMoneyRange("200~50")).toEqual({ from: 5000, to: 20000 });
+    expect(parseIntRange("30~5")).toEqual({ from: 5, to: 30 });
+    const days = parseDayRange("2026-11-30~2026-11-01");
+    expect(days?.from?.toISOString()).toBe("2026-10-31T16:00:00.000Z");
+    expect(days?.to?.toISOString()).toBe("2026-11-30T15:59:59.999Z");
+    // One-sided and already-ordered ranges are unchanged.
+    expect(parseMoneyRange("50~200")).toEqual({ from: 5000, to: 20000 });
+    expect(parseIntRange("~5")).toEqual({ to: 5 });
+  });
+
+  test("firstParams takes the first value of each repeated param", () => {
+    expect(firstParams(new URLSearchParams("status=SOLD&status=AVAILABLE&q=x"))).toEqual({ status: "SOLD", q: "x" });
+  });
+});
+
+describe("sort words", () => {
+  test("a column can name its own sort words", () => {
+    const cols: TableColumn[] = [
+      { key: "status", label: "Status", sort: "status", sortWords: { asc: "Draft first", desc: "Unavailable first" } },
+      { key: "price", label: "Price", sort: "price", filter: { kind: "range", param: "price", unit: "money" } },
+    ];
+    expect(sortOptions(cols)).toEqual([
+      { value: "status:asc", label: "Status, Draft first" },
+      { value: "status:desc", label: "Status, Unavailable first" },
+      { value: "price:asc", label: "Price, low to high" },
+      { value: "price:desc", label: "Price, high to low" },
+    ]);
   });
 });

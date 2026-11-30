@@ -1,42 +1,65 @@
 "use client";
 
 import { useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { FilterEditor } from "./filters";
 import { useParamsNav } from "./nav";
 import { SortSelect } from "./SortMenu";
-import { addressValue, appliedValue, type SortOption, type TableColumn } from "./types";
+import { addressValue, appliedValue, sortValue, type SortOption, type TableColumn, type TableState } from "./types";
 
-/** Phone: one panel with every column's filter and the sort, applied together with Show results. */
+/**
+ * Phone: one panel with every column's filter and the sort, applied together with Show results.
+ * Clear all clears every filter and the search (`alsoClear` params), and keeps the sort, the view and a
+ * single value of a `tab` filter (the status tab).
+ */
 export function FilterPanel({
   columns,
   sorts,
   defaultSortLabel,
+  state,
+  alsoClear = [],
   className,
 }: {
   columns: TableColumn[];
   sorts: SortOption[];
   defaultSortLabel: string;
+  state: TableState;
+  alsoClear?: string[];
   className?: string;
 }) {
-  const sp = useSearchParams();
   const nav = useParamsNav();
   const filterable = columns.filter((c) => c.filter);
   const read = () => ({
-    sort: sp.get("sort") ? `${sp.get("sort")}:${sp.get("dir") === "desc" ? "desc" : "asc"}` : "",
-    ...Object.fromEntries(filterable.map((c) => [c.filter!.param, appliedValue(c.filter!, sp.get(c.filter!.param))])),
+    sort: sortValue(state.sort),
+    ...Object.fromEntries(filterable.map((c) => [c.filter!.param, appliedValue(c.filter!, state.values[c.filter!.param] ?? null)])),
   });
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>(read);
-  const active = filterable.filter((c) => appliedValue(c.filter!, sp.get(c.filter!.param))).length;
+  const active = filterable.filter((c) => appliedValue(c.filter!, state.values[c.filter!.param] ?? null)).length;
 
   const apply = (d: Record<string, string>) => {
     const [sort, dir] = d.sort ? d.sort.split(":") : [null, null];
     setOpen(false);
     nav({ sort, dir, ...Object.fromEntries(filterable.map((c) => [c.filter!.param, addressValue(c.filter!, d[c.filter!.param] ?? "")])) });
+  };
+
+  const clearAll = () => {
+    const kept = Object.fromEntries(
+      filterable.map((c) => {
+        const v = c.filter!.tab ? appliedValue(c.filter!, state.values[c.filter!.param] ?? null) : "";
+        return [c.filter!.param, v.includes(",") ? "" : v];
+      }),
+    );
+    const [sort, dir] = draft.sort ? draft.sort.split(":") : [null, null];
+    setOpen(false);
+    nav({
+      sort,
+      dir,
+      ...Object.fromEntries(filterable.map((c) => [c.filter!.param, addressValue(c.filter!, kept[c.filter!.param] ?? "")])),
+      ...Object.fromEntries(alsoClear.map((k) => [k, null])),
+    });
   };
 
   return (
@@ -84,7 +107,7 @@ export function FilterPanel({
             <Button type="submit" className="h-11 flex-1">
               Show results
             </Button>
-            <Button type="button" variant="ghost" className="h-11" onClick={() => apply({ sort: draft.sort ?? "" })}>
+            <Button type="button" variant="ghost" className="h-11" onClick={clearAll}>
               Clear all
             </Button>
           </div>

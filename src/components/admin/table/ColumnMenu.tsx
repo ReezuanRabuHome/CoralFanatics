@@ -1,27 +1,35 @@
 "use client";
 
 import { useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { Popover } from "radix-ui";
 import { ArrowDown, ArrowUp, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { FilterEditor } from "./filters";
 import { useParamsNav } from "./nav";
-import { addressValue, appliedValue, sortWords, type TableColumn } from "./types";
+import { addressValue, appliedValue, sortWords, type TableColumn, type TableState } from "./types";
 
 /**
  * Excel-style header menu: sort both ways plus the column's filter. Also used without sorting as a
  * stand-alone filter button (the Category control). Applying navigates; the server does the rest.
  */
-export function ColumnMenu({ column, trigger = "header", count }: { column: TableColumn; trigger?: "header" | "button"; count?: number }) {
-  const sp = useSearchParams();
+export function ColumnMenu({
+  column,
+  state,
+  trigger = "header",
+  count,
+}: {
+  column: TableColumn;
+  state: TableState;
+  trigger?: "header" | "button";
+  count?: number;
+}) {
   const nav = useParamsNav();
   const [open, setOpen] = useState(false);
   const spec = column.filter;
-  const applied = spec ? appliedValue(spec, sp.get(spec.param)) : "";
+  const applied = spec ? appliedValue(spec, state.values[spec.param] ?? null) : "";
   const [draft, setDraft] = useState(applied);
-  const sorted = column.sort && sp.get("sort") === column.sort ? (sp.get("dir") === "desc" ? "desc" : "asc") : null;
+  const sorted = column.sort && state.sort?.key === column.sort ? state.sort.dir : null;
   const words = sortWords(column);
   const filtered = applied !== "";
   const name = [column.label, sorted && `sorted ${words[sorted]}`, filtered && "filtered"].filter(Boolean).join(", ");
@@ -48,7 +56,7 @@ export function ColumnMenu({ column, trigger = "header", count }: { column: Tabl
           <button
             type="button"
             aria-label={name}
-            className="-mx-2 inline-flex h-9 items-center gap-1 rounded-[6px] px-2 font-medium text-fg-2 hover:bg-surface-3 hover:text-fg"
+            className="-mx-2 inline-flex h-11 items-center gap-1 rounded-[6px] px-2 font-medium text-fg-2 hover:bg-surface-3 hover:text-fg"
           >
             {column.label}
             {sorted === "asc" && <ArrowUp className="size-3.5 text-fg" aria-hidden />}

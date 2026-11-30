@@ -7,7 +7,7 @@ import { ColumnMenu } from "@/components/admin/table/ColumnMenu";
 import { FilterChips } from "@/components/admin/table/FilterChips";
 import { FilterPanel } from "@/components/admin/table/FilterPanel";
 import { SortMenu } from "@/components/admin/table/SortMenu";
-import { sortOptions, type TableColumn } from "@/components/admin/table/types";
+import { sortOptions, type TableColumn, type TableState } from "@/components/admin/table/types";
 import { SpecimenStatusPill } from "@/components/StatusBadge";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
@@ -72,7 +72,8 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
       key: "status",
       label: "Status",
       sort: "status",
-      filter: { kind: "ticks", param: "status", none: "ALL", options: STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s] })) },
+      sortWords: { asc: "Draft first", desc: "Unavailable first" },
+      filter: { kind: "ticks", param: "status", none: "ALL", tab: true, options: STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s] })) },
     },
     { key: "listed", label: "Listed", sort: "listed", filter: { kind: "range", param: "listed", unit: "day" } },
     { key: "days", label: "Days listed", sort: "days", filter: { kind: "range", param: "days", unit: "int" } },
@@ -80,6 +81,11 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
     { key: "paid", label: "Price paid", sort: "paid", filter: { kind: "range", param: "paid", unit: "money" } },
   ];
   const categoryColumn = columns[2]!;
+  // What the server applied (read and checked from the address), for the menus to show. No status is "ALL".
+  const state: TableState = {
+    values: { ...Object.fromEntries(coralQueryToParams(query)), status: query.status?.length ? query.status.join(",") : "ALL" },
+    sort: query.sort,
+  };
   const sorts = sortOptions(columns);
 
   // Chips: every filter except a single status, which the tabs already show.
@@ -118,11 +124,11 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
             className="h-11 w-full max-w-md rounded-[6px] border border-field bg-surface-2 px-3 text-fg placeholder:text-fg-3 focus:border-focus focus:outline-none"
           />
         </form>
-        <ColumnMenu column={{ ...categoryColumn, sort: undefined }} trigger="button" count={query.categoryIds?.length} />
-        <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} className="md:hidden" />
+        <ColumnMenu column={{ ...categoryColumn, sort: undefined }} state={state} trigger="button" count={query.categoryIds?.length} />
+        <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} state={state} alsoClear={["q"]} className="md:hidden" />
         {view === "board" && (
           <div className="hidden md:block">
-            <SortMenu options={sorts} defaultLabel={DEFAULT_SORT} />
+            <SortMenu options={sorts} defaultLabel={DEFAULT_SORT} state={state} />
           </div>
         )}
         <a
@@ -195,12 +201,12 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
             <thead className="text-xs text-fg-2">
               <tr className="border-b border-line">
                 {columns.map((c) => (
-                  <th key={c.key} scope="col" className="px-4 py-1.5 font-medium whitespace-nowrap">
+                  <th key={c.key} scope="col" className="px-4 py-0.5 font-medium whitespace-nowrap">
                     {c.filter || c.sort ? (
                       <>
                         <span className="md:hidden">{c.label}</span>
                         <span className="hidden md:inline-flex">
-                          <ColumnMenu column={c} />
+                          <ColumnMenu column={c} state={state} />
                         </span>
                       </>
                     ) : (

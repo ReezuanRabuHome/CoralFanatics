@@ -1,5 +1,4 @@
 import "server-only";
-import { prisma } from "@/lib/db";
 import { writeWorkbook, type SheetColumn, type SheetValue } from "@/lib/xlsx";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
@@ -38,57 +37,29 @@ const sgTime = (d: Date) =>
 export function exportCorals(actor: Actor, query: Omit<CoralQuery, "view">): Promise<Result<{ file: Buffer; filename: string; rows: number }>> {
   return run(async () => {
     await requireCan(actor, "livestock.status", "You don't have permission to see livestock.");
-    const listed = await listCorals(actor, query);
+    const listed = await listCorals(actor, query, { details: true });
     if (!listed.ok) throw new Error(listed.error);
     const { corals, facets } = listed;
 
-    // Details only the sheet needs: size, notes, reason, who marked an in-store sale, the order of an online sale.
-    const extra = await prisma.specimen.findMany({
-      where: { code: { in: corals.map((c) => c.code) } },
-      select: { id: true, code: true, sizeNote: true, specimenNotes: true, unavailableReason: true, soldOrderItemId: true },
-    });
-    const byCode = new Map(extra.map((e) => [e.code, e]));
-    const sales = await prisma.inventoryMovement.findMany({
-      where: { specimenId: { in: extra.map((e) => e.id) }, type: "SALE_IN_STORE" },
-      orderBy: { createdAt: "desc" },
-      select: { specimenId: true, userId: true },
-    });
-    const lastSaleBy = new Map<string, string | null>();
-    for (const m of sales) if (!lastSaleBy.has(m.specimenId!)) lastSaleBy.set(m.specimenId!, m.userId);
-    const users = new Map(
-      (await prisma.user.findMany({ where: { id: { in: [...lastSaleBy.values()].filter((v): v is string => !!v) } }, select: { id: true, name: true } })).map(
-        (u) => [u.id, u.name],
-      ),
-    );
-    const orderItems = await prisma.orderItem.findMany({
-      where: { id: { in: extra.map((e) => e.soldOrderItemId).filter((v): v is string => !!v) } },
-      select: { id: true, order: { select: { number: true } } },
-    });
-    const orderOf = new Map(orderItems.map((o) => [o.id, o.order.number]));
-
-    const rows: Record<string, SheetValue>[] = corals.map((c) => {
-      const e = byCode.get(c.code);
-      const by = e ? lastSaleBy.get(e.id) : undefined;
-      return {
-        code: c.code,
-        category: c.topCategory,
-        subCategory: c.subCategory,
-        species: c.species,
-        scientificName: c.scientificName,
-        size: e?.sizeNote ?? null,
-        status: STATUS_LABEL[c.status],
-        reason: c.status === "UNAVAILABLE" && e?.unavailableReason ? REASON[e.unavailableReason]! : null,
-        price: c.priceCents,
-        listed: c.publishedAt,
-        days: c.daysListed,
-        sold: c.status === "SOLD" ? c.soldAt : null,
-        soldWhere: c.status === "SOLD" ? (c.soldChannel === "IN_STORE" ? "In store" : c.soldChannel === "ONLINE" ? "Online" : null) : null,
-        paid: c.status === "SOLD" ? c.soldPriceCents : null,
-        soldBy: c.status === "SOLD" && c.soldChannel === "IN_STORE" && by ? (users.get(by) ?? null) : null,
-        order: c.status === "SOLD" && e?.soldOrderItemId ? (orderOf.get(e.soldOrderItemId) ?? null) : null,
-        notes: e?.specimenNotes ?? null,
-      };
-    });
+    const rows: Record<string, SheetValue>[] = corals.map((c) => ({
+      code: c.code,
+      category: c.topCategory,
+      subCategory: c.subCategory,
+      species: c.species,
+      scientificName: c.scientificName,
+      size: c.sizeNote,
+      status: STATUS_LABEL[c.status],
+      reason: c.status === "UNAVAILABLE" && c.unavailableReason ? REASON[c.unavailableReason]! : null,
+      price: c.priceCents,
+      listed: c.publishedAt,
+      days: c.daysListed,
+      sold: c.status === "SOLD" ? c.soldAt : null,
+      soldWhere: c.status === "SOLD" ? (c.soldChannel === "IN_STORE" ? "In store" : c.soldChannel === "ONLINE" ? "Online" : null) : null,
+      paid: c.status === "SOLD" ? c.soldPriceCents : null,
+      soldBy: c.soldBy,
+      order: c.orderNumber,
+      notes: c.notes,
+    }));
 
     const names = {
       categories: new Map(facets.categories.map((c) => [c.id, c.name])),

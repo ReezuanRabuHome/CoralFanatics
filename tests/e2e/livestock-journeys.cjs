@@ -216,6 +216,23 @@ async function noSidewaysScroll(page, label) {
     await owner.locator('nav[aria-label="Status"] a[aria-current="page"]', { hasText: "All" }).waitFor();
   });
 
+  await check("A filter the server ignores doesn't mark the column", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL&view=table&price=abc");
+    expect((await owner.getByRole("button", { name: "Price", exact: true }).count()) === 1, "Price header looks filtered for price=abc");
+    await owner.setViewportSize({ width: 600, height: 900 });
+    await owner.reload();
+    expect((await owner.getByRole("button", { name: "Filters", exact: true }).count()) === 1, "Filters shows a count for price=abc");
+    await owner.setViewportSize(ipad.viewport);
+  });
+
+  await check("Filter controls are at least 44 px to tap", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL&view=table&price=80~90");
+    const remove = await owner.getByRole("button", { name: "Remove Price filter" }).boundingBox();
+    expect(remove && remove.width >= 44 && remove.height >= 44, `chip remove button ${remove && remove.width}x${remove && remove.height}`);
+    const head = await owner.getByRole("button", { name: /^Price, filtered/ }).boundingBox();
+    expect(head && head.height >= 44, `header trigger height ${head && head.height}`);
+  });
+
   await check("Export downloads the rows shown", async () => {
     await owner.goto(BASE + "/admin/livestock?status=ALL&view=table&sort=price&dir=desc");
     const shown = await shownCodes(owner);
@@ -285,6 +302,15 @@ async function noSidewaysScroll(page, label) {
     await panel.getByRole("button", { name: "Show results" }).click();
     await staff.waitForURL((u) => u.searchParams.has("cat"));
     expect(new URL(staff.url()).searchParams.get("status") === "AVAILABLE", `status became ${new URL(staff.url()).searchParams.get("status")}`);
+  });
+
+  await check("Clear all in the phone panel also clears the search", async () => {
+    await staff.goto(BASE + "/admin/livestock?status=SOLD&view=table&q=acro&price=50~");
+    await staff.getByRole("button", { name: /^Filters/ }).click();
+    await staff.getByRole("dialog").getByRole("button", { name: "Clear all" }).click();
+    await staff.waitForURL((u) => !u.searchParams.has("q") && !u.searchParams.has("price"));
+    const u = new URL(staff.url());
+    expect(u.searchParams.get("status") === "SOLD" && u.searchParams.get("view") === "table", `kept status/view: ${u.search}`);
   });
 
   await check("Photos aren't reachable signed out", async () => {
