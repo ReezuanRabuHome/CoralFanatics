@@ -78,9 +78,15 @@ export default function HomePage() {
                 ["Additives", "/additives"],
               ].map(([label, href]) => (
                 <li key={label} className="border-b border-line">
-                  <Link href={href!} className="group flex items-center justify-between py-4 text-[19px] font-medium transition-[padding] duration-300 hover:pl-2">
+                  <Link
+                    href={href!}
+                    className="group flex items-center justify-between py-4 text-[19px] font-medium transition-[padding] duration-300 hover:pl-2"
+                  >
                     {label}
-                    <ChevronRight className="size-5 text-fg-3 transition-transform duration-300 group-hover:translate-x-1 group-hover:text-fg" strokeWidth={1.75} />
+                    <ChevronRight
+                      className="size-5 text-fg-3 transition-transform duration-300 group-hover:translate-x-1 group-hover:text-fg"
+                      strokeWidth={1.75}
+                    />
                   </Link>
                 </li>
               ))}
@@ -96,7 +102,14 @@ export default function HomePage() {
           </div>
           {skimmer && (
             <Link href={productHref(skimmer)} className="group block overflow-hidden rounded-[10px] bg-white p-6 lg:order-1">
-              <Photo src={skimmer.photo} alt={`${skimmer.brand} ${skimmer.name}`} tone="white" sizes="(min-width: 1024px) 45vw, 100vw" className="!bg-white" imgClassName="!object-contain transition-transform duration-700 group-hover:scale-[1.03]" />
+              <Photo
+                src={skimmer.photo}
+                alt={`${skimmer.brand} ${skimmer.name}`}
+                tone="white"
+                sizes="(min-width: 1024px) 45vw, 100vw"
+                className="!bg-white"
+                imgClassName="!object-contain transition-transform duration-700 group-hover:scale-[1.03]"
+              />
             </Link>
           )}
         </div>
@@ -108,7 +121,9 @@ export default function HomePage() {
           <div>
             <p className="eyebrow">About the shop</p>
             <h2 className="t-section mt-3 max-w-[16ch]">A reef shop in Singapore</h2>
-            <p className="t-sub mt-5 max-w-[40ch] text-fg-2">For hobbyists who care about every piece in their tank. Every coral is photographed here and sold as that exact piece.</p>
+            <p className="t-sub mt-5 max-w-[40ch] text-fg-2">
+              For hobbyists who care about every piece in their tank. Every coral is photographed here and sold as that exact piece.
+            </p>
             <Link href="/our-story" className="link mt-6 text-[17px]">
               Read our story <ChevronRight className="size-4" strokeWidth={2} aria-hidden />
             </Link>

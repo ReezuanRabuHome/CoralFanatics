@@ -67,7 +67,11 @@ export default function ConfirmationPage() {
             </div>
             <div>
               <p className="text-[13px] text-fg-2">What happens next</p>
-              <p className="t-small mt-1">{order.method === "COLLECTION" ? "We'll email you when your order is ready to collect." : "We'll email you when your order is out for delivery."}</p>
+              <p className="t-small mt-1">
+                {order.method === "COLLECTION"
+                  ? "We'll email you when your order is ready to collect."
+                  : "We'll email you when your order is out for delivery."}
+              </p>
             </div>
           </div>
           <ul className="mt-2">

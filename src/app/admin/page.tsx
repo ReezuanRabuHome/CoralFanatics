@@ -61,11 +61,17 @@ export default function AdminOverview() {
           <div className="mt-6 flex h-40 items-end gap-1.5" role="img" aria-label="Bar chart of sample daily sales">
             {daily.map((v, i) => (
               <div key={i} className="flex flex-1 flex-col items-center gap-1">
-                <div className={`w-full rounded-t-[3px] ${i === daily.length - 1 ? "bg-ocean-900" : "bg-ocean-300"}`} style={{ height: `${(v / 21) * 100}%` }} />
+                <div
+                  className={`w-full rounded-t-[3px] ${i === daily.length - 1 ? "bg-ocean-900" : "bg-ocean-300"}`}
+                  style={{ height: `${(v / 21) * 100}%` }}
+                />
               </div>
             ))}
           </div>
-          <div className="mt-2 flex justify-between text-[11px] text-ink-600"><span>13 Nov</span><span>Today</span></div>
+          <div className="mt-2 flex justify-between text-[11px] text-ink-600">
+            <span>13 Nov</span>
+            <span>Today</span>
+          </div>
         </section>
         <section className="rounded-lg border border-pearl-300 bg-pearl-50 lg:col-span-2">
           <h2 className="border-b border-pearl-300 px-5 py-3 font-semibold">Recent orders</h2>
@@ -74,7 +80,9 @@ export default function AdminOverview() {
               <li key={o.number}>
                 <Link href={`/admin/orders/${o.number}`} className="flex items-center gap-3 px-5 py-2.5 hover:bg-pearl-100">
                   <span className="tabular w-20 font-semibold">{o.number}</span>
-                  <span className="flex-1"><PaymentPill v={o.payment} /></span>
+                  <span className="flex-1">
+                    <PaymentPill v={o.payment} />
+                  </span>
                   <span className="tabular">{formatPrice(o.totalCents)}</span>
                 </Link>
               </li>
@@ -85,10 +93,18 @@ export default function AdminOverview() {
 
       <section className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-pearl-300 bg-pearl-50 px-5 py-4">
         <span className="font-semibold">Livestock</span>
-        <span className="tabular text-ink-600"><span className="font-semibold text-green-600">{avail}</span> available</span>
-        <span className="tabular text-ink-600"><span className="font-semibold text-amber-600">{reserved}</span> reserved</span>
-        <span className="tabular text-ink-600"><span className="font-semibold text-red-600">{sold}</span> sold (7d)</span>
-        <Link href="/admin/livestock" className="ml-auto font-semibold hover:underline">Open livestock board →</Link>
+        <span className="tabular text-ink-600">
+          <span className="font-semibold text-green-600">{avail}</span> available
+        </span>
+        <span className="tabular text-ink-600">
+          <span className="font-semibold text-amber-600">{reserved}</span> reserved
+        </span>
+        <span className="tabular text-ink-600">
+          <span className="font-semibold text-red-600">{sold}</span> sold (7d)
+        </span>
+        <Link href="/admin/livestock" className="ml-auto font-semibold hover:underline">
+          Open livestock board →
+        </Link>
       </section>
     </div>
   );

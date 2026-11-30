@@ -13,20 +13,30 @@ export default function OrdersList() {
           <thead className="text-xs text-ink-600">
             <tr className="border-b border-pearl-300">
               {["Order", "Date", "Customer", "Items", "Total", "Payment", "Fulfilment", "Method", "Scheduled"].map((h) => (
-                <th key={h} className={`px-4 py-2.5 font-medium ${h === "Total" ? "text-right" : ""}`}>{h}</th>
+                <th key={h} className={`px-4 py-2.5 font-medium ${h === "Total" ? "text-right" : ""}`}>
+                  {h}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-pearl-300">
             {sampleOrders.map((o) => (
               <tr key={o.number} className="h-12 hover:bg-pearl-100">
-                <td className="px-4"><Link href={`/admin/orders/${o.number}`} className="tabular font-semibold hover:underline">{o.number}</Link></td>
+                <td className="px-4">
+                  <Link href={`/admin/orders/${o.number}`} className="tabular font-semibold hover:underline">
+                    {o.number}
+                  </Link>
+                </td>
                 <td className="px-4 text-ink-600">{o.date}</td>
                 <td className="px-4">{o.customer}</td>
                 <td className="tabular px-4">{o.items}</td>
                 <td className="tabular px-4 text-right">{formatPrice(o.totalCents)}</td>
-                <td className="px-4"><PaymentPill v={o.payment} /></td>
-                <td className="px-4"><FulfilmentPill v={o.fulfilment} /></td>
+                <td className="px-4">
+                  <PaymentPill v={o.payment} />
+                </td>
+                <td className="px-4">
+                  <FulfilmentPill v={o.fulfilment} />
+                </td>
                 <td className="px-4">{o.method}</td>
                 <td className="px-4 text-ink-600">{o.scheduled}</td>
               </tr>

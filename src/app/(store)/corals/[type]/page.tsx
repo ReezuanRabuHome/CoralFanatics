@@ -25,13 +25,20 @@ export default async function CoralTypePage({ params }: { params: Promise<{ type
     <div className="bg-surface">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-8 lg:mb-10">
-          <h1 className="t-section"><WordsIn text={meta.title} /></h1>
-          <p className="t-sub hero-line mt-3 max-w-[46ch] text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>{meta.blurb}</p>
+          <h1 className="t-section">
+            <WordsIn text={meta.title} />
+          </h1>
+          <p className="t-sub hero-line mt-3 max-w-[46ch] text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>
+            {meta.blurb}
+          </p>
         </header>
         <div className="mb-8 border-b border-line">
           <SubNav
             current={`/corals/${type}`}
-            items={(Object.keys(coralTypes) as CoralType[]).map((t) => ({ label: `${coralTypes[t].label} Corals`.replace("Mushrooms Corals", "Mushrooms"), href: `/corals/${t}` }))}
+            items={(Object.keys(coralTypes) as CoralType[]).map((t) => ({
+              label: `${coralTypes[t].label} Corals`.replace("Mushrooms Corals", "Mushrooms"),
+              href: `/corals/${t}`,
+            }))}
           />
         </div>
         <CoralListing items={items} />

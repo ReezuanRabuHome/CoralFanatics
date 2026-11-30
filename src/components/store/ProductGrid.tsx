@@ -24,20 +24,40 @@ export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
       {subs.length > 1 && (
         <nav aria-label="Filter by type" className="no-scrollbar -mx-5 mb-8 overflow-x-auto px-5 md:mx-0 md:px-0">
           <ul className="flex gap-2">
-            <li><Link href={base} scroll={false} aria-current={!active ? "page" : undefined} className={chip(!active)}>All</Link></li>
+            <li>
+              <Link href={base} scroll={false} aria-current={!active ? "page" : undefined} className={chip(!active)}>
+                All
+              </Link>
+            </li>
             {subs.map((s) => (
               <li key={s}>
-                <Link href={`${base}?sub=${encodeURIComponent(s)}`} scroll={false} aria-current={active === s ? "page" : undefined} className={chip(active === s)}>{s}</Link>
+                <Link
+                  href={`${base}?sub=${encodeURIComponent(s)}`}
+                  scroll={false}
+                  aria-current={active === s ? "page" : undefined}
+                  className={chip(active === s)}
+                >
+                  {s}
+                </Link>
               </li>
             ))}
           </ul>
         </nav>
       )}
       {items.length === 0 ? (
-        <p className="py-20 text-center text-fg-2">Nothing here at the moment. <Link href={base} className="link">See everything</Link></p>
+        <p className="py-20 text-center text-fg-2">
+          Nothing here at the moment.{" "}
+          <Link href={base} className="link">
+            See everything
+          </Link>
+        </p>
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-          {items.map((p, i) => <li key={p.slug} className="card-in" style={{ "--i": i } as React.CSSProperties}><ProductCard p={p} className="h-full" /></li>)}
+          {items.map((p, i) => (
+            <li key={p.slug} className="card-in" style={{ "--i": i } as React.CSSProperties}>
+              <ProductCard p={p} className="h-full" />
+            </li>
+          ))}
         </ul>
       )}
     </>
@@ -48,7 +68,11 @@ export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
 export function ProductGridFallback({ all }: { all: Product[] }) {
   return (
     <ul className="mt-[68px] grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-      {all.map((p) => <li key={p.slug}><ProductCard p={p} className="h-full" /></li>)}
+      {all.map((p) => (
+        <li key={p.slug}>
+          <ProductCard p={p} className="h-full" />
+        </li>
+      ))}
     </ul>
   );
 }

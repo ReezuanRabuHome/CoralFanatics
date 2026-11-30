@@ -33,8 +33,12 @@ export function ProductListingPage({ section }: { section: Product["section"] })
     <div className="bg-surface">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-8 lg:mb-10">
-          <h1 className="t-section"><WordsIn text={meta.title} /></h1>
-          <p className="t-sub hero-line mt-3 max-w-[46ch] text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>{meta.blurb}</p>
+          <h1 className="t-section">
+            <WordsIn text={meta.title} />
+          </h1>
+          <p className="t-sub hero-line mt-3 max-w-[46ch] text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>
+            {meta.blurb}
+          </p>
         </header>
         <div className="mb-6 border-b border-line">
           <SubNav current={sectionHref[section]} items={siblings[section].map((s) => ({ label: sectionMeta[s].crumb, href: sectionHref[s] }))} />
@@ -56,20 +60,45 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
   const tabs = p.isLivestock
     ? [
         { id: "about", label: "About", content: <p>{p.description}</p> },
-        { id: "care", label: "Care and compatibility", content: <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p> },
-        { id: "fulfilment", label: "Collection and delivery", content: <div className="space-y-3"><p>{fulfilment.collection.detail}</p><p>{fulfilment.delivery.detail}</p><p className="text-fg-2">{policies.livestockTerms}</p></div> },
+        {
+          id: "care",
+          label: "Care and compatibility",
+          content: <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p>,
+        },
+        {
+          id: "fulfilment",
+          label: "Collection and delivery",
+          content: (
+            <div className="space-y-3">
+              <p>{fulfilment.collection.detail}</p>
+              <p>{fulfilment.delivery.detail}</p>
+              <p className="text-fg-2">{policies.livestockTerms}</p>
+            </div>
+          ),
+        },
       ]
     : [
         { id: "desc", label: "Overview", content: <p>{p.description}</p> },
         { id: "specs", label: "Tech specs", content: <FactsGrid facts={p.specs ?? []} /> },
-        { id: "fulfilment", label: "Collection and delivery", content: <div className="space-y-3"><p>{fulfilment.collection.detail}</p><p>{fulfilment.deliveryDryGoods.detail}</p></div> },
+        {
+          id: "fulfilment",
+          label: "Collection and delivery",
+          content: (
+            <div className="space-y-3">
+              <p>{fulfilment.collection.detail}</p>
+              <p>{fulfilment.deliveryDryGoods.detail}</p>
+            </div>
+          ),
+        },
       ];
 
   return (
     <>
       <div className="container-wide pt-20 pb-16 lg:pt-24">
         <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
-          <Link href={sectionHref[section]} className="hover:text-fg hover:underline">{meta.crumb}</Link>
+          <Link href={sectionHref[section]} className="hover:text-fg hover:underline">
+            {meta.crumb}
+          </Link>
           <ChevronRight className="size-3.5" aria-hidden />
           <span>{p.subCategory}</span>
         </nav>
@@ -84,11 +113,17 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
           </div>
           <div className="lg:col-span-5 lg:pt-4">
             {p.brand && <p className="mb-2 text-[15px] text-fg-2">{p.brand}</p>}
-            <h1 className="t-title"><WordsIn text={p.name} /></h1>
+            <h1 className="t-title">
+              <WordsIn text={p.name} />
+            </h1>
             {p.scientificName && <p className="latin mt-2 text-[19px] text-fg-2">{p.scientificName}</p>}
             {p.highlights && <p className="mt-4 text-[17px] text-fg-2">{p.highlights.join(". ")}.</p>}
-            <div className="mt-8"><BuyBox p={p} /></div>
-            <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6"><FulfilmentSummary livestock={p.isLivestock} /></div>
+            <div className="mt-8">
+              <BuyBox p={p} />
+            </div>
+            <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6">
+              <FulfilmentSummary livestock={p.isLivestock} />
+            </div>
             {p.facts && (
               <div className="mt-10">
                 <h2 className="mb-3 text-[15px] font-semibold">At a glance</h2>
@@ -97,12 +132,18 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
             )}
           </div>
         </div>
-        <div className="mt-20 lg:mt-28"><DetailTabs tabs={tabs} /></div>
+        <div className="mt-20 lg:mt-28">
+          <DetailTabs tabs={tabs} />
+        </div>
       </div>
       {related.length > 0 && (
         <div className="bg-surface">
           <Shelf title="You may also like.">
-            {related.map((x) => <li key={x.slug}><ProductCard p={x} /></li>)}
+            {related.map((x) => (
+              <li key={x.slug}>
+                <ProductCard p={x} />
+              </li>
+            ))}
           </Shelf>
         </div>
       )}

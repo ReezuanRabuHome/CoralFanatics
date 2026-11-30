@@ -34,7 +34,9 @@ export function FulfilmentSummary({ livestock }: { livestock: boolean; lines?: s
       ))}
       {livestock && (
         <li className="t-small pl-[34px]">
-          <Link href="/policies/livestock" className="link">Livestock policy</Link>
+          <Link href="/policies/livestock" className="link">
+            Livestock policy
+          </Link>
         </li>
       )}
     </ul>

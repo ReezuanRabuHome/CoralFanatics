@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { scrambleFrame } from "../../src/lib/decode.ts";
 
 test("progress 1 returns the code", () => {
-  assert.equal(scrambleFrame("CF-SPS-0146", 1, () => 0), "CF-SPS-0146");
+  assert.equal(
+    scrambleFrame("CF-SPS-0146", 1, () => 0),
+    "CF-SPS-0146",
+  );
 });
 
 test("prefix and dashes stay fixed", () => {

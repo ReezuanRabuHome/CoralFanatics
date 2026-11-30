@@ -97,7 +97,14 @@ export function HoldPanel({
 
   return (
     <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6">
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} className="surface-reading max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-2xl bg-surface-2 p-6 text-fg shadow-2xl sm:rounded-2xl md:p-8" data-surface="reading">
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="surface-reading max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-2xl bg-surface-2 p-6 text-fg shadow-2xl sm:rounded-2xl md:p-8"
+        data-surface="reading"
+      >
         <p className="eyebrow">Prototype: stands in for the HitPay payment page</p>
         <h2 id={titleId} ref={heading} tabIndex={-1} className="t-title mt-3 text-[26px] outline-none">
           Held for you while you pay
@@ -112,7 +119,10 @@ export function HoldPanel({
           </div>
           <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-surface-3">
             <span ref={bar} className="absolute inset-0 origin-left rounded-full bg-gradient-to-r from-glow-2 to-glow" />
-            <span ref={warnBar} className={`absolute inset-0 origin-left rounded-full bg-warn transition-opacity duration-500 ${warning ? "opacity-100" : "opacity-0"}`} />
+            <span
+              ref={warnBar}
+              className={`absolute inset-0 origin-left rounded-full bg-warn transition-opacity duration-500 ${warning ? "opacity-100" : "opacity-0"}`}
+            />
           </div>
           <p aria-live="polite" className="t-small mt-3 min-h-[2.6em] text-fg-2">
             {expired

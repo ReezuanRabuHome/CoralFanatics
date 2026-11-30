@@ -22,7 +22,12 @@ export default function OurStoryPage() {
         </div>
       </section>
 
-      <DiveTorch src="/photos/chalice-orange-teal.jpg" alt="Orange and teal chalice coral at Coral Fanatics" title="On a night dive, the torch finds the colour" caption="[DRAFT COPY: to be written with the owner]" />
+      <DiveTorch
+        src="/photos/chalice-orange-teal.jpg"
+        alt="Orange and teal chalice coral at Coral Fanatics"
+        title="On a night dive, the torch finds the colour"
+        caption="[DRAFT COPY: to be written with the owner]"
+      />
 
       <section className="py-20 lg:py-28">
         <div className="container-wide grid gap-3 md:grid-cols-3 md:gap-4">
@@ -38,7 +43,9 @@ export default function OurStoryPage() {
         </div>
         <div className="container-wide reveal mt-16 max-w-[760px] space-y-5 text-[19px] leading-relaxed">
           <p>Every coral in our shop is photographed as it is and sold as that exact piece, so what you see is what you take home.</p>
-          <p className="text-fg-2">The full story of Coral Fanatics, how it started and who&rsquo;s behind it, is being written with the owner and will appear here.</p>
+          <p className="text-fg-2">
+            The full story of Coral Fanatics, how it started and who&rsquo;s behind it, is being written with the owner and will appear here.
+          </p>
         </div>
       </section>
 

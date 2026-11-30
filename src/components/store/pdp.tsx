@@ -5,7 +5,17 @@ import { Check, Copy } from "lucide-react";
 import { Photo } from "@/components/Photo";
 
 /** Large single image with quiet dot pagination. */
-export function Gallery({ labels: slotLabels, tone, note, photos = [] }: { labels: string[]; tone: "specimen" | "light" | "white"; note?: string; photos?: string[] }) {
+export function Gallery({
+  labels: slotLabels,
+  tone,
+  note,
+  photos = [],
+}: {
+  labels: string[];
+  tone: "specimen" | "light" | "white";
+  note?: string;
+  photos?: string[];
+}) {
   const [i, setI] = useState(0);
   // Real photos replace the placeholder slots; with photos we show only those.
   const labels = photos.length ? photos.map((_, n) => slotLabels[n] ?? `Photo ${n + 1}`) : slotLabels;

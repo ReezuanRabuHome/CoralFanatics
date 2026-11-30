@@ -34,9 +34,7 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
             ))}
           </h1>
           <p className="meta latin text-[20px] text-fg-2">{piece.scientificName}</p>
-          <p className="meta t-sub max-w-[34ch] text-fg-2">
-            One colony, about {piece.sizeCm} cm. This exact piece, photographed in our shop.
-          </p>
+          <p className="meta t-sub max-w-[34ch] text-fg-2">One colony, about {piece.sizeCm} cm. This exact piece, photographed in our shop.</p>
           <div className="btns mt-2 flex flex-wrap items-center gap-3">
             <AddToBagButton line={{ kind: "specimen", code: piece.code }} className="btn btn-primary btn-lg" />
             <Link href={`/corals/${piece.type}`} className="btn btn-outline btn-lg">
@@ -48,7 +46,14 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
         <div className="hero-photo-wrap relative max-md:order-1">
           <div aria-hidden className="glowball" />
           <div className="hero-mask relative">
-            <Photo src={piece.photo} alt={`${piece.species}, specimen ${piece.code}`} ratio="1 / 0.86" priority sizes="(min-width: 768px) 55vw, 100vw" className="!bg-transparent" />
+            <Photo
+              src={piece.photo}
+              alt={`${piece.species}, specimen ${piece.code}`}
+              ratio="1 / 0.86"
+              priority
+              sizes="(min-width: 768px) 55vw, 100vw"
+              className="!bg-transparent"
+            />
           </div>
         </div>
       </div>

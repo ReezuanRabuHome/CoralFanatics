@@ -27,7 +27,10 @@ export default function OrderLookupPage() {
               e.preventDefault();
               const data = new FormData(e.currentTarget);
               const order = readLastOrder();
-              const ok = order && order.number.toLowerCase() === String(data.get("number")).trim().toLowerCase() && order.email.toLowerCase() === String(data.get("email")).trim().toLowerCase();
+              const ok =
+                order &&
+                order.number.toLowerCase() === String(data.get("number")).trim().toLowerCase() &&
+                order.email.toLowerCase() === String(data.get("email")).trim().toLowerCase();
               setFound(ok ? order : null);
               setMiss(!ok);
             }}
@@ -63,7 +66,9 @@ export default function OrderLookupPage() {
                 [found.method === "COLLECTION" ? "Collected" : "Delivered", false],
               ].map(([label, done], i) => (
                 <li key={String(label)} className="flex items-center gap-4">
-                  <span className={`grid size-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${done ? "bg-[#2f7d5b] text-white" : "bg-surface-2 text-fg-2 ring-1 ring-field"}`}>
+                  <span
+                    className={`grid size-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${done ? "bg-[#2f7d5b] text-white" : "bg-surface-2 text-fg-2 ring-1 ring-field"}`}
+                  >
                     {done ? <Check className="size-4" strokeWidth={2.5} /> : i + 1}
                   </span>
                   <span className={done ? "font-medium" : "text-fg-2"}>{label}</span>

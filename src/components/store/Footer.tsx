@@ -42,16 +42,18 @@ export function Footer() {
   return (
     <footer className="border-t border-line bg-surface text-[12px] leading-[1.35] text-fg-2">
       <div className="container-wide py-10">
-        <p className="border-b border-line pb-4">
-          Livestock photographs show the actual specimen unless marked as representative. Colours vary with lighting.
-        </p>
+        <p className="border-b border-line pb-4">Livestock photographs show the actual specimen unless marked as representative. Colours vary with lighting.</p>
         <div className="grid grid-cols-2 gap-x-6 gap-y-8 py-8 md:grid-cols-5">
           {cols.map((c) => (
             <div key={c.title}>
               <h2 className="mb-3 font-semibold text-fg">{c.title}</h2>
               <ul className="space-y-2.5">
                 {c.links.map(([label, href]) => (
-                  <li key={href}><Link href={href} className="hover:text-fg hover:underline">{label}</Link></li>
+                  <li key={href}>
+                    <Link href={href} className="hover:text-fg hover:underline">
+                      {label}
+                    </Link>
+                  </li>
                 ))}
               </ul>
             </div>
@@ -69,8 +71,17 @@ export function Footer() {
           <LogoBubbles size={72} />
           <p>Copyright © {new Date().getFullYear()} Coral Fanatics. All rights reserved.</p>
           <ul className="flex flex-wrap divide-x divide-line">
-            {[["Terms of Sale", "/policies/terms"], ["Privacy Policy", "/policies/privacy"], ["Livestock Terms", "/policies/livestock"], ["Returns", "/policies/returns"]].map(([l, h]) => (
-              <li key={h} className="px-2.5 first:pl-0"><Link href={h!} className="hover:text-fg hover:underline">{l}</Link></li>
+            {[
+              ["Terms of Sale", "/policies/terms"],
+              ["Privacy Policy", "/policies/privacy"],
+              ["Livestock Terms", "/policies/livestock"],
+              ["Returns", "/policies/returns"],
+            ].map(([l, h]) => (
+              <li key={h} className="px-2.5 first:pl-0">
+                <Link href={h!} className="hover:text-fg hover:underline">
+                  {l}
+                </Link>
+              </li>
             ))}
           </ul>
           <p>Singapore</p>

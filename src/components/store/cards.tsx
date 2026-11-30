@@ -34,7 +34,12 @@ export function SpecimenCard({ s, className = "", tabIndex }: { s: Specimen; cla
       <span aria-hidden className="fluoro-glow" />
       <div className="fluoro-body">
         <div className={`overflow-hidden ${sold ? "opacity-50" : ""}`}>
-          <Photo src={s.photo} alt={`${s.species}, specimen ${s.code}`} sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw" imgClassName="fluoro-photo" />
+          <Photo
+            src={s.photo}
+            alt={`${s.species}, specimen ${s.code}`}
+            sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
+            imgClassName="fluoro-photo"
+          />
         </div>
         <div className="px-4 pt-4 pb-5">
           {s.listedDaysAgo <= 1 && !sold && <NewLabel />}

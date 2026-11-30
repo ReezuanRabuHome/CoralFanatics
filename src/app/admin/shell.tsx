@@ -49,10 +49,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </Link>
           ))}
           <div className="my-3 border-t border-pearl-300" />
-          <Link href="/admin/settings" className="flex h-9 items-center gap-3 rounded-md px-3 font-medium hover:bg-pearl-100"><Settings className="size-4" strokeWidth={1.75} />Settings</Link>
-          <Link href="/" className="flex h-9 items-center gap-3 rounded-md px-3 font-medium hover:bg-pearl-100"><ArrowUpRight className="size-4" strokeWidth={1.75} />View store</Link>
+          <Link href="/admin/settings" className="flex h-9 items-center gap-3 rounded-md px-3 font-medium hover:bg-pearl-100">
+            <Settings className="size-4" strokeWidth={1.75} />
+            Settings
+          </Link>
+          <Link href="/" className="flex h-9 items-center gap-3 rounded-md px-3 font-medium hover:bg-pearl-100">
+            <ArrowUpRight className="size-4" strokeWidth={1.75} />
+            View store
+          </Link>
         </nav>
-        <div className="border-t border-pearl-300 p-4 text-xs text-ink-600">Signed in as <span className="font-semibold text-ink-900">Owner (sample)</span></div>
+        <div className="border-t border-pearl-300 p-4 text-xs text-ink-600">
+          Signed in as <span className="font-semibold text-ink-900">Owner (sample)</span>
+        </div>
       </aside>
 
       {/* Top bar */}
@@ -61,9 +69,15 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <Image src="/brand/mark.png" alt="Coral Fanatics" width={32} height={19} className="h-auto w-8 lg:hidden" />
           <label className="relative max-w-md flex-1">
             <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-600" />
-            <input className="h-9 w-full rounded-md border border-pearl-300 bg-pearl-100 pr-3 pl-9 text-sm placeholder:text-ink-600" placeholder="Search orders, specimen ID, products…" />
+            <input
+              className="h-9 w-full rounded-md border border-pearl-300 bg-pearl-100 pr-3 pl-9 text-sm placeholder:text-ink-600"
+              placeholder="Search orders, specimen ID, products…"
+            />
           </label>
-          <Link href="/admin/livestock#new" className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md bg-ocean-900 px-3 text-sm font-semibold text-pearl-50 hover:bg-ocean-700">
+          <Link
+            href="/admin/livestock#new"
+            className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md bg-ocean-900 px-3 text-sm font-semibold text-pearl-50 hover:bg-ocean-700"
+          >
             <Plus className="size-4" /> <span className="hidden sm:inline">New specimen</span>
           </Link>
         </header>
@@ -73,14 +87,24 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       {/* Mobile bottom tabs */}
       <nav aria-label="Admin mobile" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-pearl-300 bg-pearl-50 lg:hidden">
         {[nav[0]!, nav[1]!, nav[2]!].map((n) => (
-          <Link key={n.label} href={n.href} className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium ${isActive(n.href) ? "text-ink-900" : "text-ink-600"}`}>
-            <n.icon className="size-5" strokeWidth={1.75} />{n.label}
+          <Link
+            key={n.label}
+            href={n.href}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium ${isActive(n.href) ? "text-ink-900" : "text-ink-600"}`}
+          >
+            <n.icon className="size-5" strokeWidth={1.75} />
+            {n.label}
           </Link>
         ))}
         <Link href="/admin/livestock#new" className="flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium text-ink-600">
-          <span className="grid size-8 place-items-center rounded-full bg-ocean-900 text-pearl-50"><Plus className="size-4" /></span>
+          <span className="grid size-8 place-items-center rounded-full bg-ocean-900 text-pearl-50">
+            <Plus className="size-4" />
+          </span>
         </Link>
-        <button className="flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium text-ink-600"><MoreHorizontal className="size-5" />More</button>
+        <button className="flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium text-ink-600">
+          <MoreHorizontal className="size-5" />
+          More
+        </button>
       </nav>
     </div>
   );

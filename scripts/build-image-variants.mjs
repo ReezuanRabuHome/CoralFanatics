@@ -24,7 +24,10 @@ for (const file of files) {
     try {
       if ((await stat(out)).mtimeMs >= (await stat(input)).mtimeMs) continue; // up to date
     } catch {}
-    await sharp(input).resize({ width: Math.min(w, original ?? w), withoutEnlargement: true }).webp({ quality: 78 }).toFile(out);
+    await sharp(input)
+      .resize({ width: Math.min(w, original ?? w), withoutEnlargement: true })
+      .webp({ quality: 78 })
+      .toFile(out);
     made++;
   }
 }

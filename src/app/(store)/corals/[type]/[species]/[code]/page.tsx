@@ -44,7 +44,9 @@ export default async function SpecimenPage({ params }: { params: Params }) {
     <>
       <div className="container-wide pt-20 pb-16 lg:pt-24">
         <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
-          <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">{s.type === "mushrooms" ? "Mushrooms" : `${type.label} Corals`}</Link>
+          <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">
+            {s.type === "mushrooms" ? "Mushrooms" : `${type.label} Corals`}
+          </Link>
           <ChevronRight className="size-3.5" aria-hidden />
           <span>{s.subType}</span>
         </nav>
@@ -60,10 +62,19 @@ export default async function SpecimenPage({ params }: { params: Params }) {
           </div>
 
           <div className="lg:col-span-5 lg:pt-4">
-            {s.listedDaysAgo <= 1 && <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-fg"><span aria-hidden data-new-dot className="size-1.5 rounded-full bg-gold shadow-[0_0_8px_var(--color-gold)]" />New</p>}
-            <h1 className="t-title"><WordsIn text={s.species} /></h1>
+            {s.listedDaysAgo <= 1 && (
+              <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-fg">
+                <span aria-hidden data-new-dot className="size-1.5 rounded-full bg-gold shadow-[0_0_8px_var(--color-gold)]" />
+                New
+              </p>
+            )}
+            <h1 className="t-title">
+              <WordsIn text={s.species} />
+            </h1>
             <p className="latin mt-2 text-[19px] text-fg-2">{s.scientificName}</p>
-            <div className="mt-2"><CopyId id={s.code} /></div>
+            <div className="mt-2">
+              <CopyId id={s.code} />
+            </div>
 
             <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2">
               <p className="tabular text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(s.priceCents)}</p>
@@ -76,9 +87,13 @@ export default async function SpecimenPage({ params }: { params: Params }) {
               {canBuy ? (
                 <AddToBagButton line={{ kind: "specimen", code: s.code }} className="btn btn-primary btn-lg w-full" />
               ) : siblings.length ? (
-                <a href="#siblings" className="btn btn-quiet btn-lg w-full">See other {s.species} pieces</a>
+                <a href="#siblings" className="btn btn-quiet btn-lg w-full">
+                  See other {s.species} pieces
+                </a>
               ) : (
-                <button className="btn btn-primary btn-lg w-full" disabled>Not available</button>
+                <button className="btn btn-primary btn-lg w-full" disabled>
+                  Not available
+                </button>
               )}
             </div>
 
@@ -122,8 +137,8 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 label: "Care",
                 content: (
                   <p>
-                    {s.lighting} lighting, {s.flow.toLowerCase()} flow, best placed in the {s.placement.toLowerCase()} part of the reef.
-                    Suited to {s.care.toLowerCase()} reef keepers. <span className="text-fg-2">Water parameters will be added if provided by the shop.</span>
+                    {s.lighting} lighting, {s.flow.toLowerCase()} flow, best placed in the {s.placement.toLowerCase()} part of the reef. Suited to{" "}
+                    {s.care.toLowerCase()} reef keepers. <span className="text-fg-2">Water parameters will be added if provided by the shop.</span>
                   </p>
                 ),
               },
@@ -146,13 +161,21 @@ export default async function SpecimenPage({ params }: { params: Params }) {
       {siblings.length > 0 && (
         <div id="siblings" className="scroll-mt-12 border-t border-line bg-surface">
           <Shelf title={`More ${s.species}.`} tagline="Other pieces of the same coral.">
-            {siblings.map((x) => <li key={x.code}><SpecimenCard s={x} /></li>)}
+            {siblings.map((x) => (
+              <li key={x.code}>
+                <SpecimenCard s={x} />
+              </li>
+            ))}
           </Shelf>
         </div>
       )}
       <div className="border-t border-line bg-surface">
         <Shelf title={`More ${type.label}.`} tagline="You may also like.">
-          {more.map((x) => <li key={x.code}><SpecimenCard s={x} /></li>)}
+          {more.map((x) => (
+            <li key={x.code}>
+              <SpecimenCard s={x} />
+            </li>
+          ))}
         </Shelf>
       </div>
 

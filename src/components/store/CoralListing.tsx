@@ -29,12 +29,18 @@ const sorts = {
 
 function test(s: Specimen, key: Key, id: string) {
   switch (key) {
-    case "sub": return s.subType === id;
-    case "colour": return s.colours.includes(id);
-    case "price": return priceBands.find((p) => p.id === id)!.test(s.priceCents);
-    case "lighting": return s.lighting === id;
-    case "flow": return s.flow.includes(id);
-    case "care": return s.care === id;
+    case "sub":
+      return s.subType === id;
+    case "colour":
+      return s.colours.includes(id);
+    case "price":
+      return priceBands.find((p) => p.id === id)!.test(s.priceCents);
+    case "lighting":
+      return s.lighting === id;
+    case "flow":
+      return s.flow.includes(id);
+    case "care":
+      return s.care === id;
   }
 }
 
@@ -89,14 +95,20 @@ export function CoralListing({ items }: { items: Specimen[] }) {
           </button>
         ))}
         {active.length > 0 && (
-          <button onClick={() => setF(empty)} className="link t-small">Clear all</button>
+          <button onClick={() => setF(empty)} className="link t-small">
+            Clear all
+          </button>
         )}
         <div className="ml-auto flex items-center gap-5">
           <span className="tabular t-small hidden text-fg-2 sm:inline">{results.length} pieces</span>
           <label className="t-small flex items-center gap-1.5 text-fg-2">
             Sort by
             <select className="cursor-pointer bg-transparent font-medium text-fg" value={sort} onChange={(e) => setSort(e.target.value as keyof typeof sorts)}>
-              {Object.entries(sorts).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              {Object.entries(sorts).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.label}
+                </option>
+              ))}
             </select>
           </label>
         </div>
@@ -105,11 +117,17 @@ export function CoralListing({ items }: { items: Specimen[] }) {
       {results.length === 0 ? (
         <div className="py-24 text-center">
           <p className="t-h3">No corals match these filters.</p>
-          <button className="link mt-3" onClick={() => setF(empty)}>Clear filters</button>
+          <button className="link mt-3" onClick={() => setF(empty)}>
+            Clear filters
+          </button>
         </div>
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-          {results.map((s, i) => <li key={s.code} className="card-in" style={{ "--i": i } as React.CSSProperties}><SpecimenCard s={s} className="h-full" /></li>)}
+          {results.map((s, i) => (
+            <li key={s.code} className="card-in" style={{ "--i": i } as React.CSSProperties}>
+              <SpecimenCard s={s} className="h-full" />
+            </li>
+          ))}
         </ul>
       )}
 
@@ -126,7 +144,9 @@ export function CoralListing({ items }: { items: Specimen[] }) {
         >
           <div className="flex items-center justify-between px-6 pt-6 pb-2">
             <h2 className="t-h3">Filter</h2>
-            <button onClick={() => setOpen(false)} className="grid size-9 place-items-center rounded-md bg-surface-3" aria-label="Close"><X className="size-4" /></button>
+            <button onClick={() => setOpen(false)} className="grid size-9 place-items-center rounded-md bg-surface-3" aria-label="Close">
+              <X className="size-4" />
+            </button>
           </div>
           <div className="flex-1 overflow-y-auto px-6">
             {groups.map((g) => (
@@ -158,8 +178,12 @@ export function CoralListing({ items }: { items: Specimen[] }) {
             </label>
           </div>
           <div className="flex gap-3 border-t border-line p-5">
-            <button className="btn btn-quiet flex-1" onClick={() => setF(empty)}>Clear</button>
-            <button className="btn btn-primary flex-[2]" onClick={() => setOpen(false)}>Show {results.length} results</button>
+            <button className="btn btn-quiet flex-1" onClick={() => setF(empty)}>
+              Clear
+            </button>
+            <button className="btn btn-primary flex-[2]" onClick={() => setOpen(false)}>
+              Show {results.length} results
+            </button>
           </div>
         </div>
       </div>

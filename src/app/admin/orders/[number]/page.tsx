@@ -36,22 +36,46 @@ export default async function OrderDetail({ params }: { params: Promise<{ number
 
   return (
     <div className="mx-auto max-w-[1200px]">
-      <Link href="/admin" className="inline-flex items-center gap-1 text-ink-600 hover:text-ink-900"><ChevronLeft className="size-4" />Orders</Link>
+      <Link href="/admin" className="inline-flex items-center gap-1 text-ink-600 hover:text-ink-900">
+        <ChevronLeft className="size-4" />
+        Orders
+      </Link>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="tabular font-display text-2xl font-semibold">#{order.number}</h1>
-          <p className="mt-1 text-ink-600">{order.date} · {order.method}</p>
+          <p className="mt-1 text-ink-600">
+            {order.date} · {order.method}
+          </p>
         </div>
         <div className="flex gap-2">
-          <button className="inline-flex h-9 items-center gap-2 rounded-md border border-pearl-300 bg-pearl-50 px-3 font-semibold hover:bg-pearl-100"><Printer className="size-4" />Packing slip</button>
-          <button className="inline-flex h-9 items-center rounded-md bg-ocean-900 px-3 font-semibold text-pearl-50 hover:bg-ocean-700">Mark out for delivery</button>
+          <button className="inline-flex h-9 items-center gap-2 rounded-md border border-pearl-300 bg-pearl-50 px-3 font-semibold hover:bg-pearl-100">
+            <Printer className="size-4" />
+            Packing slip
+          </button>
+          <button className="inline-flex h-9 items-center rounded-md bg-ocean-900 px-3 font-semibold text-pearl-50 hover:bg-ocean-700">
+            Mark out for delivery
+          </button>
         </div>
       </div>
 
       <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3 rounded-lg border border-pearl-300 bg-pearl-50 px-5 py-4">
-        <div><p className="text-xs text-ink-600">Payment</p><div className="mt-1 flex items-center gap-2"><PaymentPill v={order.payment} /><span className="text-xs text-ink-600">Set by HitPay only</span></div></div>
-        <div><p className="text-xs text-ink-600">Fulfilment</p><div className="mt-1"><FulfilmentPill v={order.fulfilment} /></div></div>
-        <div><p className="text-xs text-ink-600">Scheduled</p><p className="mt-1 font-semibold">{order.scheduled} · PM [window TBC]</p></div>
+        <div>
+          <p className="text-xs text-ink-600">Payment</p>
+          <div className="mt-1 flex items-center gap-2">
+            <PaymentPill v={order.payment} />
+            <span className="text-xs text-ink-600">Set by HitPay only</span>
+          </div>
+        </div>
+        <div>
+          <p className="text-xs text-ink-600">Fulfilment</p>
+          <div className="mt-1">
+            <FulfilmentPill v={order.fulfilment} />
+          </div>
+        </div>
+        <div>
+          <p className="text-xs text-ink-600">Scheduled</p>
+          <p className="mt-1 font-semibold">{order.scheduled} · PM [window TBC]</p>
+        </div>
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
@@ -61,20 +85,40 @@ export default async function OrderDetail({ params }: { params: Promise<{ number
             <ul className="divide-y divide-pearl-300">
               {lines.map((l) => (
                 <li key={l.sub} className="flex items-center gap-4 px-5 py-3">
-                  <div className="w-12 shrink-0"><PhotoPlaceholder label={l.title} tone={l.livestock ? "specimen" : "light"} compact rounded={false} /></div>
+                  <div className="w-12 shrink-0">
+                    <PhotoPlaceholder label={l.title} tone={l.livestock ? "specimen" : "light"} compact rounded={false} />
+                  </div>
                   <div className="flex-1">
-                    <p className="font-semibold">{l.livestock && <span className="mr-1 text-gold-700" title="Livestock">◆</span>}{l.title}</p>
+                    <p className="font-semibold">
+                      {l.livestock && (
+                        <span className="mr-1 text-gold-700" title="Livestock">
+                          ◆
+                        </span>
+                      )}
+                      {l.title}
+                    </p>
                     <p className={l.livestock ? "t-id text-ink-600" : "text-[13px] text-ink-600"}>{l.sub}</p>
                   </div>
-                  <span className="tabular text-ink-600">{formatPrice(l.unit)} × {l.qty}</span>
+                  <span className="tabular text-ink-600">
+                    {formatPrice(l.unit)} × {l.qty}
+                  </span>
                   <span className="tabular w-24 text-right font-semibold">{formatPrice(l.unit * l.qty)}</span>
                 </li>
               ))}
             </ul>
             <dl className="space-y-1.5 border-t border-pearl-300 px-5 py-4">
-              <div className="flex justify-between"><dt className="text-ink-600">Subtotal</dt><dd className="tabular">{formatPrice(subtotal)}</dd></div>
-              <div className="flex justify-between"><dt className="text-ink-600">Delivery</dt><dd className="tabular">{formatPrice(delivery)}</dd></div>
-              <div className="flex justify-between pt-1 text-base font-semibold"><dt>Total</dt><dd className="tabular">{formatPrice(subtotal + delivery)}</dd></div>
+              <div className="flex justify-between">
+                <dt className="text-ink-600">Subtotal</dt>
+                <dd className="tabular">{formatPrice(subtotal)}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-ink-600">Delivery</dt>
+                <dd className="tabular">{formatPrice(delivery)}</dd>
+              </div>
+              <div className="flex justify-between pt-1 text-base font-semibold">
+                <dt>Total</dt>
+                <dd className="tabular">{formatPrice(subtotal + delivery)}</dd>
+              </div>
             </dl>
           </section>
 
@@ -98,7 +142,10 @@ export default async function OrderDetail({ params }: { params: Promise<{ number
             <p className="mt-3">{order.customer}</p>
             <p className="text-ink-600">customer@example.com</p>
             <p className="text-ink-600">+65 8XXX XXXX</p>
-            <button className="mt-3 inline-flex items-center gap-1.5 font-semibold hover:underline"><MessageCircle className="size-4" />WhatsApp customer</button>
+            <button className="mt-3 inline-flex items-center gap-1.5 font-semibold hover:underline">
+              <MessageCircle className="size-4" />
+              WhatsApp customer
+            </button>
           </section>
           <section className="rounded-lg border border-pearl-300 bg-pearl-50 p-5">
             <h2 className="font-semibold">{order.method}</h2>

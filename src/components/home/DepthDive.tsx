@@ -68,14 +68,30 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
   }, []);
 
   return (
-    <section ref={section} data-depth-dive data-paused={inView ? "false" : "true"} aria-label="Corals and marine life, by depth" className="depth-dive relative">
+    <section
+      ref={section}
+      data-depth-dive
+      data-paused={inView ? "false" : "true"}
+      aria-label="Corals and marine life, by depth"
+      className="depth-dive relative"
+    >
       <div aria-hidden className="depth-bg">
         <div className="depth-layer depth-l0" />
         <div ref={mid} className="depth-layer depth-l1" />
         <div ref={deep} className="depth-layer depth-l2" />
         <div ref={snow} className="depth-snow">
           {SNOW.map((s, i) => (
-            <i key={i} style={{ left: `${s.left}%`, top: `${s.top}%`, width: s.size, height: s.size, animationDuration: `${s.duration}s`, animationDelay: `${s.delay}s` }} />
+            <i
+              key={i}
+              style={{
+                left: `${s.left}%`,
+                top: `${s.top}%`,
+                width: s.size,
+                height: s.size,
+                animationDuration: `${s.duration}s`,
+                animationDelay: `${s.delay}s`,
+              }}
+            />
           ))}
         </div>
       </div>

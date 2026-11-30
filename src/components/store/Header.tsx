@@ -35,9 +35,7 @@ export function Header() {
     const header = document.querySelector<HTMLElement>("header[data-site-header]");
     const on = () => {
       const probe = 24;
-      const under = document
-        .elementsFromPoint(window.innerWidth / 2, probe)
-        .find((el) => !header?.contains(el) && el.closest("[data-surface]"));
+      const under = document.elementsFromPoint(window.innerWidth / 2, probe).find((el) => !header?.contains(el) && el.closest("[data-surface]"));
       const region = under?.closest<HTMLElement>("[data-surface]");
       setSurface(region?.dataset.surface === "reading" ? "reading" : "actinic");
     };
@@ -56,9 +54,14 @@ export function Header() {
 
   return (
     <>
-      <header data-site-header className={`${scope} fixed inset-x-0 top-0 z-50 border-b border-line/60 bg-surface/80 text-fg backdrop-blur-xl backdrop-saturate-150`}>
+      <header
+        data-site-header
+        className={`${scope} fixed inset-x-0 top-0 z-50 border-b border-line/60 bg-surface/80 text-fg backdrop-blur-xl backdrop-saturate-150`}
+      >
         <div className="container-wide flex h-12 items-center justify-between">
-          <Link href="/" aria-label="Coral Fanatics home" className="shrink-0"><Badge size={34} href={null} priority /></Link>
+          <Link href="/" aria-label="Coral Fanatics home" className="shrink-0">
+            <Badge size={34} href={null} priority />
+          </Link>
           <nav aria-label="Main" className="hidden items-center gap-9 md:flex">
             {navItems.map((n) => (
               <Link key={n.href} href={n.href} className="text-[14px] font-medium text-gold-text transition-opacity hover:opacity-80">
@@ -70,15 +73,27 @@ export function Header() {
             <Link href="/search" aria-label="Search" className="grid size-9 place-items-center opacity-90 hover:opacity-100">
               <Search className="size-[17px]" strokeWidth={1.6} />
             </Link>
-            <button onClick={() => setOpen(true)} aria-label={`Bag, ${count} items`} className="relative grid size-9 place-items-center opacity-90 hover:opacity-100">
+            <button
+              onClick={() => setOpen(true)}
+              aria-label={`Bag, ${count} items`}
+              className="relative grid size-9 place-items-center opacity-90 hover:opacity-100"
+            >
               <ShoppingBag className="size-[17px]" strokeWidth={1.6} />
               {count > 0 && (
-                <span key={addedTick} className={`tabular absolute right-0.5 bottom-1 grid size-[15px] place-items-center rounded-full bg-current text-[9px] font-semibold ${addedTick ? "bump" : ""}`}>
+                <span
+                  key={addedTick}
+                  className={`tabular absolute right-0.5 bottom-1 grid size-[15px] place-items-center rounded-full bg-current text-[9px] font-semibold ${addedTick ? "bump" : ""}`}
+                >
                   <span className="text-surface">{count}</span>
                 </span>
               )}
             </button>
-            <button className="relative grid size-9 place-items-center md:hidden" aria-label={menuOpen ? "Close menu" : "Open menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
+            <button
+              className="relative grid size-9 place-items-center md:hidden"
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
               <span className={`absolute h-px w-[17px] bg-current transition-transform duration-300 ${menuOpen ? "rotate-45" : "-translate-y-[4px]"}`} />
               <span className={`absolute h-px w-[17px] bg-current transition-transform duration-300 ${menuOpen ? "-rotate-45" : "translate-y-[4px]"}`} />
             </button>
@@ -87,17 +102,29 @@ export function Header() {
       </header>
 
       {/* Mobile menu: full-screen, large type */}
-      <div className={`${scope} fixed inset-0 top-12 z-40 bg-surface text-fg transition-[opacity,visibility] duration-300 md:hidden ${menuOpen ? "visible opacity-100" : "invisible opacity-0"}`}>
+      <div
+        className={`${scope} fixed inset-0 top-12 z-40 bg-surface text-fg transition-[opacity,visibility] duration-300 md:hidden ${menuOpen ? "visible opacity-100" : "invisible opacity-0"}`}
+      >
         {/* Remounts on open so the items arrive in sequence */}
         <nav key={String(menuOpen)} aria-label="Mobile" className="container-wide flex flex-col pt-6">
           {navItems.map((n, i) => (
-            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className="hero-line font-heading py-2 text-[32px] font-medium tracking-[-0.02em] text-gold-text" style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
+            <Link
+              key={n.href}
+              href={n.href}
+              onClick={() => setMenuOpen(false)}
+              className="hero-line font-heading py-2 text-[32px] font-medium tracking-[-0.02em] text-gold-text"
+              style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}
+            >
               {n.label}
             </Link>
           ))}
           <div className="hero-line mt-8 flex flex-col gap-3 text-[17px]" style={{ "--i": 1.5 } as React.CSSProperties}>
-            <Link href="/search" onClick={() => setMenuOpen(false)} className="text-fg-2">Search</Link>
-            <Link href="/order-lookup" onClick={() => setMenuOpen(false)} className="text-fg-2">Check an order</Link>
+            <Link href="/search" onClick={() => setMenuOpen(false)} className="text-fg-2">
+              Search
+            </Link>
+            <Link href="/order-lookup" onClick={() => setMenuOpen(false)} className="text-fg-2">
+              Check an order
+            </Link>
           </div>
           <div className="t-small hero-line mt-10 space-y-1 text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>
             <p className="font-medium text-fg">Visit the shop</p>

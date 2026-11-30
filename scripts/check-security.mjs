@@ -14,7 +14,10 @@ import { execSync } from "node:child_process";
 
 const OUT = "out";
 let failed = 0;
-const fail = (m) => { failed++; console.log(`✗ ${m}`); };
+const fail = (m) => {
+  failed++;
+  console.log(`✗ ${m}`);
+};
 const pass = (m) => console.log(`✓ ${m}`);
 
 function walk(dir) {
@@ -23,7 +26,10 @@ function walk(dir) {
     return statSync(p).isDirectory() ? walk(p) : [p];
   });
 }
-if (!existsSync(OUT)) { console.log("✗ out/ not found: run npm run build:preview first"); process.exit(1); }
+if (!existsSync(OUT)) {
+  console.log("✗ out/ not found: run npm run build:preview first");
+  process.exit(1);
+}
 const files = walk(OUT);
 
 const maps = files.filter((f) => f.endsWith(".map"));
@@ -44,7 +50,9 @@ for (const f of text) {
 }
 hits.length ? fail(`possible secrets: ${hits.slice(0, 3).join("; ")}`) : pass("no secrets found in published files");
 
-const envFiles = execSync("git ls-files", { encoding: "utf8" }).split("\n").filter((f) => /(^|\/)\.env(\.|$)/.test(f));
+const envFiles = execSync("git ls-files", { encoding: "utf8" })
+  .split("\n")
+  .filter((f) => /(^|\/)\.env(\.|$)/.test(f));
 envFiles.length ? fail(`.env files tracked in git: ${envFiles.join(", ")}`) : pass("no .env files tracked in git");
 
 const required = [
@@ -66,7 +74,10 @@ if (!existsSync(hf)) {
   const lines = readFileSync(hf, "utf8").split("\n");
   if (lines[0].trim() !== "/*") fail("out/_headers must start with a /* rule so headers apply to every path");
   const headers = {};
-  for (const l of lines.slice(1)) { const m = l.match(/^\s+([^:]+):\s*(.+)$/); if (m) headers[m[1].trim().toLowerCase()] = m[2].trim(); }
+  for (const l of lines.slice(1)) {
+    const m = l.match(/^\s+([^:]+):\s*(.+)$/);
+    if (m) headers[m[1].trim().toLowerCase()] = m[2].trim();
+  }
   for (const [name, re] of required) {
     const v = headers[name.toLowerCase()];
     v && re.test(v) ? pass(`${name} ok`) : fail(`${name} missing or weak: ${v ?? "(not set)"}`);

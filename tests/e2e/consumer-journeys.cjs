@@ -52,7 +52,10 @@ function expect(cond, msg) {
     const cards = m.locator("main ul li a[href*='/corals/']");
     const before = await cards.count();
     await m.getByRole("button", { name: /^Filter/ }).click();
-    await m.getByRole("dialog", { name: "Filter corals" }).getByRole("button", { name: /^Montipora/ }).click();
+    await m
+      .getByRole("dialog", { name: "Filter corals" })
+      .getByRole("button", { name: /^Montipora/ })
+      .click();
     await m.getByRole("button", { name: /^Show \d+ results/ }).click();
     await m.waitForTimeout(300);
     const after = await cards.count();
@@ -231,7 +234,7 @@ function expect(cond, msg) {
     await d.getByRole("dialog", { name: "Your bag" }).waitFor();
     await d.keyboard.press("Escape");
     await d.waitForTimeout(400);
-    expect(await d.locator("[aria-hidden=true] [role=dialog][aria-label='Your bag']").count() === 1, "drawer did not close");
+    expect((await d.locator("[aria-hidden=true] [role=dialog][aria-label='Your bag']").count()) === 1, "drawer did not close");
   });
 
   await check("Checkout hold: coral flips to Reserved, Cancel keeps the bag, Pay again restarts the hold", async () => {
@@ -286,7 +289,10 @@ function expect(cond, msg) {
 
   await check("Specimen card ID decodes on hover and settles on the real code", async () => {
     await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
-    const card = d.locator("main a.card").filter({ has: d.locator("[data-specimen-id]") }).first();
+    const card = d
+      .locator("main a.card")
+      .filter({ has: d.locator("[data-specimen-id]") })
+      .first();
     const id = card.locator("[data-specimen-id]");
     const code = await id.getAttribute("data-code");
     await card.hover();
@@ -298,7 +304,10 @@ function expect(cond, msg) {
 
   await check("Card's accessible name keeps the real specimen ID while it decodes", async () => {
     await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
-    const card = d.locator("main a.card").filter({ has: d.locator("[data-specimen-id]") }).first();
+    const card = d
+      .locator("main a.card")
+      .filter({ has: d.locator("[data-specimen-id]") })
+      .first();
     const code = await card.locator("[data-specimen-id]").getAttribute("data-code");
     await card.focus();
     await d.waitForTimeout(80);
@@ -412,7 +421,11 @@ function expect(cond, msg) {
 
   await check("Type: Newsreader headings and Latin names, Hanken body, mono only on IDs", async () => {
     await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
-    const font = (sel) => d.locator(sel).first().evaluate((el) => getComputedStyle(el).fontFamily + " | " + getComputedStyle(el).fontStyle);
+    const font = (sel) =>
+      d
+        .locator(sel)
+        .first()
+        .evaluate((el) => getComputedStyle(el).fontFamily + " | " + getComputedStyle(el).fontStyle);
     const h1 = await font("main h1");
     expect(/Newsreader/.test(h1), `heading font: ${h1}`);
     const body = await font("main p.t-small");
@@ -428,17 +441,21 @@ function expect(cond, msg) {
 
   await check("The dot next to New is gold", async () => {
     await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
-    const dot = await d.locator("main [data-new-dot]").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    const dot = await d
+      .locator("main [data-new-dot]")
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(dot === "rgb(235, 196, 85)", `New dot colour is ${dot}`);
   });
 
-  const paint = (loc, prop) => loc.evaluate((el, p) => {
-    // Computed colours can be oklab(); paint onto a canvas to read plain RGB.
-    const c = document.createElement("canvas").getContext("2d");
-    c.fillStyle = getComputedStyle(el)[p];
-    c.fillRect(0, 0, 1, 1);
-    return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
-  }, prop);
+  const paint = (loc, prop) =>
+    loc.evaluate((el, p) => {
+      // Computed colours can be oklab(); paint onto a canvas to read plain RGB.
+      const c = document.createElement("canvas").getContext("2d");
+      c.fillStyle = getComputedStyle(el)[p];
+      c.fillRect(0, 0, 1, 1);
+      return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
+    }, prop);
 
   await check("Deep sea colours on every page: navy background, gold button with navy text", async () => {
     for (const path of ["/corals/sps/lime-acropora/cf-sps-0146", "/policies/delivery"]) {
@@ -462,7 +479,10 @@ function expect(cond, msg) {
     expect(page === "10,23,51", `checkout background is ${page}`);
     // The header is 80% opaque, so allow a little rounding in each channel.
     const header = (await paint(d.getByRole("banner"), "backgroundColor")).split(",").map(Number);
-    expect([10, 23, 51].every((v, i) => Math.abs(v - header[i]) <= 2), `checkout header is ${header.join(",")}`);
+    expect(
+      [10, 23, 51].every((v, i) => Math.abs(v - header[i]) <= 2),
+      `checkout header is ${header.join(",")}`,
+    );
   });
 
   await check("Top menu words are gold on every page; page titles and footer stay white", async () => {

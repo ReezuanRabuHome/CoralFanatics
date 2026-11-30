@@ -8,8 +8,12 @@ export default function NotFound() {
       <h1 className="t-section mt-8 max-w-[18ch]">This page has drifted away.</h1>
       <p className="t-sub mt-4 max-w-[34ch] text-fg-2">The link may be old, or the piece may have found a new home.</p>
       <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
-        <Link href="/" className="btn btn-primary">Go to the homepage</Link>
-        <Link href="/search" className="btn btn-quiet">Search the shop</Link>
+        <Link href="/" className="btn btn-primary">
+          Go to the homepage
+        </Link>
+        <Link href="/search" className="btn btn-quiet">
+          Search the shop
+        </Link>
       </div>
     </main>
   );

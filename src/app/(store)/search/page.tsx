@@ -33,7 +33,9 @@ export default function SearchPage() {
     const words = term.split(/\s+/);
     const hit = (text: string) => words.every((w) => text.toLowerCase().includes(w));
     return {
-      corals: specimens.filter((s) => s.status !== "UNAVAILABLE" && s.status !== "DRAFT" && hit(`${s.species} ${s.scientificName} ${s.code} ${s.subType} ${s.colours.join(" ")}`)),
+      corals: specimens.filter(
+        (s) => s.status !== "UNAVAILABLE" && s.status !== "DRAFT" && hit(`${s.species} ${s.scientificName} ${s.code} ${s.subType} ${s.colours.join(" ")}`),
+      ),
       other: products.filter((p) => hit(`${p.name} ${p.scientificName ?? ""} ${p.brand ?? ""} ${p.subCategory}`)),
     };
   }, [term]);
@@ -53,7 +55,14 @@ export default function SearchPage() {
             className="h-16 w-full rounded-[10px] border border-line bg-surface-2 pr-14 pl-14 text-[19px] outline-none placeholder:text-fg-3 focus:border-[var(--color-focus)] focus:shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-focus)_22%,transparent)]"
           />
           {q && (
-            <button onClick={() => { setQ(""); input.current?.focus(); }} className="absolute top-1/2 right-4 grid size-8 -translate-y-1/2 place-items-center rounded-md bg-surface-3" aria-label="Clear search">
+            <button
+              onClick={() => {
+                setQ("");
+                input.current?.focus();
+              }}
+              className="absolute top-1/2 right-4 grid size-8 -translate-y-1/2 place-items-center rounded-md bg-surface-3"
+              aria-label="Clear search"
+            >
               <X className="size-4" />
             </button>
           )}
@@ -64,7 +73,9 @@ export default function SearchPage() {
             <p className="text-[13px] text-fg-2">Popular searches</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {suggestions.map((sug) => (
-                <button key={sug} onClick={() => setQ(sug)} className="h-9 rounded-md bg-surface-3 px-4 text-[14px] hover:bg-line">{sug}</button>
+                <button key={sug} onClick={() => setQ(sug)} className="h-9 rounded-md bg-surface-3 px-4 text-[14px] hover:bg-line">
+                  {sug}
+                </button>
               ))}
             </div>
           </div>
@@ -75,12 +86,18 @@ export default function SearchPage() {
           </div>
         ) : (
           <div className="mt-12" aria-live="polite">
-            <p className="t-small mb-6 text-fg-2">{total} result{total === 1 ? "" : "s"}</p>
+            <p className="t-small mb-6 text-fg-2">
+              {total} result{total === 1 ? "" : "s"}
+            </p>
             {results.corals.length > 0 && (
               <section className="mb-14">
                 <h2 className="t-h3 mb-5">Corals</h2>
                 <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-                  {results.corals.map((s) => <li key={s.code}><SpecimenCard s={s} className="h-full" /></li>)}
+                  {results.corals.map((s) => (
+                    <li key={s.code}>
+                      <SpecimenCard s={s} className="h-full" />
+                    </li>
+                  ))}
                 </ul>
               </section>
             )}
@@ -88,7 +105,11 @@ export default function SearchPage() {
               <section>
                 <h2 className="t-h3 mb-5">Marine life and equipment</h2>
                 <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-                  {results.other.map((p) => <li key={p.slug}><ProductCard p={p} className="h-full" /></li>)}
+                  {results.other.map((p) => (
+                    <li key={p.slug}>
+                      <ProductCard p={p} className="h-full" />
+                    </li>
+                  ))}
                 </ul>
               </section>
             )}

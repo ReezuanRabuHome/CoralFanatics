@@ -31,7 +31,10 @@ export function BuyBox({ p }: { p: Product }) {
                   key={x.id}
                   type="button"
                   aria-pressed={on}
-                  onClick={() => { setVariantId(x.id); setQty(1); }}
+                  onClick={() => {
+                    setVariantId(x.id);
+                    setQty(1);
+                  }}
                   className={`flex items-center justify-between rounded-xl border px-5 py-4 text-left transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-field hover:border-fg-2"}`}
                 >
                   <span className="text-[17px] font-medium">{x.name}</span>
@@ -46,18 +49,26 @@ export function BuyBox({ p }: { p: Product }) {
       <div className="mt-8 hidden items-center gap-3 lg:flex">
         {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
         <div className="flex-1">
-          {v.stock > 0
-            ? <AddToBagButton line={{ kind: "variant", slug: p.slug, variantId: v.id, qty }} className="btn btn-primary btn-lg w-full" />
-            : <button className="btn btn-quiet btn-lg w-full" disabled>Sold out</button>}
+          {v.stock > 0 ? (
+            <AddToBagButton line={{ kind: "variant", slug: p.slug, variantId: v.id, qty }} className="btn btn-primary btn-lg w-full" />
+          ) : (
+            <button className="btn btn-quiet btn-lg w-full" disabled>
+              Sold out
+            </button>
+          )}
         </div>
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-3 border-t border-line bg-surface/85 px-5 py-3 backdrop-blur-xl lg:hidden">
         {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
         <div className="flex-1">
-          {v.stock > 0
-            ? <AddToBagButton line={{ kind: "variant", slug: p.slug, variantId: v.id, qty }} className="btn btn-primary w-full" />
-            : <button className="btn btn-quiet w-full" disabled>Sold out</button>}
+          {v.stock > 0 ? (
+            <AddToBagButton line={{ kind: "variant", slug: p.slug, variantId: v.id, qty }} className="btn btn-primary w-full" />
+          ) : (
+            <button className="btn btn-quiet w-full" disabled>
+              Sold out
+            </button>
+          )}
         </div>
       </div>
     </div>

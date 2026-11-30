@@ -18,9 +18,12 @@ export function LogoBubbles({ size }: { size: number }) {
   const [run, setRun] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
 
   const play = () => {
     if (reduced) return;

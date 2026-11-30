@@ -23,9 +23,7 @@ export default function LivestockBoard() {
   const [toast, setToast] = useState<string | null>(null);
 
   const counts = useMemo(() => Object.fromEntries(tabs.map((t) => [t, items.filter((s) => s.status === t).length])), [items]);
-  const shown = items.filter(
-    (s) => (tab === "ALL" || s.status === tab) && (!q || `${s.code} ${s.species}`.toLowerCase().includes(q.toLowerCase())),
-  );
+  const shown = items.filter((s) => (tab === "ALL" || s.status === tab) && (!q || `${s.code} ${s.species}`.toLowerCase().includes(q.toLowerCase())));
 
   const act = (code: string, to: SpecimenStatus, msg: string) => {
     const s = items.find((x) => x.code === code);
@@ -51,10 +49,29 @@ export default function LivestockBoard() {
           <p className="mt-1 text-ink-600">Unique specimens. Each one is a single physical piece.</p>
         </div>
         <div className="flex items-center gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ID or species" className="h-9 w-44 rounded-md border border-pearl-300 bg-pearl-50 px-3 text-sm" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="ID or species"
+            className="h-9 w-44 rounded-md border border-pearl-300 bg-pearl-50 px-3 text-sm"
+          />
           <div className="flex rounded-md border border-pearl-300 bg-pearl-50 p-0.5" role="group" aria-label="View">
-            <button aria-pressed={view === "board"} onClick={() => setView("board")} className={`grid size-8 place-items-center rounded ${view === "board" ? "bg-pearl-200" : ""}`} aria-label="Board view"><LayoutGrid className="size-4" /></button>
-            <button aria-pressed={view === "table"} onClick={() => setView("table")} className={`grid size-8 place-items-center rounded ${view === "table" ? "bg-pearl-200" : ""}`} aria-label="Table view"><Rows3 className="size-4" /></button>
+            <button
+              aria-pressed={view === "board"}
+              onClick={() => setView("board")}
+              className={`grid size-8 place-items-center rounded ${view === "board" ? "bg-pearl-200" : ""}`}
+              aria-label="Board view"
+            >
+              <LayoutGrid className="size-4" />
+            </button>
+            <button
+              aria-pressed={view === "table"}
+              onClick={() => setView("table")}
+              className={`grid size-8 place-items-center rounded ${view === "table" ? "bg-pearl-200" : ""}`}
+              aria-label="Table view"
+            >
+              <Rows3 className="size-4" />
+            </button>
           </div>
         </div>
       </div>
@@ -84,7 +101,11 @@ export default function LivestockBoard() {
               <div className="space-y-1 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="t-id font-semibold">{s.code}</span>
-                  <button className="-mr-1 grid size-7 place-items-center rounded hover:bg-pearl-100" aria-label={`Actions for ${s.code}`} onClick={() => setMenu(menu === s.code ? null : s.code)}>
+                  <button
+                    className="-mr-1 grid size-7 place-items-center rounded hover:bg-pearl-100"
+                    aria-label={`Actions for ${s.code}`}
+                    onClick={() => setMenu(menu === s.code ? null : s.code)}
+                  >
                     <MoreVertical className="size-4" />
                   </button>
                 </div>
@@ -104,7 +125,11 @@ export default function LivestockBoard() {
           <table className="w-full min-w-[760px] text-left">
             <thead className="sticky top-0 bg-pearl-50 text-xs text-ink-600">
               <tr className="border-b border-pearl-300">
-                {["ID", "Species", "Price", "Status", "Location", "Listed", ""].map((h) => <th key={h} className={`px-4 py-2.5 font-medium ${h === "Price" ? "text-right" : ""}`}>{h}</th>)}
+                {["ID", "Species", "Price", "Status", "Location", "Listed", ""].map((h) => (
+                  <th key={h} className={`px-4 py-2.5 font-medium ${h === "Price" ? "text-right" : ""}`}>
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-pearl-300">
@@ -113,11 +138,19 @@ export default function LivestockBoard() {
                   <td className="t-id px-4 font-semibold">{s.code}</td>
                   <td className="px-4">{s.species}</td>
                   <td className="tabular px-4 text-right">{formatPrice(s.priceCents)}</td>
-                  <td className="px-4"><SpecimenStatusPill status={s.status} variant="admin" /></td>
+                  <td className="px-4">
+                    <SpecimenStatusPill status={s.status} variant="admin" />
+                  </td>
                   <td className="px-4 text-ink-600">{s.tank}</td>
                   <td className="tabular px-4 text-ink-600">{s.listedDaysAgo === 0 ? "Today" : `${s.listedDaysAgo}d ago`}</td>
                   <td className="relative px-2 text-right">
-                    <button className="grid size-8 place-items-center rounded hover:bg-pearl-200" aria-label={`Actions for ${s.code}`} onClick={() => setMenu(menu === s.code ? null : s.code)}><MoreVertical className="size-4" /></button>
+                    <button
+                      className="grid size-8 place-items-center rounded hover:bg-pearl-200"
+                      aria-label={`Actions for ${s.code}`}
+                      onClick={() => setMenu(menu === s.code ? null : s.code)}
+                    >
+                      <MoreVertical className="size-4" />
+                    </button>
                     {menu === s.code && <ActionMenu s={s} act={act} onClose={() => setMenu(null)} />}
                   </td>
                 </tr>
@@ -130,7 +163,12 @@ export default function LivestockBoard() {
       <NewSpecimenPanel />
 
       {toast && (
-        <div role="status" className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink-900 px-4 py-2.5 text-sm text-pearl-50 shadow-lg lg:bottom-6">{toast}</div>
+        <div
+          role="status"
+          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink-900 px-4 py-2.5 text-sm text-pearl-50 shadow-lg lg:bottom-6"
+        >
+          {toast}
+        </div>
       )}
     </div>
   );
@@ -142,19 +180,45 @@ function ActionMenu({ s, act, onClose }: { s: Specimen; act: (code: string, to: 
     <div className="absolute top-10 right-2 z-20 w-56 overflow-hidden rounded-lg border border-pearl-300 bg-pearl-50 py-1 text-left shadow-lg" role="menu">
       {s.status === "AVAILABLE" && (
         <>
-          <button role="menuitem" className={`${item} font-semibold`} onClick={() => act(s.code, "SOLD", `${s.code} marked sold in store`)}>Mark sold in store</button>
-          <button role="menuitem" className={item} onClick={() => act(s.code, "UNAVAILABLE", `${s.code} on hold`)}>Hold for customer</button>
-          <button role="menuitem" className={item} onClick={() => act(s.code, "UNAVAILABLE", `${s.code} marked lost`)}>Mark lost</button>
+          <button role="menuitem" className={`${item} font-semibold`} onClick={() => act(s.code, "SOLD", `${s.code} marked sold in store`)}>
+            Mark sold in store
+          </button>
+          <button role="menuitem" className={item} onClick={() => act(s.code, "UNAVAILABLE", `${s.code} on hold`)}>
+            Hold for customer
+          </button>
+          <button role="menuitem" className={item} onClick={() => act(s.code, "UNAVAILABLE", `${s.code} marked lost`)}>
+            Mark lost
+          </button>
         </>
       )}
-      {s.status === "RESERVED" && <button role="menuitem" className={item} onClick={() => act(s.code, "SOLD", "")}>Mark sold in store</button>}
+      {s.status === "RESERVED" && (
+        <button role="menuitem" className={item} onClick={() => act(s.code, "SOLD", "")}>
+          Mark sold in store
+        </button>
+      )}
       {(s.status === "UNAVAILABLE" || s.status === "DRAFT") && (
-        <button role="menuitem" className={`${item} font-semibold`} onClick={() => act(s.code, "AVAILABLE", `${s.code} published`)}>Make available</button>
+        <button role="menuitem" className={`${item} font-semibold`} onClick={() => act(s.code, "AVAILABLE", `${s.code} published`)}>
+          Make available
+        </button>
       )}
       <div className="my-1 border-t border-pearl-300" />
-      <button role="menuitem" className={item} onClick={onClose}>Edit price & photos</button>
-      <button role="menuitem" className={item} onClick={onClose}>Duplicate as new specimen</button>
-      <button role="menuitem" className={`${item} gap-2`} onClick={() => { onClose(); window.print(); }}><Printer className="size-3.5" />Print label</button>
+      <button role="menuitem" className={item} onClick={onClose}>
+        Edit price & photos
+      </button>
+      <button role="menuitem" className={item} onClick={onClose}>
+        Duplicate as new specimen
+      </button>
+      <button
+        role="menuitem"
+        className={`${item} gap-2`}
+        onClick={() => {
+          onClose();
+          window.print();
+        }}
+      >
+        <Printer className="size-3.5" />
+        Print label
+      </button>
     </div>
   );
 }
@@ -167,7 +231,9 @@ function NewSpecimenPanel() {
           <h2 className="font-display text-lg font-semibold">New specimen</h2>
           <p className="text-ink-600">Phone-friendly flow: photo, species, price, publish.</p>
         </div>
-        <a href="#" className="grid size-8 place-items-center rounded hover:bg-pearl-100" aria-label="Close"><X className="size-4" /></a>
+        <a href="#" className="grid size-8 place-items-center rounded hover:bg-pearl-100" aria-label="Close">
+          <X className="size-4" />
+        </a>
       </div>
       <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
         <label className="flex aspect-square cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-pearl-300 bg-pearl-100 text-ink-600 hover:border-ink-600">
@@ -178,21 +244,33 @@ function NewSpecimenPanel() {
         </label>
         <form className="grid content-start gap-4 sm:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
           <div className="sm:col-span-2">
-            <label className="label" htmlFor="species">Species</label>
+            <label className="label" htmlFor="species">
+              Species
+            </label>
             <input id="species" list="species-list" className="field h-10" placeholder="Search e.g. “fox flame”" />
-            <datalist id="species-list">{[...new Set(seed.map((s) => s.species))].map((s) => <option key={s} value={s} />)}</datalist>
+            <datalist id="species-list">
+              {[...new Set(seed.map((s) => s.species))].map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
             <p className="mt-1 text-xs text-ink-600">Name, category, care profile and description are inherited from the species.</p>
           </div>
           <div>
-            <label className="label" htmlFor="price">Price (S$)</label>
+            <label className="label" htmlFor="price">
+              Price (S$)
+            </label>
             <input id="price" inputMode="decimal" className="field tabular h-10" placeholder="85.00" />
           </div>
           <div>
-            <label className="label" htmlFor="size">Approx. size</label>
+            <label className="label" htmlFor="size">
+              Approx. size
+            </label>
             <input id="size" className="field h-10" placeholder="~3 cm" />
           </div>
           <div>
-            <label className="label" htmlFor="loc">Tank / rack location</label>
+            <label className="label" htmlFor="loc">
+              Tank / rack location
+            </label>
             <input id="loc" className="field h-10" placeholder="Rack B2" />
           </div>
           <div>
@@ -200,7 +278,9 @@ function NewSpecimenPanel() {
             <p className="t-id flex h-10 items-center rounded-[10px] bg-pearl-100 px-3 text-ink-600">Auto-assigned on save (e.g. CF-SPS-0144)</p>
           </div>
           <div className="sm:col-span-2">
-            <label className="label" htmlFor="notes">Specimen notes <span className="font-normal text-ink-600">(optional)</span></label>
+            <label className="label" htmlFor="notes">
+              Specimen notes <span className="font-normal text-ink-600">(optional)</span>
+            </label>
             <input id="notes" className="field h-10" placeholder="e.g. Two growth tips, green base" />
           </div>
           <div className="flex gap-2 sm:col-span-2">

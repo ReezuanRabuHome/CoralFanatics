@@ -128,7 +128,13 @@ export default function CheckoutPage() {
                 {(
                   [
                     { id: "COLLECTION", icon: Store, title: "Collect in store", desc: store.address, price: "Free" },
-                    { id: "DELIVERY", icon: Truck, title: "Deliver to me", desc: "Singapore addresses only", price: `${formatPrice(fulfilment.deliveryFeeCents)} (to be confirmed)` },
+                    {
+                      id: "DELIVERY",
+                      icon: Truck,
+                      title: "Deliver to me",
+                      desc: "Singapore addresses only",
+                      price: `${formatPrice(fulfilment.deliveryFeeCents)} (to be confirmed)`,
+                    },
                   ] as const
                 ).map((o) => {
                   const on = method === o.id;
@@ -155,7 +161,16 @@ export default function CheckoutPage() {
                     <label htmlFor="postal" className="label">
                       Postal code
                     </label>
-                    <input id="postal" name="postal" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} title="A 6-digit Singapore postal code" className="field tabular" />
+                    <input
+                      id="postal"
+                      name="postal"
+                      required
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      title="A 6-digit Singapore postal code"
+                      className="field tabular"
+                    />
                   </div>
                   <div className="sm:col-span-2">
                     <label htmlFor="street" className="label">
@@ -245,8 +260,14 @@ export default function CheckoutPage() {
               <Step title="Livestock terms">
                 <p className="text-[17px] text-fg-2">{policies.livestockTerms}</p>
                 <label className="mt-6 flex cursor-pointer items-start gap-3 text-[17px]">
-                  <input type="checkbox" required className="mt-1 size-5 shrink-0 accent-[var(--color-accent)]" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />I accept the livestock
-                  terms and will be ready to receive live animals on the date I chose.
+                  <input
+                    type="checkbox"
+                    required
+                    className="mt-1 size-5 shrink-0 accent-[var(--color-accent)]"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                  />
+                  I accept the livestock terms and will be ready to receive live animals on the date I chose.
                 </label>
               </Step>
             )}
@@ -310,7 +331,14 @@ export default function CheckoutPage() {
       </div>
       {pending && (
         <HoldPanel
-          items={pending.order.items.map((it) => ({ title: it.title, subtitle: it.subtitle, code: it.code, photo: it.photo, qty: it.qty, unitCents: it.unitCents }))}
+          items={pending.order.items.map((it) => ({
+            title: it.title,
+            subtitle: it.subtitle,
+            code: it.code,
+            photo: it.photo,
+            qty: it.qty,
+            unitCents: it.unitCents,
+          }))}
           totalCents={pending.order.totalCents}
           speed={pending.speed}
           onCancel={cancelHold}

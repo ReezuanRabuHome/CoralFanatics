@@ -21,7 +21,10 @@ const shapeClass: Record<Tone, string> = {
 
 export function Pill({ tone, children, className = "" }: { tone: Tone; children: React.ReactNode; className?: string }) {
   return (
-    <span data-tone={tone} className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap ${toneClass[tone]} ${className}`}>
+    <span
+      data-tone={tone}
+      className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap ${toneClass[tone]} ${className}`}
+    >
       <span aria-hidden className={`size-2 ${shapeClass[tone]}`} />
       {children}
     </span>

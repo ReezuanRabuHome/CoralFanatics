@@ -12,9 +12,7 @@ import { getProduct, getSpecimen, productHref, specimenHref } from "@/data/sampl
 import { formatPrice } from "@/lib/money";
 import { Photo } from "@/components/Photo";
 
-export type BagLine =
-  | { kind: "specimen"; code: string }
-  | { kind: "variant"; slug: string; variantId: string; qty: number };
+export type BagLine = { kind: "specimen"; code: string } | { kind: "variant"; slug: string; variantId: string; qty: number };
 
 interface ResolvedLine {
   key: string;
@@ -60,17 +58,34 @@ function resolve(l: BagLine): ResolvedLine | null {
     const s = getSpecimen(l.code);
     if (!s) return null;
     return {
-      key: lineKey(l), line: l, title: s.species, subtitle: s.code, href: specimenHref(s),
-      unitCents: s.priceCents, qty: 1, maxQty: 1, isLivestock: true, photoLabel: `${s.species} ${s.code}`, photo: s.photo,
+      key: lineKey(l),
+      line: l,
+      title: s.species,
+      subtitle: s.code,
+      href: specimenHref(s),
+      unitCents: s.priceCents,
+      qty: 1,
+      maxQty: 1,
+      isLivestock: true,
+      photoLabel: `${s.species} ${s.code}`,
+      photo: s.photo,
     };
   }
   const p = getProduct(l.slug);
   const v = p?.variants.find((x) => x.id === l.variantId);
   if (!p || !v) return null;
   return {
-    key: lineKey(l), line: l, title: p.name, subtitle: p.variants.length > 1 ? v.name : (p.brand ?? v.name),
-    href: productHref(p), unitCents: v.priceCents, qty: Math.min(l.qty, v.stock), maxQty: v.stock,
-    isLivestock: p.isLivestock, photoLabel: p.name, photo: p.photo,
+    key: lineKey(l),
+    line: l,
+    title: p.name,
+    subtitle: p.variants.length > 1 ? v.name : (p.brand ?? v.name),
+    href: productHref(p),
+    unitCents: v.priceCents,
+    qty: Math.min(l.qty, v.stock),
+    maxQty: v.stock,
+    isLivestock: p.isLivestock,
+    photoLabel: p.name,
+    photo: p.photo,
   };
 }
 
@@ -138,7 +153,14 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       count: lines.reduce((n, l) => n + l.qty, 0),
       subtotalCents: lines.reduce((n, l) => n + l.unitCents * l.qty, 0),
       containsLivestock: lines.some((l) => l.isLivestock),
-      open, setOpen, add, setQty, remove, clear, notice, addedTick,
+      open,
+      setOpen,
+      add,
+      setQty,
+      remove,
+      clear,
+      notice,
+      addedTick,
       has: (key) => raw.some((p) => lineKey(p) === key),
     };
   }, [raw, open, add, setQty, remove, clear, notice, addedTick]);
@@ -161,11 +183,25 @@ export function QtyStepper({ value, max, onChange, size = "md" }: { value: numbe
   const h = size === "sm" ? "h-8" : "h-11";
   return (
     <div className={`inline-flex ${h} items-center rounded-full border border-line bg-surface-2`}>
-      <button type="button" aria-label="Decrease quantity" className={`grid ${h} aspect-square place-items-center rounded-full hover:bg-surface-3 disabled:opacity-30`} disabled={value <= 1} onClick={() => onChange(value - 1)}>
+      <button
+        type="button"
+        aria-label="Decrease quantity"
+        className={`grid ${h} aspect-square place-items-center rounded-full hover:bg-surface-3 disabled:opacity-30`}
+        disabled={value <= 1}
+        onClick={() => onChange(value - 1)}
+      >
         <Minus className="size-3.5" />
       </button>
-      <span className="tabular min-w-6 text-center text-sm font-semibold" aria-live="polite">{value}</span>
-      <button type="button" aria-label="Increase quantity" className={`grid ${h} aspect-square place-items-center rounded-full hover:bg-surface-3 disabled:opacity-30`} disabled={value >= max} onClick={() => onChange(value + 1)}>
+      <span className="tabular min-w-6 text-center text-sm font-semibold" aria-live="polite">
+        {value}
+      </span>
+      <button
+        type="button"
+        aria-label="Increase quantity"
+        className={`grid ${h} aspect-square place-items-center rounded-full hover:bg-surface-3 disabled:opacity-30`}
+        disabled={value >= max}
+        onClick={() => onChange(value + 1)}
+      >
         <Plus className="size-3.5" />
       </button>
     </div>
@@ -188,10 +224,7 @@ function BagDrawer() {
 
   return (
     <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open}>
-      <div
-        className={`absolute inset-0 bg-black/55 transition-opacity duration-250 ${open ? "opacity-100" : "opacity-0"}`}
-        onClick={() => setOpen(false)}
-      />
+      <div className={`absolute inset-0 bg-black/55 transition-opacity duration-250 ${open ? "opacity-100" : "opacity-0"}`} onClick={() => setOpen(false)} />
       <aside
         role="dialog"
         aria-modal="true"
@@ -207,11 +240,17 @@ function BagDrawer() {
         {lines.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
             <p className="text-fg-2">Your bag is empty.</p>
-            <Link href="/new-arrivals" className="btn btn-primary" onClick={() => setOpen(false)}>See new arrivals</Link>
+            <Link href="/new-arrivals" className="btn btn-primary" onClick={() => setOpen(false)}>
+              See new arrivals
+            </Link>
           </div>
         ) : (
           <>
-            {notice && <p role="status" className="mx-5 mt-4 rounded-xl bg-warn/15 px-4 py-3 text-[14px] text-warn">{notice}</p>}
+            {notice && (
+              <p role="status" className="mx-5 mt-4 rounded-xl bg-warn/15 px-4 py-3 text-[14px] text-warn">
+                {notice}
+              </p>
+            )}
             <ul className="flex-1 divide-y divide-line overflow-y-auto px-5">
               {lines.map((l) => (
                 <li key={l.key} className="flex gap-4 py-4">
@@ -220,7 +259,9 @@ function BagDrawer() {
                   </Link>
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex justify-between gap-3">
-                      <Link href={l.href} className="truncate font-semibold hover:underline" onClick={() => setOpen(false)}>{l.title}</Link>
+                      <Link href={l.href} className="truncate font-semibold hover:underline" onClick={() => setOpen(false)}>
+                        {l.title}
+                      </Link>
                       <span className="tabular font-semibold">{formatPrice(l.unitCents * l.qty)}</span>
                     </div>
                     <span className={l.line.kind === "specimen" ? "t-id text-fg-2" : "text-sm text-fg-2"}>{l.subtitle}</span>
@@ -230,7 +271,9 @@ function BagDrawer() {
                       ) : (
                         <span className="text-xs text-fg-2">Unique specimen · qty 1</span>
                       )}
-                      <button className="text-sm text-fg-2 underline-offset-4 hover:underline" onClick={() => remove(l.key)}>Remove</button>
+                      <button className="text-sm text-fg-2 underline-offset-4 hover:underline" onClick={() => remove(l.key)}>
+                        Remove
+                      </button>
                     </div>
                   </div>
                 </li>
@@ -242,8 +285,12 @@ function BagDrawer() {
                 <span className="tabular">{formatPrice(subtotalCents)}</span>
               </div>
               <p className="mb-4 text-sm text-fg-2">Delivery or collection is chosen at checkout.</p>
-              <Link href="/checkout" className="btn btn-primary btn-lg w-full" onClick={() => setOpen(false)}>Checkout</Link>
-              <button className="mt-2 h-11 w-full text-sm font-semibold hover:underline" onClick={() => setOpen(false)}>Continue shopping</button>
+              <Link href="/checkout" className="btn btn-primary btn-lg w-full" onClick={() => setOpen(false)}>
+                Checkout
+              </Link>
+              <button className="mt-2 h-11 w-full text-sm font-semibold hover:underline" onClick={() => setOpen(false)}>
+                Continue shopping
+              </button>
             </footer>
           </>
         )}
