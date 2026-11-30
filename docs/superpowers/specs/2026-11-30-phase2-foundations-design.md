@@ -23,7 +23,12 @@ Phases 3 to 6 then add features on top of this without reworking it.
 
 ## Goals
 
-1. **Freeze the approved design.** Tag `phase1-approved` at the commit currently on the Cloudflare branch. Record the owner's sign-off and the freeze in `docs/HANDOVER.md`. Never push Phase 2 work to the Cloudflare branch.
+1. **Freeze the approved design.**
+   - Tag `phase1-approved` at `6220c0c`, the commit on the remote Cloudflare branch and the build the owner reviewed. The local copy of that branch is stale, so use the remote one.
+   - Record the owner's sign-off and the freeze in `docs/HANDOVER.md`.
+   - Never push Phase 2 work to the Cloudflare branch.
+   - Phase 2 continues on the work branch `claude/magical-mayer-s0l9n4`. *(My call:)* `main` is created in Phase 7, when the deploy flow needs it.
+   - If Cloudflare also builds non-production branches, those builds will fail once `build:preview` is gone. The live preview is unaffected. The owner can turn off non-production branch builds in Cloudflare to stop the failure emails.
 2. **Tooling.**
    - ESLint using Next's flat config, and Prettier. The repo-wide reformat goes in its own commit, with no other changes.
    - Strict TypeScript, as today.
@@ -44,9 +49,13 @@ Phases 3 to 6 then add features on top of this without reworking it.
    - The Better Auth tables (`User` extended with `role` and `status`, `Session`, `Account`, `Verification`, `TwoFactor`).
    - Plus an `Invite` table (below).
    - A raw-SQL migration adds the Deliverable 8 §4 integrity rules and the §6 indexes.
-   - Single-row sequences seeded: `OrderSequence` from 10001, `SpecimenSequence` for each prefix.
+   - Single-row sequences created by the migration: `OrderSequence` at 10001, and `SpecimenSequence` rows for the prefixes in use (SPS, LPS, MUS; FSH and INV are added if fish or inverts become unique specimens, `placeholders.md` Q7) starting at 0001.
+   - *(My call:)* where real numbering starts in production (for example, if the shop already has rack labels) is added to `placeholders.md` as an open question. Production data isn't loaded until Phase 7.
 6. **Seed data.**
    - A seed script loads clearly labelled TEST data mirroring today's `src/data/sample.ts`: the same products, specimens, codes and prices. Phase 4 can then switch the storefront from sample data to the database with nothing visibly changing.
+   - *(My call:)* the five sample orders are seeded with their numbers (CF-10038 to CF-10042), using test customers "Sample Customer A–E" at `@example.test` addresses.
+   - *(My call:)* the two RESERVED specimens (CF-SPS-0139 and CF-LPS-0084) each get a seeded test order holding them, so the reservation rule holds and the storefront still shows them as reserved.
+   - *(My call:)* after seeding, the sequences are moved past the highest seeded number (orders 10043, SPS 0147, LPS 0091, MUS 0053), so new test records don't collide. The seed never runs in production, so production keeps the migration's starting values.
    - Every seeded record is identifiable as test data: names unchanged, plus `[TEST]` in an internal notes field where one exists, and a `Setting` row `seed.testData = true`.
    - The seed is idempotent.
    - It never runs automatically in production. It refuses to run when `NODE_ENV=production` unless `--force-test-data` is passed.
@@ -54,8 +63,18 @@ Phases 3 to 6 then add features on top of this without reworking it.
    - Email and password. No public sign-up: users join only through an invite.
    - TOTP two-factor login. It's required for Owner and Developer, who are sent to set it up before they can use the admin, and optional for Staff.
    - Sessions in httpOnly, SameSite=Lax cookies, expiring after 12 hours idle and 7 days at most.
-   - Login rate limit: 5 attempts per 15 minutes per IP and email. A lockout is written to the audit log. The email notification comes in Phase 6 with email sending.
-   - Password reset via a link that the Owner generates for a user in the admin. There's no self-service email until Phase 6.
+   - **Login rate limit** *(my call on the details)*:
+     - 5 failed attempts per 15 minutes for each IP-and-email pair blocks that pair until the window passes.
+     - Separately, 20 failed attempts per 15 minutes from one IP blocks that IP.
+     - Failed two-factor codes count as failed attempts.
+     - There is no account-wide lockout, so someone can't lock the Owner out from elsewhere.
+     - Every block is written to the audit log. The email notification comes in Phase 6 with email sending.
+     - The limiter is in-app and Postgres-backed (Deliverable 9 §10).
+   - Password reset via a link that the Owner generates for a user in the admin. There's no self-service email until Phase 6. A reset link never clears two-factor login.
+   - **Lost two-factor device** *(my call)*:
+     - At setup, each user gets 10 one-time backup codes, shown once.
+     - An Owner can clear two-factor for a Staff member or Developer, which is audited; the user sets it up again at next sign-in.
+     - Nobody can clear an Owner's two-factor from the admin. If an Owner has lost both the device and the backup codes, someone with server access runs `npm run admin:reset-two-factor -- --email <email>`, which is audited and prints a warning.
    - **Invites:**
      - The Owner (or a user granted it) creates an invite for an email address and role, and gets a one-time link valid for 72 hours to share.
      - Accepting it sets the name and password, then two-factor login where required.
@@ -64,7 +83,12 @@ Phases 3 to 6 then add features on top of this without reworking it.
    - **First account:** a one-time command, `npm run admin:create-owner -- --email <email>`, creates the Owner invite and prints its link. It refuses if an active Owner already exists.
 8. **Permissions, following Deliverable 6 §10.**
    - `src/modules/auth/permissions.ts` maps Role → Permission[] from the §10 table.
-   - Staff "configurable" items are off by default and stored in `Setting['staffPermissions']`. The Owner screen to change them comes in Phase 6. Phase 2 only reads the setting.
+   - Staff "configurable" items are stored in `Setting['staffPermissions']`. *(My call, reading the table:)* cells marked "✓ (configurable)" (publish / unpublish) are on by default, and cells marked just "configurable" (revenue on the dashboard, changing prices) are off by default. The Owner screen to change them comes in Phase 6. Phase 2 only reads the setting.
+   - *(My call:)* Staff see the prototype Overview with the revenue figures removed on the server, not just hidden.
+   - **Who manages whom** *(my call, the strictest reading of Deliverable 6 §10)*:
+     - Only an Owner can invite, promote to or demote from Owner or Developer, disable an Owner or Developer, generate their reset links, or clear their two-factor login.
+     - The Owner can grant a Developer "Users & roles". That grant covers Staff accounts only. It's stored per user (`User.grantedPermissions`), and only an Owner can give or remove it.
+     - One Owner may demote or disable another, as long as one active Owner remains.
    - `requirePermission(permission)` runs on the server in every admin server action, route handler and page. Hiding items in the menu is cosmetic only.
    - Ownership rules are enforced on the server:
      - a Developer can't remove, demote or disable the Owner;
@@ -97,7 +121,10 @@ Phases 3 to 6 then add features on top of this without reworking it.
 - **Unit:** the full permission matrix, with each role × each permission matching the §10 table. The ownership rules. Env validation errors.
 - **Server-side enforcement:**
   - for each protected server action, calling it as a role without permission is refused, and so is calling it signed out, even when the request bypasses the UI;
-  - the Developer can't demote the Owner, and the last Owner can't be disabled.
+  - the Developer can't demote the Owner, and the last Owner can't be disabled;
+  - a Developer with the Users & roles grant can't invite or promote an Owner or Developer, reset an Owner's password, or clear an Owner's two-factor login;
+  - a reset link doesn't clear two-factor login, and a used backup code can't be used again;
+  - the rate limit blocks the IP-and-email pair, while the same email still signs in from another IP.
 - **Admin journeys (Playwright):**
   - signed-out visitors to `/admin` are sent to sign-in;
   - invite → accept → set password → two-factor setup → land on the admin;
