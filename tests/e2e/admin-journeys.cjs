@@ -392,6 +392,19 @@ async function signIn(page, email, { code } = {}) {
   const dropWhen = (page, match) =>
     page.route("**/*", (route) => (route.request().method() === "POST" && match(route.request()) ? route.abort() : route.continue()));
 
+  /** Waits (no sleeps) until the button is enabled again, or fails naming it. */
+  const waitEnabled = (button, name) =>
+    button
+      .evaluate((el) =>
+        el.disabled
+          ? new Promise((res) => new MutationObserver((_, o) => !el.disabled && (o.disconnect(), res())).observe(el, { attributes: true }))
+          : undefined,
+      )
+      .then(() => undefined)
+      .catch(() => {
+        throw new Error(`${name} stayed disabled after the failure`);
+      });
+
   await check("A dropped connection on sign-in shows a message and the button comes back", async () => {
     const p = await fresh();
     await p.goto(BASE + "/admin/sign-in");
@@ -413,10 +426,13 @@ async function signIn(page, email, { code } = {}) {
       await dialog.getByRole("button", { name: "Create invite link" }).click();
       await dialog.getByText(FAILED).waitFor({ timeout: 8000 });
       expect(await dialog.getByRole("button", { name: "Create invite link" }).isEnabled(), "Create invite link stayed disabled after the failure");
-      await ownerPage.keyboard.press("Escape");
-      await row("Third Staff").getByRole("button", { name: "Reset link" }).click();
+      // Reload so the invite failure's message is gone; the reset-link half must show its own.
+      await users();
+      expect((await ownerPage.getByText(FAILED).count()) === 0, "the failure message is still on the page after a reload");
+      const reset = row("Third Staff").getByRole("button", { name: "Reset link" });
+      await reset.click();
       await ownerPage.getByText(FAILED).first().waitFor({ timeout: 8000 });
-      expect(await row("Third Staff").getByRole("button", { name: "Reset link" }).isEnabled(), "Reset link stayed disabled after the failure");
+      await waitEnabled(reset, "Reset link");
     } finally {
       await ownerPage.unroute("**/*");
     }
@@ -433,9 +449,7 @@ async function signIn(page, email, { code } = {}) {
       await dialog.getByRole("button", { name: "Save" }).click();
       await dialog.getByText(FAILED).waitFor({ timeout: 8000 });
       // The message shows first; the button comes back when the page refresh that follows has finished.
-      const save = dialog.getByRole("button", { name: "Save" });
-      for (let i = 0; i < 40 && !(await save.isEnabled()); i++) await ownerPage.waitForTimeout(200);
-      expect(await save.isEnabled(), "Save stayed disabled after the failure");
+      await waitEnabled(dialog.getByRole("button", { name: "Save" }), "Save");
     } finally {
       await ownerPage.unroute("**/*");
     }
