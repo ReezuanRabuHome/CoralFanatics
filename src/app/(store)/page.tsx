@@ -20,8 +20,6 @@ export default function HomePage() {
   // Ordered by the light each group needs, from the bright top of the tank down.
   const stops: DepthStop[] = [
     {
-      depth: "0–5 m",
-      light: "Strong light",
       title: "SPS corals",
       line: "Acropora and Montipora want bright light and strong flow, so they sit near the top of the tank.",
       href: "/corals/sps",
@@ -30,8 +28,6 @@ export default function HomePage() {
       cta: `Shop ${available("sps")} SPS pieces`,
     },
     {
-      depth: "10 m",
-      light: "Moderate light",
       title: "LPS corals",
       line: "Hammers and chalices do well mid-tank, with moderate light and gentle flow.",
       href: "/corals/lps",
@@ -40,8 +36,6 @@ export default function HomePage() {
       cta: `Shop ${available("lps")} LPS pieces`,
     },
     {
-      depth: "20 m",
-      light: "Low light",
       title: "Mushrooms",
       line: "Ricordea and Rhodactis are happy low down, in the shade.",
       href: "/corals/mushrooms",
@@ -50,8 +44,6 @@ export default function HomePage() {
       cta: `Shop ${available("mushrooms")} mushrooms`,
     },
     {
-      depth: "25 m",
-      light: "Fish and invertebrates",
       title: "Marine life",
       line: "Tangs, gobies and clownfish, plus hermit crabs, shrimp and snails for the clean-up crew.",
       href: "/marine-life/fish",

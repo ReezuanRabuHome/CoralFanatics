@@ -180,6 +180,8 @@ function expect(cond, msg) {
   await check("Depth dive: no gauge, and the background darkens as you scroll", async () => {
     await d.goto(BASE + "/", { waitUntil: "load" });
     expect((await d.locator("[data-depth-dive] .depth-gauge, [data-depth-readout]").count()) === 0, "depth gauge is still shown");
+    const text = await d.locator("[data-depth-dive]").innerText();
+    expect(!/\d+\s?m\s·/.test(text), "depth labels (e.g. '20 m · Low light') are still shown");
     const deep = d.locator("[data-depth-dive] .depth-l2");
     await d.locator("[data-depth-dive]").scrollIntoViewIfNeeded();
     await d.waitForTimeout(300);

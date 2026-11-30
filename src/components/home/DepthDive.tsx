@@ -7,8 +7,6 @@ import { depthAt } from "@/lib/depth";
 import { useInView } from "@/lib/motion";
 
 export type DepthStop = {
-  depth: string;
-  light: string;
   title: string;
   line: string;
   href: string;
@@ -32,8 +30,8 @@ const SNOW = Array.from({ length: 30 }, (_, i) => ({
 /**
  * Homepage "Depth dive" (motion 2). A tall section whose background darkens from
  * shallow blue to the abyss as you scroll, with marine snow drifting upwards.
- * Stops are ordered by the light corals need. (The 0–30 m gauge was removed at
- * the client's request.) Only opacity and transform change. Under reduced motion
+ * Stops are ordered by the light corals need. (The 0–30 m gauge and the depth
+ * labels were removed at the client's request.) Only opacity and transform change. Under reduced motion
  * the crossfade still follows your own scrolling, but nothing drifts on its own.
  */
 export function DepthDive({ stops }: { stops: DepthStop[] }) {
@@ -87,10 +85,7 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
           <div key={s.title} className="container-wide flex min-h-[88dvh] items-center py-16">
             <div className="grid w-full items-center gap-8 md:grid-cols-[1fr_minmax(0,420px)] md:gap-16">
               <div>
-                <p className="eyebrow !text-fg">
-                  {s.depth} · {s.light}
-                </p>
-                <h2 className="t-section mt-3">{s.title}</h2>
+                <h2 className="t-section">{s.title}</h2>
                 <p className="t-sub mt-4 max-w-[36ch] text-fg">{s.line}</p>
                 <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
                   <Link href={s.href} className="text-[17px] font-medium text-fg underline decoration-link/70 underline-offset-4 hover:decoration-link">
