@@ -54,8 +54,8 @@ Phases 3 to 6 then add features on top of this without reworking it.
 6. **Seed data.**
    - A seed script loads clearly labelled TEST data mirroring today's `src/data/sample.ts`: the same products, specimens, codes and prices. Phase 4 can then switch the storefront from sample data to the database with nothing visibly changing.
    - *(My call:)* the five sample orders are seeded with their numbers (CF-10038 to CF-10042), using test customers "Sample Customer A–E" at `@example.test` addresses.
-   - *(My call:)* the two RESERVED specimens (CF-SPS-0139 and CF-LPS-0084) each get a seeded test order holding them, so the reservation rule holds and the storefront still shows them as reserved.
-   - *(My call:)* after seeding, the sequences are moved past the highest seeded number (orders 10043, SPS 0147, LPS 0091, MUS 0053), so new test records don't collide. The seed never runs in production, so production keeps the migration's starting values.
+   - *(My call:)* the two RESERVED specimens (CF-SPS-0139 and CF-LPS-0084) each get their own seeded test order holding them (CF-10043 and CF-10044, awaiting payment), so the reservation rule holds and the storefront still shows them as reserved.
+   - *(My call:)* after seeding, the sequences are moved past the highest seeded number (orders 10045, SPS 0147, LPS 0091, MUS 0053), so new test records don't collide. The seed never runs in production, so production keeps the migration's starting values.
    - Every seeded record is identifiable as test data: names unchanged, plus `[TEST]` in an internal notes field where one exists, and a `Setting` row `seed.testData = true`.
    - The seed is idempotent.
    - It never runs automatically in production. It refuses to run when `NODE_ENV=production` unless `--force-test-data` is passed.
