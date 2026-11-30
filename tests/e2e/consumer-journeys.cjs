@@ -313,6 +313,17 @@ function expect(cond, msg) {
     expect((await id.innerText()).trim() === code && !(await id.getAttribute("data-decoding")), "did not settle on the code");
   });
 
+  await check("Our Story torch follows the pointer", async () => {
+    await d.goto(BASE + "/our-story", { waitUntil: "load" });
+    const t = d.locator("[data-torch]");
+    await t.scrollIntoViewIfNeeded();
+    const b = await t.boundingBox();
+    await d.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.5);
+    await d.waitForTimeout(700);
+    const x = parseFloat(await t.evaluate((el) => el.style.getPropertyValue("--x")));
+    expect(x < 35, `torch did not follow (x=${x}%)`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));

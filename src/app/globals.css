@@ -923,6 +923,37 @@ html {
   }
 }
 
+/*
+ * Dive torch (motion 6, DiveTorch.tsx). The clip only applies once the script is
+ * live, so without JavaScript or under reduced motion the whole photo shows.
+ * touch-action pan-y keeps vertical page scrolling working on phones.
+ */
+.torch {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.torch[data-live="true"] .torch-photo {
+  clip-path: circle(var(--r, 30%) at var(--x, 62%) var(--y, 48%));
+}
+.torch-ring {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--d, 0px);
+  height: var(--d, 0px);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, transparent 86%, color-mix(in srgb, var(--color-glow) 35%, transparent) 96%, transparent 100%);
+  transform: translate(var(--tx, 0px), var(--ty, 0px));
+  pointer-events: none;
+}
+.torch[data-live="true"] .torch-ring {
+  display: block;
+}
+.torch .t-section {
+  text-shadow: 0 2px 24px rgb(5 4 15 / 0.9);
+}
+
 /* Current rail (motion 7, CurrentRail.tsx). */
 .rail-viewport {
   overflow: hidden;
