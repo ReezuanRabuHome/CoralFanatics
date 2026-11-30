@@ -13,7 +13,7 @@ export const navItems = [
   { label: "Corals", href: "/corals/sps" },
   { label: "Marine Life", href: "/marine-life/fish" },
   { label: "Equipment", href: "/equipment" },
-  { label: "Our Story", href: "/#story" },
+  { label: "Our Story", href: "/our-story" },
 ];
 
 /** Routes whose pages sit on the light reading surface (checkout, order lookup, policies). */

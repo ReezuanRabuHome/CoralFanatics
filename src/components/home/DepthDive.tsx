@@ -98,7 +98,7 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
         </div>
       </div>
 
-      <div className="relative z-10">
+      <div className="depth-stops relative z-10">
         {stops.map((s) => (
           <div key={s.title} className="container-wide flex min-h-[88dvh] items-center py-16 pr-20 md:pr-28">
             <div className="grid w-full items-center gap-8 md:grid-cols-[1fr_minmax(0,420px)] md:gap-16">

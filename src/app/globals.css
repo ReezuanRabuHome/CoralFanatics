@@ -835,14 +835,24 @@ html {
   }
 }
 
-/* Depth dive (motion 2, DepthDive.tsx). The background is sticky inside the tall section. */
+/*
+ * Depth dive (motion 2, DepthDive.tsx). The background is sticky inside the tall
+ * section and keeps its full height; the stops pull up over it with a negative
+ * top margin. (A negative margin on the background itself would let it run past
+ * the end of the section and cover the next one.)
+ */
+.depth-dive {
+  overflow: clip;
+}
 .depth-bg {
   position: sticky;
   top: 0;
   height: 100dvh;
-  margin-bottom: -100dvh;
   overflow: hidden;
   pointer-events: none;
+}
+.depth-stops {
+  margin-top: -100dvh;
 }
 .depth-layer {
   position: absolute;

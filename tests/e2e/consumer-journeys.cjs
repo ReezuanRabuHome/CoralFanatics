@@ -394,6 +394,28 @@ function expect(cond, msg) {
     expect((await d.locator("footer a[href='/'][data-logo-bubbles]").count()) === 1, "footer logo is not a link to /");
   });
 
+  await check("Depth dive background stops at the end of its section (tablet)", async () => {
+    const t = await (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage();
+    await t.goto(BASE + "/", { waitUntil: "load" });
+    // Scroll so the dive's last edge sits mid-screen, with the equipment section below it.
+    const r = await t.evaluate(async () => {
+      const s = document.querySelector("[data-depth-dive]");
+      const bg = s.querySelector(".depth-bg");
+      window.scrollTo({ top: s.getBoundingClientRect().top + window.scrollY + s.offsetHeight - 350, behavior: "instant" });
+      await new Promise((res) => setTimeout(res, 300));
+      return { sectionBottom: s.getBoundingClientRect().bottom, bgBottom: bg.getBoundingClientRect().bottom };
+    });
+    expect(r.bgBottom <= r.sectionBottom + 1, `background runs ${Math.round(r.bgBottom - r.sectionBottom)}px past the section`);
+    await t.close();
+  });
+
+  await check("Our Story in the menu opens the Our Story page", async () => {
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    await d.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Our Story" }).click();
+    await d.waitForURL(/\/our-story\/?$/);
+    expect((await d.locator("[data-torch]").count()) === 1, "torch section missing");
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
