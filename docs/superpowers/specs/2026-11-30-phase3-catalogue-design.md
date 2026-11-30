@@ -163,6 +163,27 @@ The shop needs real admin screens for building its catalogue: unique corals with
 - **Tests:** concurrent adjustments never go negative; history is append-only; bulk actions respect permissions; journeys for adding a product with sizes and receiving stock.
 - **Owner checkpoint** with screenshots, as for Part 1.
 
+### Part 2 addendum (30 Nov 2026, developer: "Start part 2 and make sure all the issues you mentioned above are fixed")
+
+- **Started before the owner's answer on Part 1,** at the developer's request. Anything the owner asks for on Part 1 is picked up afterwards.
+- **First: the 17 issues left for later** (8 from the Part 1 review, 9 from the filters review), each fixed with a test. They're listed in the Part 2 plan. Some touch the shared filter table that Part 2 reuses.
+- *(My call)* **The Excel-style table carries over.** The products list, the stock table and the movement history all get:
+  - sortable columns, column filters and filter chips;
+  - the phone Filters panel and **Export to Excel**.
+
+  The developer asked for this on the coral list so the shop can do its own checks. A stock sheet is the same need for counted products, and the movement history export covers counted in-store sales for the till.
+- The products list keeps the filters listed above (category, status, type, missing photos, low stock) as column or quick filters.
+- *(My call)* **Stock count mode.** Besides the reasons listed above, "Count correction" lets staff type the number they counted. The app works out the change and records it as one adjustment, matching how the shop counts its tanks.
+- *(My call)* **In-store sales of counted stock record the price paid** (default: the listed price × quantity), as coral sales do, so the history export can be matched against the till.
+- *(My call)* **Opening stock.** A new size can be given an opening stock when it is created. This is recorded as a "Received" movement with the note "Opening stock"; after that, stock changes only through adjustments.
+- *(My call)* **Staff and prices.** Staff may change a counted product's prices until it is first published, as for corals. After that, price changes need the Owner, or Staff with "change prices" turned on (`Product.firstPublishedAt`).
+- *(My call)* **Changing the inventory model.** A product can change between counted and unique only while it has nothing that would be stranded: no sales, no stock on hand, and no unique pieces. After the first sale it is locked, as the design says.
+- *(My call)* **History is append-only in the database.** A trigger refuses edits to movement rows, and refuses deleting counted-stock movements. Coral movements can still be deleted only when a never-published draft is discarded (Part 1's ruling).
+- *(My call)* **Unique fish and inverts** reuse the coral flow and the Livestock board:
+  - the Fish and Invertebrates categories accept a code (FSH, INV) on the Categories page;
+  - unique species can sit under them;
+  - the Livestock page's line reads "Unique corals and livestock. Each one is a single physical piece with its own ID."
+
 ## Non-goals (later phases)
 
 - Storefront reading the database, category banners, storefront filters, SEO fields, and removing the "Tank" row (Phase 4).
