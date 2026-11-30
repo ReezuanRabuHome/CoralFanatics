@@ -14,6 +14,7 @@ const playwright = require("playwright");
 const { devices } = playwright;
 const BROWSER = process.env.BROWSER || "chromium";
 const { totp } = require("./lib/totp.cjs");
+const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 const { password: PASSWORD, secrets } = JSON.parse(readFileSync(".e2e/totp.json", "utf8"));
@@ -71,7 +72,11 @@ async function signIn(page, email, { code } = {}) {
         ? loadFailed.push({ at: Date.now(), navAt })
         : !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message),
     );
-    page.on("console", (m) => m.type() === "error" && !benign(m.text()) && errors.push(m.text()));
+    page.on("console", (m) => {
+      if (m.type() !== "error") return;
+      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (!benign(m.text())) errors.push(m.text());
+    });
     return page;
   };
 

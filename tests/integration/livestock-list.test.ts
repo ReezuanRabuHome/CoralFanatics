@@ -103,13 +103,26 @@ describe("column filters", () => {
     expect(r.facets.species.find((s) => s.id === fox.id)!.count).toBe(await db.specimen.count({ where: { productId: fox.id } }));
   });
 
-  test("the category facet is the coral tree, top categories at depth 1", async () => {
+  test("the category facet is the coral tree, top categories at depth 2 under Corals", async () => {
     const { facets } = await list();
     const byName = Object.fromEntries(facets.categories.map((c) => [c.name, c]));
-    expect(byName.SPS).toMatchObject({ depth: 1, parentId: null });
-    expect(byName.Acropora).toMatchObject({ depth: 2, parentId: byName.SPS!.id });
-    expect(byName.Fish).toBeUndefined();
+    expect(byName.Corals).toMatchObject({ depth: 1, parentId: null });
+    expect(byName.SPS).toMatchObject({ depth: 2, parentId: byName.Corals!.id });
+    expect(byName.Acropora).toMatchObject({ depth: 3, parentId: byName.SPS!.id });
     expect(facets.categories.findIndex((c) => c.name === "Acropora")).toBeGreaterThan(facets.categories.findIndex((c) => c.name === "SPS"));
+  });
+
+  test("the livestock category filter includes Marine life", async () => {
+    const { facets } = await list();
+    const byName = Object.fromEntries(facets.categories.map((c) => [c.name, c]));
+    expect(byName["Marine life"]).toMatchObject({ depth: 1, parentId: null });
+    expect(byName.Fish).toMatchObject({ depth: 2, parentId: byName["Marine life"]!.id });
+    expect(byName.Invertebrates).toMatchObject({ depth: 2, parentId: byName["Marine life"]!.id });
+    const names = facets.categories.map((c) => c.name);
+    expect(names.indexOf("Marine life")).toBeGreaterThan(names.indexOf("Acropora"));
+    // Ticking a group takes in everything under it.
+    const marine = await list({ categoryIds: [byName["Marine life"]!.id] });
+    expect(marine.corals).toHaveLength(0);
   });
 
   test("list items carry category names and sale details", async () => {

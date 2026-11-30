@@ -102,7 +102,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-heading text-[30px] leading-tight font-medium">Livestock</h1>
-          <p className="mt-1 text-fg-2">Unique corals. Each one is a single physical piece with its own ID.</p>
+          <p className="mt-1 text-fg-2">Unique corals and livestock. Each one is a single physical piece with its own ID.</p>
         </div>
       </div>
 

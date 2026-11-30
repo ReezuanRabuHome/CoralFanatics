@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { seed } from "../../prisma/seed";
 import { createCategory, listCategoryTree, moveCategory, renameCategory, setCategoryCode, setCategoryHidden } from "@/modules/catalog/categories";
+import { createCoral } from "@/modules/livestock/service";
 import { archiveSpecies, createSpecies, listSpecies, updateSpecies } from "@/modules/catalog/species";
+import { setInventoryModel } from "@/modules/catalog/products";
 import { actorOf, createUser, db, resetData } from "./helpers";
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -50,7 +52,51 @@ describe("categories", () => {
     const equipment = await cat({ slug: "equipment", parentId: null });
     expect(await createCategory(actorOf(owner), { parentId: equipment.id, name: "Heaters", code: "HTR" })).toEqual({
       ok: false,
-      error: "Only coral categories have an ID code.",
+      error: "Only coral, fish and invertebrate categories have an ID code.",
+    });
+  });
+
+  test("Fish takes the code FSH; a unique fish species gets CF-FSH-0001", async () => {
+    const fish = await cat({ slug: "fish" });
+    expect((await setCategoryCode(actorOf(owner), { id: fish.id, code: "FSH" })).ok).toBe(true);
+    const sp = await createSpecies(actorOf(staff), {
+      name: "Yellow Tang",
+      scientificName: "Zebrasoma flavescens",
+      categoryId: fish.id,
+      care: {},
+      colourTags: [],
+      description: "",
+      highlights: [],
+    });
+    if (!sp.ok) throw new Error(sp.error);
+    const piece = await createCoral(actorOf(staff), { speciesId: sp.id, priceCents: 4500, uploadIds: [] });
+    if (!piece.ok) throw new Error(piece.error);
+    expect(piece.code).toBe("CF-FSH-0001");
+  });
+
+  test("a fish species without a coded category can't get unique pieces", async () => {
+    const fish = await cat({ slug: "fish" });
+    const body = { name: "Yellow Tang", categoryId: fish.id, care: {}, colourTags: [], description: "", highlights: [] };
+    expect(await createSpecies(actorOf(staff), body)).toEqual({ ok: false, error: "Give Fish an ID code on the Categories page first." });
+    // A fish product that is already there can't be switched to unique pieces either.
+    const product = await db.product.findFirstOrThrow({ where: { category: { slug: "pumps" } } });
+    await db.product.update({ where: { id: product.id }, data: { status: "DRAFT", categoryId: fish.id, isLivestock: true } });
+    expect(await setInventoryModel(actorOf(staff), { id: product.id, model: "SPECIMEN" })).toEqual({
+      ok: false,
+      error: "Give Fish an ID code on the Categories page first.",
+    });
+  });
+
+  test("Equipment can't take a code", async () => {
+    const equipment = await cat({ slug: "equipment", parentId: null });
+    const pumps = await cat({ name: "Pumps" });
+    expect(await createCategory(actorOf(owner), { parentId: equipment.id, name: "Heaters", code: "HTR" })).toEqual({
+      ok: false,
+      error: "Only coral, fish and invertebrate categories have an ID code.",
+    });
+    expect(await setCategoryCode(actorOf(owner), { id: pumps.id, code: "PMP" })).toEqual({
+      ok: false,
+      error: "Only coral, fish and invertebrate categories have an ID code.",
     });
   });
 
@@ -159,11 +205,11 @@ describe("species", () => {
     expect((await db.product.findUniqueOrThrow({ where: { id: r.id } })).name).toBe("Tricolour Valida (WWC)");
   });
 
-  test("a species must sit in a coral category", async () => {
+  test("a species must sit in a coral, fish or invertebrate category", async () => {
     const pumps = await cat({ name: "Pumps" });
     expect(await createSpecies(actorOf(staff), await input({ categoryId: pumps.id }))).toEqual({
       ok: false,
-      error: "Choose a coral category or sub-category.",
+      error: "Choose a coral, fish or invertebrate category.",
     });
   });
 

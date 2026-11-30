@@ -30,7 +30,7 @@ export function DialogContent({
             className,
           )}
         >
-          <D.Title className="pr-8 font-heading text-[22px] leading-tight font-medium">{title}</D.Title>
+          <D.Title className="pr-12 font-heading text-[22px] leading-tight font-medium">{title}</D.Title>
           {description ? <D.Description className="mt-1.5 text-fg-2">{description}</D.Description> : <D.Description className="sr-only">{title}</D.Description>}
           <div className="mt-5">{children}</div>
           <D.Close

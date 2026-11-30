@@ -72,6 +72,8 @@ export async function main(argv: string[]): Promise<number> {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_prisma_migrations', 'OrderSequence', 'SpecimenSequence')`;
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
+  // Codes issued in earlier runs (e.g. FSH for the first unique fish) are spent again from a fresh start.
+  await prisma.$executeRawUnsafe(`DELETE FROM "SpecimenSequence" WHERE "prefix" NOT IN ('SPS', 'LPS', 'SFT')`);
   await mediaStorage().delete("uploads"); // photos from earlier runs
   await seed(prisma, { forceTestData: true });
 

@@ -9,10 +9,12 @@ import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/se
 
 /**
  * Category tree: group (Corals, Marine life, Equipment, Additives) → category → sub-category.
- * Coral categories (directly under Corals) carry the three-letter ID code used in CF-<CODE>-NNNN.
+ * Coral categories (directly under Corals), and Fish and Invertebrates (directly under Marine life), carry the
+ * three-letter ID code used in CF-<CODE>-NNNN.
  */
 export const MAX_DEPTH = 3;
 const NO_PERMISSION = "You don't have permission to edit the catalogue.";
+const NOT_CODED = "Only coral, fish and invertebrate categories have an ID code.";
 const CODE_HELP = "Choose a three-letter code in capital letters, e.g. SFT.";
 
 type Tx = Prisma.TransactionClient;
@@ -37,6 +39,9 @@ async function depthOf(tx: Tx, categoryId: string): Promise<number> {
 }
 
 const isCoralsGroup = (c: { slug: string; parentId: string | null }) => c.parentId === null && c.slug === "corals";
+const isMarineGroup = (c: { slug: string; parentId: string | null }) => c.parentId === null && c.slug === "marine-life";
+/** Categories directly under Corals or Marine life are the ones that can carry an ID code. */
+const takesCode = (parent: { slug: string; parentId: string | null }) => isCoralsGroup(parent) || isMarineGroup(parent);
 
 /**
  * True once any coral ID has been issued with this code, even if those corals have since moved to
@@ -121,8 +126,10 @@ export function createCategory(actor: Actor, input: unknown): Promise<Result<{ i
       const parent = (await tx.category.findUnique({ where: { id: data.parentId } })) ?? refuse("That parent category no longer exists.");
       if ((await depthOf(tx, parent.id)) >= MAX_DEPTH) refuse("Categories go at most three levels deep.");
       const coral = isCoralsGroup(parent);
-      if (!coral && data.code) refuse("Only coral categories have an ID code.");
-      if (coral) await checkCode(tx, data.code ?? "");
+      if (!takesCode(parent) && data.code) refuse(NOT_CODED);
+      // Corals always get a code; Fish and Invertebrates take one when first needed.
+      const coded = coral || (isMarineGroup(parent) && !!data.code);
+      if (coded) await checkCode(tx, data.code ?? "");
       const created = await tx.category.create({
         data: {
           parentId: parent.id,
@@ -130,7 +137,7 @@ export function createCategory(actor: Actor, input: unknown): Promise<Result<{ i
           slug: await uniqueSlug(tx, parent.id, slugify(data.name)),
           isLivestock: parent.isLivestock,
           sortOrder: await tx.category.count({ where: { parentId: parent.id } }),
-          specimenCode: coral ? data.code! : null,
+          specimenCode: coded ? data.code! : null,
         },
       });
       await audit(tx, actor, "category.created", created.id, undefined, { name: created.name, parentId: parent.id, specimenCode: created.specimenCode });
@@ -160,7 +167,7 @@ export function setCategoryCode(actor: Actor, input: unknown): Promise<Result> {
       // Wait for any coral being created in this category, then check whether the code has issued an ID.
       await tx.$queryRaw`SELECT id FROM "Category" WHERE id = ${data.id} FOR UPDATE`;
       const c = (await tx.category.findUnique({ where: { id: data.id }, include: { parent: true } })) ?? refuse("That category no longer exists.");
-      if (!c.parent || !isCoralsGroup(c.parent)) refuse("Only coral categories have an ID code.");
+      if (!c.parent || !takesCode(c.parent)) refuse(NOT_CODED);
       if (c.specimenCode === data.code) return {};
       if (c.specimenCode && (await codeIssued(tx, c.specimenCode))) refuse("This code is in use by corals and can't change.");
       await checkCode(tx, data.code, c.id);

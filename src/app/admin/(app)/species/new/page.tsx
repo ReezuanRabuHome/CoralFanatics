@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { requirePermission } from "@/modules/auth/session";
 import { listCategoryTree } from "@/modules/catalog/categories";
-import { coralCategoryOptions } from "../coral-category-options";
+import { uniqueCategoryOptions } from "../unique-category-options";
 import { SpeciesForm } from "../SpeciesForm";
 
 export const metadata: Metadata = { title: "New species" };
@@ -13,7 +13,7 @@ export default async function NewSpeciesPage() {
   return (
     <div className="mx-auto max-w-[880px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">New species</h1>
-      <SpeciesForm categories={coralCategoryOptions(tree.groups)} />
+      <SpeciesForm categories={uniqueCategoryOptions(tree.groups)} />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { listCategoryTree } from "@/modules/catalog/categories";
 import { listSpecies } from "@/modules/catalog/species";
-import { coralCategoryOptions } from "../../species/coral-category-options";
+import { uniqueCategoryOptions } from "../../species/unique-category-options";
 import { NewCoralFlow } from "./NewCoralFlow";
 
 export const metadata: Metadata = { title: "New coral" };
@@ -20,7 +20,7 @@ export default async function NewCoralPage() {
         species={species.species
           .filter((s) => s.status !== "ARCHIVED")
           .map((s) => ({ id: s.id, name: s.name, scientificName: s.scientificName, categoryPath: s.categoryPath }))}
-        categories={coralCategoryOptions(tree.groups)}
+        categories={uniqueCategoryOptions(tree.groups)}
         canPublish={await isActorAllowed(actor, "catalog.publish")}
       />
     </div>

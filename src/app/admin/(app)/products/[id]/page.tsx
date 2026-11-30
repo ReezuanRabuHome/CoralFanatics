@@ -4,12 +4,22 @@ import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { listBrands } from "@/modules/catalog/brands";
-import { listCategoryTree } from "@/modules/catalog/categories";
+import { listCategoryTree, type CategoryNode } from "@/modules/catalog/categories";
 import { getProduct } from "@/modules/catalog/products";
 import { productCategoryChoices } from "../category-choices";
 import { ProductForm } from "../ProductForm";
 import type { EditorProduct } from "../types";
 import { ProductStock } from "./ProductStock";
+
+/** True when the category, or one above it, carries an ID code. */
+function hasCodedAncestor(groups: CategoryNode[], categoryId: string, coded = false): boolean {
+  for (const n of groups) {
+    const here = coded || n.specimenCode !== null;
+    if (n.id === categoryId) return here;
+    if (hasCodedAncestor(n.children, categoryId, here)) return true;
+  }
+  return false;
+}
 
 export const metadata: Metadata = { title: "Product" };
 
@@ -22,6 +32,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
   if (!brands.ok) throw new Error(brands.error);
   const p = r.product;
   const choices = productCategoryChoices(tree.groups);
+  const categoryHasCode = hasCodedAncestor(tree.groups, p.categoryId);
   return (
     <div className="mx-auto max-w-[880px]">
       <Link href="/admin/products" className="inline-flex min-h-11 items-center gap-1 text-fg-2 hover:text-fg">
@@ -39,6 +50,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
         photos={r.photos}
         history={r.history}
         categories={choices}
+        categoryHasCode={categoryHasCode}
         brands={brands.brands.map((b) => ({ id: b.id, name: b.name }))}
         can={{
           publish: await isActorAllowed(actor, "catalog.publish"),

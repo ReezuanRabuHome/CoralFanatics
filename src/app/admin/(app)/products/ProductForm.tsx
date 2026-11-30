@@ -80,6 +80,7 @@ export function ProductForm({
   photos = [],
   history = [],
   categories,
+  categoryHasCode = false,
   brands: initialBrands,
   can,
 }: {
@@ -88,6 +89,8 @@ export function ProductForm({
   photos?: EditorPhoto[];
   history?: EditorHistory[];
   categories: CategoryChoice[];
+  /** The product's category, or one above it, has an ID code (so it can be sold as unique pieces). */
+  categoryHasCode?: boolean;
   brands: BrandChoice[];
   can: EditorCan;
 }) {
@@ -317,7 +320,7 @@ export function ProductForm({
         <>
           <Section title="Visibility">
             <VisibilityPanel product={product} can={can} dirty={dirty} />
-            {canChooseUnique(product) && (
+            {canChooseUnique(product, categoryHasCode) && (
               <Button
                 type="button"
                 variant="ghost"

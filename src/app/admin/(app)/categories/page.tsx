@@ -13,8 +13,8 @@ export default async function CategoriesPage() {
     <div className="mx-auto max-w-[960px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">Categories</h1>
       <p className="mt-1 max-w-[62ch] text-fg-2">
-        How the shop is organised. Coral categories carry the three letters used in coral IDs, for example SPS in CF-SPS-0142. A code locks once a coral uses
-        it, so IDs never change.
+        How the shop is organised. Coral categories, Fish and Invertebrates carry the three letters used in IDs, for example SPS in CF-SPS-0142. A code locks
+        once a piece uses it, so IDs never change.
       </p>
       <CategoryTree groups={r.groups} />
     </div>

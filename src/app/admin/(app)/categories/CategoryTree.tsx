@@ -15,6 +15,10 @@ import { createCategoryAction, moveCategoryAction, renameCategoryAction, setCate
 
 type Edit = { kind: "add"; parent: CategoryNode; coral: boolean } | { kind: "rename"; node: CategoryNode } | { kind: "code"; node: CategoryNode };
 
+/** Suggested in the code field's placeholder for the two marine categories that can take a code. */
+const SUGGESTED_CODE: Record<string, string> = { fish: "FSH", invertebrates: "INV" };
+const codeHelp = "Three capital letters, used in IDs such as CF-SFT-0007. It locks once a piece uses it.";
+
 export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -48,7 +52,19 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
     if (edit.kind === "code") run(() => setCategoryCodeAction({ id: edit.node.id, code }), "Code saved.", close);
   }
 
-  const Row = ({ node, siblings, index, coralGroup }: { node: CategoryNode; siblings: number; index: number; coralGroup: boolean }) => (
+  const Row = ({
+    node,
+    siblings,
+    index,
+    coralGroup,
+    codeGroup,
+  }: {
+    node: CategoryNode;
+    siblings: number;
+    index: number;
+    coralGroup: boolean;
+    codeGroup: boolean;
+  }) => (
     <li>
       <div
         className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3", node.depth === 2 && "pl-8", node.depth === 3 && "pl-14")}
@@ -60,7 +76,7 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
           </p>
           <p className="text-[12px] text-fg-2">
             {node.specimenCount > 0
-              ? `${node.specimenCount} ${node.specimenCount === 1 ? "coral" : "corals"}`
+              ? `${node.specimenCount} ${coralGroup ? (node.specimenCount === 1 ? "coral" : "corals") : node.specimenCount === 1 ? "unique piece" : "unique pieces"}`
               : node.productCount > 0
                 ? `${node.productCount} ${node.productCount === 1 ? "product" : "products"}`
                 : "Empty"}
@@ -69,7 +85,7 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
         {node.specimenCode && (
           <span
             className="t-id inline-flex items-center gap-1 rounded-[6px] border border-line bg-surface-3 px-2 py-1 text-[12px] text-fg"
-            title={node.codeLocked ? "Locked: corals use this code" : "Coral ID code"}
+            title={node.codeLocked ? "Locked: pieces use this code" : "ID code"}
           >
             {node.codeLocked && <Lock className="size-3" aria-label="Locked" />}
             {node.specimenCode}
@@ -98,9 +114,15 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
             <Pencil aria-hidden />
             Rename
           </Button>
-          {coralGroup && node.depth === 2 && !node.codeLocked && (
-            <Button variant="outline" size="sm" disabled={pending} onClick={() => setEdit({ kind: "code", node })}>
-              Code
+          {codeGroup && node.depth === 2 && !node.codeLocked && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`${node.specimenCode ? "Change ID code for" : "Add ID code for"} ${node.name}`}
+              disabled={pending}
+              onClick={() => setEdit({ kind: "code", node })}
+            >
+              {node.specimenCode ? "Code" : "Add ID code"}
             </Button>
           )}
           {node.depth < 3 && (
@@ -125,7 +147,7 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
       {node.children.length > 0 && (
         <ul>
           {node.children.map((c, i) => (
-            <Row key={c.id} node={c} siblings={node.children.length} index={i} coralGroup={coralGroup} />
+            <Row key={c.id} node={c} siblings={node.children.length} index={i} coralGroup={coralGroup} codeGroup={codeGroup} />
           ))}
         </ul>
       )}
@@ -153,7 +175,14 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
           </div>
           <ul>
             {g.children.map((c, i) => (
-              <Row key={c.id} node={c} siblings={g.children.length} index={i} coralGroup={g.slug === "corals"} />
+              <Row
+                key={c.id}
+                node={c}
+                siblings={g.children.length}
+                index={i}
+                coralGroup={g.slug === "corals"}
+                codeGroup={g.slug === "corals" || g.slug === "marine-life"}
+              />
             ))}
           </ul>
         </Card>
@@ -163,11 +192,7 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
         {edit && (
           <DialogContent
             title={edit.kind === "add" ? `Add to ${edit.parent.name}` : edit.kind === "rename" ? `Rename ${edit.node.name}` : `ID code for ${edit.node.name}`}
-            description={
-              edit.kind === "code" || (edit.kind === "add" && edit.coral)
-                ? "Three capital letters, used in coral IDs such as CF-SFT-0007. It locks once a coral uses it."
-                : undefined
-            }
+            description={edit.kind === "code" || (edit.kind === "add" && edit.coral) ? codeHelp : undefined}
           >
             <form onSubmit={submit} className="space-y-4">
               {error && <Alert>{error}</Alert>}
@@ -187,6 +212,7 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
                     maxLength={3}
                     autoCapitalize="characters"
                     className="t-id w-28 text-[15px] uppercase"
+                    placeholder={edit.kind === "code" ? (SUGGESTED_CODE[edit.node.slug] ?? "") : ""}
                     defaultValue={edit.kind === "code" ? (edit.node.specimenCode ?? "") : ""}
                   />
                 </div>

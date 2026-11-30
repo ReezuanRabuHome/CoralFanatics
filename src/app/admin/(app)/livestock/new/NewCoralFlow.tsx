@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { parseDollars } from "@/lib/money";
 import { createCoralAction } from "@/modules/livestock/actions";
-import type { CategoryOption } from "../../species/coral-category-options";
+import type { CategoryOption } from "../../species/unique-category-options";
 import { SpeciesForm } from "../../species/SpeciesForm";
 
 type SpeciesOption = { id: string; name: string; scientificName: string | null; categoryPath: string };

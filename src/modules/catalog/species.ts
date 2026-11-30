@@ -46,15 +46,41 @@ const speciesSchema = z.object({
 });
 export type SpeciesInput = z.infer<typeof speciesSchema>;
 
-/** The category's path below its group (e.g. "SPS › Acropora"), or null if it isn't under Corals. */
-export async function coralCategoryPath(tx: Tx, categoryId: string): Promise<string | null> {
+/**
+ * The category's path below its group (e.g. "SPS › Acropora", "Fish › Clownfish"), or null if it isn't under
+ * Corals or Marine life: those are the two groups that hold unique pieces.
+ */
+export async function uniqueCategoryPath(tx: Tx, categoryId: string): Promise<string | null> {
   const names: string[] = [];
   let cur = await tx.category.findUnique({ where: { id: categoryId } });
   while (cur?.parentId) {
     names.unshift(cur.name);
     cur = await tx.category.findUnique({ where: { id: cur.parentId } });
   }
-  return cur && cur.slug === "corals" && names.length ? names.join(" › ") : null;
+  return cur && (cur.slug === "corals" || cur.slug === "marine-life") && names.length ? names.join(" › ") : null;
+}
+
+/**
+ * Where a unique piece's ID code comes from: the category or its first ancestor with a code. Null when none
+ * has one yet; `topName` is then the category the owner should give a code (the one directly under the group).
+ */
+export async function codedCategory(tx: Tx | typeof prisma, categoryId: string): Promise<{ id: string; code: string } | { code: null; topName: string }> {
+  let cur = await tx.category.findUnique({ where: { id: categoryId } });
+  let topName = cur?.name ?? "this category";
+  while (cur && !cur.specimenCode && cur.parentId) {
+    const parent = await tx.category.findUnique({ where: { id: cur.parentId } });
+    if (parent?.parentId) topName = parent.name;
+    cur = parent;
+  }
+  return cur?.specimenCode ? { id: cur.id, code: cur.specimenCode } : { code: null, topName };
+}
+
+export const needsCodeMessage = (topName: string) => `Give ${topName} an ID code on the Categories page first.`;
+
+/** Refuses a category that unique pieces can't be given an ID for. */
+export async function requireCodedCategory(tx: Tx | typeof prisma, categoryId: string): Promise<void> {
+  const c = await codedCategory(tx, categoryId);
+  if (c.code === null) refuse(needsCodeMessage(c.topName));
 }
 
 export async function uniqueProductSlug(tx: Tx, base: string, exceptId?: string): Promise<string> {
@@ -121,7 +147,7 @@ export function listSpecies(actor: Actor, input: { q?: string } = {}): Promise<R
         id: p.id,
         name: p.name,
         scientificName: p.scientificName,
-        categoryPath: (await coralCategoryPath(prisma, p.categoryId)) ?? "",
+        categoryPath: (await uniqueCategoryPath(prisma, p.categoryId)) ?? "",
         status: p.status,
         counts,
       });
@@ -156,7 +182,8 @@ export function createSpecies(actor: Actor, input: unknown): Promise<Result<{ id
     await requireCan(actor, "catalog.edit", NO_PERMISSION);
     const d = parse(speciesSchema, input);
     return prisma.$transaction(async (tx) => {
-      if (!(await coralCategoryPath(tx, d.categoryId))) refuse("Choose a coral category or sub-category.");
+      if (!(await uniqueCategoryPath(tx, d.categoryId))) refuse("Choose a coral, fish or invertebrate category.");
+      await requireCodedCategory(tx, d.categoryId);
       const created = await tx.product.create({
         data: {
           ...fields(d),
@@ -179,7 +206,8 @@ export function updateSpecies(actor: Actor, input: unknown): Promise<Result> {
     const d = parse(speciesSchema.extend({ id: z.string().min(1) }), input);
     return prisma.$transaction(async (tx) => {
       const before = (await tx.product.findFirst({ where: { id: d.id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
-      if (!(await coralCategoryPath(tx, d.categoryId))) refuse("Choose a coral category or sub-category.");
+      if (!(await uniqueCategoryPath(tx, d.categoryId))) refuse("Choose a coral, fish or invertebrate category.");
+      await requireCodedCategory(tx, d.categoryId);
       const next = fields(d);
       const same =
         before.name === next.name &&

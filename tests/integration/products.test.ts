@@ -211,8 +211,14 @@ describe("products", () => {
     );
   });
 
+  // Unique pieces take their ID letters from the category, so these tests use a fish with a coded Fish category.
+  const fishBase = async () => {
+    await db.category.update({ where: { id: fishId }, data: { specimenCode: "FSH" } });
+    return { ...base(), isLivestock: true, categoryId: fishId };
+  };
+
   test("the type is locked after the first sale", async () => {
-    const { id } = ok(await svc.createProduct(actorOf(owner), base()));
+    const { id } = ok(await svc.createProduct(actorOf(owner), await fishBase()));
     const item = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: id } }, orderBy: { onHand: "asc" } });
     expect(fail(await svc.setInventoryModel(actorOf(owner), { id, model: "SPECIMEN" }))).toBe("This product has sales or stock, so its type is locked.");
     // Stock gone, but a sale is on record.
@@ -220,7 +226,9 @@ describe("products", () => {
     await db.inventoryMovement.create({ data: { inventoryItemId: item.id, type: "SALE_IN_STORE", quantityDelta: -1, onHandAfter: 0 } });
     expect(fail(await svc.setInventoryModel(actorOf(owner), { id, model: "SPECIMEN" }))).toBe("This product has sales or stock, so its type is locked.");
 
-    const clean = ok(await svc.createProduct(actorOf(owner), { ...base(), name: "Clean", variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }] }));
+    const clean = ok(
+      await svc.createProduct(actorOf(owner), { ...(await fishBase()), name: "Clean", variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }] }),
+    );
     ok(await svc.setInventoryModel(actorOf(owner), { id: clean.id, model: "SPECIMEN" }));
     const p = await db.product.findUniqueOrThrow({ where: { id: clean.id }, include: { variants: true } });
     expect(p.inventoryModel).toBe("SPECIMEN");
@@ -352,7 +360,7 @@ describe("products", () => {
   test("staff can't switch a published product back to counted with new prices", async () => {
     const { id } = ok(
       await svc.createProduct(actorOf(owner), {
-        ...base(),
+        ...(await fishBase()),
         uploadIds: [await upload(owner)],
         variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }],
       }),
@@ -369,7 +377,7 @@ describe("products", () => {
   test("a published product can't switch to unique until unpublished", async () => {
     const { id } = ok(
       await svc.createProduct(actorOf(owner), {
-        ...base(),
+        ...(await fishBase()),
         uploadIds: [await upload(owner)],
         variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }],
       }),

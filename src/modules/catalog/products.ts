@@ -9,7 +9,7 @@ import { slugify } from "./categories";
 import { audit, CHANGED, CORALS_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, TX, type Tx } from "./product-common";
 import { rollUpStock, type StockState } from "@/modules/inventory/stock";
 import type { ProductQuery, ProductSortKey, ProductType } from "./product-query";
-import { coralCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
+import { requireCodedCategory, uniqueCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
 import { suggestSku } from "./sku";
 
 /**
@@ -396,7 +396,7 @@ export function setInventoryModel(actor: Actor, input: unknown): Promise<Result>
       const p = (await tx.product.findUnique({ where: { id: d.id } })) ?? refuse("That product no longer exists.");
       if (p.inventoryModel === d.model) return {};
       if (d.model === "SPECIMEN") {
-        // TODO(Task 9): also check the coded category once unique fish and inverts exist.
+        await requireCodedCategory(tx, p.categoryId);
         if (p.status === "PUBLISHED") refuse("Unpublish this product before changing its type.");
         if (p.firstPublishedAt) await requireCan(actor, "catalog.publish", "You don't have permission to publish.");
       } else if (p.firstPublishedAt) {
@@ -812,7 +812,7 @@ export type BulkProductsResult = { changed: string[]; skipped: { id: string; nam
 
 const ALREADY_THERE = "Already in that category";
 const UNIQUE_MOVE = "Unique products can't move to a non-livestock category";
-const CORAL_MOVE = "Corals move between the Corals categories only.";
+const UNIQUE_CATEGORY_MOVE = "Unique livestock moves between the coral, fish and invertebrate categories only.";
 /** The short words the bulk summary uses for the reasons the single-product rules give. */
 const SHORT_REASON: Record<string, string> = {
   [NO_PHOTO]: "No photo",
@@ -831,8 +831,9 @@ async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): 
   if (p.inventoryModel === "SPECIMEN") {
     const target = (await tx.category.findUnique({ where: { id: categoryId } })) ?? refuse("Choose a category.");
     if (!target.isLivestock) refuse(UNIQUE_MOVE);
-    // A coral species stays among the coral categories (that is where its ID codes come from).
-    if ((await coralCategoryPath(tx, p.categoryId)) && !(await coralCategoryPath(tx, categoryId))) refuse(CORAL_MOVE);
+    // A unique species stays among the coral, fish and invertebrate categories (that is where its ID codes come from).
+    if ((await uniqueCategoryPath(tx, p.categoryId)) && !(await uniqueCategoryPath(tx, categoryId))) refuse(UNIQUE_CATEGORY_MOVE);
+    await requireCodedCategory(tx, categoryId);
     isLivestock = p.isLivestock;
   } else {
     isLivestock = await checkCategory(tx, categoryId);

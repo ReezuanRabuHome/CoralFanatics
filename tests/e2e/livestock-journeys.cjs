@@ -10,6 +10,7 @@ const { readFileSync, mkdirSync } = require("node:fs");
 const ExcelJS = require("exceljs");
 const playwright = require("playwright");
 const { totp } = require("./lib/totp.cjs");
+const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 const BROWSER = process.env.BROWSER || "chromium";
@@ -77,7 +78,11 @@ async function noSidewaysScroll(page, label) {
         ? loadFailed.push({ at: Date.now(), navAt })
         : !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message),
     );
-    page.on("console", (m) => m.type() === "error" && !benign(m.text()) && errors.push(m.text()));
+    page.on("console", (m) => {
+      if (m.type() !== "error") return;
+      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (!benign(m.text())) errors.push(m.text());
+    });
     return page;
   };
   const ipad = devices["iPad Pro 11"];
@@ -322,6 +327,34 @@ async function noSidewaysScroll(page, label) {
     await staff.waitForURL((u) => !u.searchParams.has("q") && !u.searchParams.has("price"));
     const u = new URL(staff.url());
     expect(u.searchParams.get("status") === "SOLD" && u.searchParams.get("view") === "table", `kept status/view: ${u.search}`);
+  });
+
+  await check("Owner gives Fish a code and lists a unique fish", async () => {
+    await owner.goto(BASE + "/admin/categories");
+    await owner.getByRole("button", { name: "Add ID code for Fish" }).click();
+    const code = owner.getByRole("dialog").getByLabel("ID code");
+    expect((await code.getAttribute("placeholder")) === "FSH", "FSH not suggested in the code field");
+    await code.fill("fsh");
+    await owner.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await owner.getByText("Code saved.").waitFor();
+    await owner.goto(BASE + "/admin/livestock/new");
+    await owner.getByLabel("Choose from library").setInputFiles("public/photos/hammer-green.jpg");
+    await owner.getByText("Smaller than recommended for zoom").first().waitFor();
+    await owner.getByRole("button", { name: "New species" }).click();
+    const dialog = owner.getByRole("dialog");
+    await dialog.getByLabel("Species name").fill("Yellow Tang");
+    await dialog.getByLabel("Category").selectOption({ label: "Fish" });
+    await dialog.getByRole("button", { name: "Create species" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await owner.getByLabel("Price (S$)").fill("55");
+    await owner.getByRole("button", { name: "Save as draft" }).click();
+    await owner.waitForURL(/\/admin\/livestock\/CF-FSH-0001$/);
+    await owner.goto(BASE + "/admin/livestock?status=DRAFT");
+    await owner
+      .getByRole("link", { name: /CF-FSH-0001/ })
+      .first()
+      .waitFor();
+    await noSidewaysScroll(owner, "livestock board with a fish");
   });
 
   await check("Photos aren't reachable signed out", async () => {

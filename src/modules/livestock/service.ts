@@ -7,6 +7,7 @@ import type { Actor } from "@/modules/auth/session";
 import { mediaStorage } from "@/modules/media/storage";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
+import { codedCategory, needsCodeMessage } from "@/modules/catalog/species";
 import { takeSpecimenCode } from "./codes";
 import type { CoralQuery, CoralSortKey } from "./list-query";
 import { nextStatus, type CoralAction, type SpecimenStatus, type UnavailableReason } from "./transitions";
@@ -54,14 +55,14 @@ async function movement(
 async function codeForSpecies(tx: Tx, speciesId: string): Promise<{ species: { id: string; name: string }; code: string }> {
   const species = (await tx.product.findFirst({ where: { id: speciesId, inventoryModel: "SPECIMEN" } })) ?? refuse("Choose a species.");
   if (species.status === "ARCHIVED") refuse("This species is archived.");
-  let cat = await tx.category.findUnique({ where: { id: species.categoryId } });
-  while (cat && !cat.specimenCode && cat.parentId) cat = await tx.category.findUnique({ where: { id: cat.parentId } });
-  if (!cat?.specimenCode) return refuse("This species' category has no ID code yet.");
+  const coded = await codedCategory(tx, species.categoryId);
+  if (coded.code === null) return refuse(needsCodeMessage(coded.topName));
+  const cat = coded;
   // Hold the category's code still until this coral is saved: a code change waits for us (and is then
   // refused, as the code has issued an ID), or goes first and we read the new code.
   await tx.$queryRaw`SELECT id FROM "Category" WHERE id = ${cat.id} FOR SHARE`;
   const locked = (await tx.category.findUnique({ where: { id: cat.id } }))?.specimenCode;
-  if (!locked) refuse("This species' category has no ID code yet.");
+  if (!locked) refuse(needsCodeMessage((await tx.category.findUnique({ where: { id: cat.id } }))?.name ?? "this category"));
   return { species, code: locked! };
 }
 
@@ -394,7 +395,7 @@ export type CoralListDetails = {
   orderNumber: string | null;
 };
 
-export type CoralCategoryOption = { id: string; name: string; depth: 1 | 2 | 3; parentId: string | null };
+export type CoralCategoryOption = { id: string; name: string; depth: 1 | 2 | 3 | 4; parentId: string | null };
 export type CoralFacets = { species: { id: string; name: string; count: number }[]; categories: CoralCategoryOption[] };
 type ListQuery = Omit<CoralQuery, "view">;
 export type CoralList<I = CoralListItem> = { corals: I[]; counts: Record<SpecimenStatus, number>; facets: CoralFacets };
@@ -415,21 +416,29 @@ type CoralTree = {
   withDescendants: (ids: string[]) => string[];
 };
 
-/** The coral category tree (depth 1 = SPS, LPS, Soft corals), in tree order, with each category's path. */
+/**
+ * The category tree for the Livestock filter, in tree order: Corals and Marine life as the two top groups
+ * (depth 1), then their categories (depth 2) and sub-categories. `path` leaves the group off, so a coral's
+ * top category is still "SPS" and a fish's is "Fish".
+ */
 async function coralTree(): Promise<CoralTree> {
   const all = await prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
-  const root = all.find((c) => c.parentId === null && c.slug === "corals");
   const options: CoralCategoryOption[] = [];
   const path = new Map<string, string[]>();
   const walk = (parentId: string, depth: number, trail: string[]) => {
     for (const c of all.filter((k) => k.parentId === parentId)) {
       const here = [...trail, c.name];
-      options.push({ id: c.id, name: c.name, depth: depth as 1 | 2 | 3, parentId: depth === 1 ? null : parentId });
+      options.push({ id: c.id, name: c.name, depth: depth as 2 | 3 | 4, parentId });
       path.set(c.id, here);
-      if (depth < 3) walk(c.id, depth + 1, here);
+      if (depth < 4) walk(c.id, depth + 1, here);
     }
   };
-  if (root) walk(root.id, 1, []);
+  for (const slug of ["corals", "marine-life"]) {
+    const root = all.find((c) => c.parentId === null && c.slug === slug);
+    if (!root) continue;
+    options.push({ id: root.id, name: root.name, depth: 1, parentId: null });
+    walk(root.id, 2, []);
+  }
   const children = new Map<string, string[]>();
   for (const c of all) if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c.id]);
   const withDescendants = (ids: string[]) => {

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { listCategoryTree } from "@/modules/catalog/categories";
 import { getSpecies } from "@/modules/catalog/species";
-import { coralCategoryOptions } from "../coral-category-options";
+import { uniqueCategoryOptions } from "../unique-category-options";
 import { SpeciesForm } from "../SpeciesForm";
 
 export const metadata: Metadata = { title: "Edit species" };
@@ -17,7 +17,7 @@ export default async function EditSpeciesPage({ params }: { params: Promise<{ id
     <div className="mx-auto max-w-[880px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">{r.species.name}</h1>
       {r.species.scientificName && <p className="latin mt-1 text-[17px] text-fg-2">{r.species.scientificName}</p>}
-      <SpeciesForm categories={coralCategoryOptions(tree.groups)} species={r.species} canArchive={await isActorAllowed(actor, "catalog.archive")} />
+      <SpeciesForm categories={uniqueCategoryOptions(tree.groups)} species={r.species} canArchive={await isActorAllowed(actor, "catalog.archive")} />
     </div>
   );
 }

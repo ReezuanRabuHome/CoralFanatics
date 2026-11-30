@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { archiveSpeciesAction, createSpeciesAction, updateSpeciesAction } from "@/modules/catalog/actions";
-import type { CategoryOption } from "./coral-category-options";
+import type { CategoryOption } from "./unique-category-options";
 
 export const CARE: { key: string; label: string; options: readonly string[] }[] = [
   { key: "lighting", label: "Lighting", options: ["Low", "Low–Medium", "Medium", "Medium–High", "High"] },
@@ -114,21 +114,23 @@ export function SpeciesForm({
         <Label htmlFor="sp-cat">Category</Label>
         <select id="sp-cat" name="categoryId" required defaultValue={species?.categoryId ?? ""} className={selectClass}>
           <option value="" disabled>
-            Choose a coral category
+            Choose a category
           </option>
           {groups.map((g) => (
             <optgroup key={g} label={g}>
               {categories
                 .filter((c) => c.group === g)
                 .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
+                  <option key={c.id} value={c.id} disabled={!c.coded}>
+                    {c.coded ? c.label : `${c.label} (give it an ID code first)`}
                   </option>
                 ))}
             </optgroup>
           ))}
         </select>
-        <p className="mt-1.5 text-[13px] text-fg-2">Corals of this species get their ID letters from this category (e.g. CF-SFT-…).</p>
+        <p className="mt-1.5 text-[13px] text-fg-2">
+          Pieces of this species get their ID letters from this category (e.g. CF-SFT-…). Fish and Invertebrates need an ID code on the Categories page first.
+        </p>
       </div>
 
       <fieldset>

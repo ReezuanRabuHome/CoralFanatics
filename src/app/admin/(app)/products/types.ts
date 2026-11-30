@@ -42,8 +42,10 @@ export type EditorHistory = { id: string; action: string; at: Date; actorName: s
 /** What this person may do. The server checks every one again. */
 export type EditorCan = { publish: boolean; archive: boolean; price: boolean };
 
-/** Unique fish and inverts arrive with Task 9. Until then no product can be switched to unique pieces. */
-const UNIQUE_LIVESTOCK_READY = false;
-export const canChooseUnique = (p: Pick<EditorProduct, "isLivestock">) => UNIQUE_LIVESTOCK_READY && p.isLivestock;
+/**
+ * Livestock whose category (or one above it) has an ID code can be sold as unique pieces. `hasCode` is worked
+ * out on the server from the category tree; the server checks it again when the type changes.
+ */
+export const canChooseUnique = (p: Pick<EditorProduct, "isLivestock">, hasCode: boolean) => hasCode && p.isLivestock;
 
 export const dollars = (c: number) => (c / 100).toFixed(2);
