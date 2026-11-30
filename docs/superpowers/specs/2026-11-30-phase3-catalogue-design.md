@@ -1,6 +1,6 @@
 # Phase 3: Catalogue and livestock admin
 
-**Status:** draft for developer approval, 30 Nov 2026
+**Status:** ready for developer approval, 30 Nov 2026 (reviewed by a builder check)
 **Roadmap:** Deliverable 10, Phase 3. Screens: Deliverable 6 §3–§5. Data: Deliverable 8 (schema v1 already built in Phase 2). Photos: `docs/planning/photography-spec.md`. Builds on Phase 2 (`docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`) on branch `claude/magical-mayer-s0l9n4`.
 
 ## Why
@@ -70,6 +70,7 @@ The shop needs real admin screens for building its catalogue: unique corals with
    - **Mark sold in store:** Available → Sold, with an optional sale price (defaults to the listed price) and a note. Refused while Reserved, showing which checkout holds it. *(My call)* The sale price is stored on the coral (`soldPriceCents`) and on its `SALE_IN_STORE` movement (`amountCents`), so Phase 6 reports can count in-store sales alongside online orders without a data migration.
    - **Mark unavailable** with a reason: Hold, Quarantine, Lost, Not for sale. Available or Draft → Unavailable.
    - **Make available:** Unavailable → Available.
+   - **Confirm, and undo (chosen by the developer, option A):** "Mark sold in store" and "Mark unavailable: Lost" ask for confirmation first ("Mark CF-SPS-0142 as sold in store for S$85?"). An **Owner-only Undo** puts an in-store sale or a Lost coral back to Available with the **same ID**. The coral's `soldPriceCents`, `soldAt` and `soldChannel` are cleared, and a reversing movement and an audit row record who undid it and why. A coral sold through online checkout can never be undone this way.
    - **Duplicate as new coral:** same species, new photos, price and ID. Starts as a draft.
    - Reserved and Sold are set only by checkout (Phase 5) or "Mark sold in store". Staff can see why a coral is locked but can't override it. Only an Owner can release a stuck reservation; that action lands with checkout in Phase 5.
    - Every transition is a single conditional database update (`… WHERE status = <expected>`), so two people acting at once can't both succeed. It writes an `InventoryMovement` (`STATUS_CHANGE`, `SALE_IN_STORE` or `LIVESTOCK_LOSS`) and an `AuditLog` row.
@@ -94,7 +95,8 @@ The shop needs real admin screens for building its catalogue: unique corals with
    - Files are served only to signed-in admin users in Phase 3. Public serving comes with the storefront in Phase 4.
    - The store is behind a small interface (`put`, `get`, `delete`, `uploadUrl`) with a local-folder implementation (`MEDIA_DIR`, gitignored). The R2 implementation is added in Phase 7.
 9. **Admin layout and look:** the owner-approved Deep sea admin. Every screen checks its permission on the server (the Phase 2 guard test applies). The prototype markers on Livestock (and on Products and Inventory, which wait for Part 2) are removed as each screen becomes real.
-10. **Owner checkpoint** at the end of Part 1: screenshots on desktop, iPad and phone of:
+10. **Testing on Safari's engine (chosen by the developer, option A):** CI also runs the admin journeys in Playwright's WebKit engine (free on GitHub Actions; not installed in this session). A real-iPad check of the camera opening from "New coral" waits for the Phase 7 server.
+11. **Owner checkpoint** at the end of Part 1: screenshots on desktop, iPad and phone of:
     - the category tree;
     - species editing;
     - the livestock board;
@@ -107,7 +109,7 @@ The shop needs real admin screens for building its catalogue: unique corals with
 ### Tests that prove Part 1
 
 - **Unit:**
-  - every allowed and refused status transition, and who may do each;
+  - every allowed and refused status transition, and who may do each (including the Owner-only undo of an in-store sale or Lost, and that an online sale can't be undone);
   - ID formatting (`CF-SFT-0007`, 4 digits, then 5 after 9999);
   - category code validation;
   - description formatting is safe (no HTML or script survives).
@@ -116,6 +118,7 @@ The shop needs real admin screens for building its catalogue: unique corals with
   - **ID independence:** different categories don't share numbers.
   - **Locked codes:** a category's code can't change after first use.
   - **Status conflicts:** two simultaneous "mark sold" actions on one coral give exactly one success. Mark sold is refused while reserved.
+  - **Undo:** an Owner's undo of an in-store sale keeps the ID, clears the sale fields and writes a reversing movement; Staff and Developer undo is refused.
   - **Permissions:** a Staff user changing a price is refused on the server.
   - **Photo upload refusals:**
     - wrong type;
@@ -199,6 +202,8 @@ The shop needs real admin screens for building its catalogue: unique corals with
 | Photos before a live server | (A) local folder now, R2 in Phase 7, same upload flow; (B) R2 plus background worker now (owner sets up Cloudflare storage first); (C) a local R2 stand-in (needs Docker, not available here) | **(A)**, my pick, accepted by the developer |
 | Size | one build; two parts with owner screenshots after each | **Two parts**, chosen by the developer |
 | Fish and inverts | counted stock; each animal unique | **Counted by default, unique optional**, my proposal, not objected to |
+| Undoing a mistaken in-store sale or Lost | (A) confirmation plus Owner-only undo, same ID; (B) confirmation only | **(A)**, chosen by the developer |
+| How the work is reviewed | (A) screenshots and recordings here, plus the admin journeys on Safari's engine in CI, real iPad in Phase 7; (B) a private test server now (running costs) | **(A)**, chosen by the developer |
 
 ## What's left to the builder
 
