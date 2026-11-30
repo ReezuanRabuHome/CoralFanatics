@@ -71,6 +71,7 @@ Two surface modes, set by a wrapper class. Both use the same semantic token name
 - Contrast: all text pairs meet WCAG AA (body text ≥ 4.5:1). The builder verifies each pair.
 - Gold stays in the logo only. Lime is a small accent (primary button, "New" dot, depth marker, focus ring on dark), never large fills.
 - Status pills (`StatusBadge.tsx`) get dark-surface variants with the same text-plus-shape coding.
+- **White-background product photos** (equipment and additives, such as the skimmer) sit on a white panel inside the dark card: object-contain with padding, as the current `tone="white"` handling does. The same applies on their product pages and in the homepage Equipment section. The Fluorescent hover glow still blooms behind the card. This keeps the photos untouched without leaving bright white squares floating on the dark page. *(Builder's call, recorded here.)*
 
 **Implementation shape:** semantic colour tokens defined once in `globals.css` (`@theme`), with values swapped by `.surface-actinic` and `.surface-reading` scopes. Storefront components move from the literal names (`bg-white`, `text-ink`, `bg-mist`, `bg-ocean-*`) to the semantic names. The literal tokens and legacy aliases stay for the admin.
 
@@ -118,6 +119,11 @@ Removed: the expanding hero (`HeroExpand`), the word-fill statement (`Statement`
 
 These are clearly marked as prototype stand-ins for HitPay. The countdown runs in real time. A `?fasthold=1` query makes it 30× faster for demos and tests.
 
+The panel's end states follow Deliverable 7, where an abandoned or expired payment releases the reservation. *(Builder's call, recorded here.)*
+- **Cancel:** the panel closes and the specimen labels flip back to Available. The bag and the form are kept as they were. Submitting again starts a new 15:00 hold.
+- **0:00:** the labels flip back to Available and "Simulate successful payment" is replaced by **"Start again"**, which returns to the form with the bag kept. The late-payment case (payment arriving after expiry) is handled server-side in Phase 2, as described in Deliverable 7, and isn't simulated.
+- **Scope:** the hold lives only in the panel's own state. The prototype has no shared stock state, so product pages and cards don't show the piece as Reserved while the panel is open, and a reload drops the hold. Phase 2 replaces this with the real reservation.
+
 **Confirmation (light):** unique pieces show their label flipped to Sold.
 
 **Our Story:** dark hero, then the **Dive torch** section (one photo, pointer reveals it, auto-sweeps when idle; touch drag works). The rest is restyled.
@@ -136,7 +142,7 @@ These are clearly marked as prototype stand-ins for HitPay. The countdown runs i
 | 2 | Depth dive | Homepage dive section | Background layers crossfade (opacity) from shallow blue to abyss with scroll progress; gauge marker translateY; depth number text; marine-snow specks drift upwards (transform) | Crossfade and gauge still follow the scroll; no drifting specks |
 | 3 | Fluorescent hover and ID decode | All product cards; ID decode on specimen cards | Glow opacity and scale, card translateY −4px, photo scale 1.045, outline opacity; ID characters scramble then settle left to right (about 0.5 s, fixed-width mono so nothing shifts) | Glow and outline appear without movement; no scramble |
 | 4 | Held for you | Checkout hand-off panel | Bar `scaleX` from 1 to 0 over the hold; orange layer opacity in the last 2 minutes | Bar steps down once a minute |
-| 5 | Status flip | Specimen product page, checkout hand-off, confirmation | Label rotates on X to 90°, text swaps, rotates back (about 0.36 s) when the status prop changes | Text swaps instantly |
+| 5 | Status flip | Specimen product page, checkout hand-off, confirmation | Label rotates on X to 90°, text swaps, rotates back (about 0.36 s) when the status prop changes. In Phase 1 it visibly animates only in the checkout hand-off (Available → Reserved, and back on cancel or expiry). On product pages the component is in place and animates once live status arrives in Phase 2 | Text swaps instantly |
 | 6 | Dive torch | Our Story page, one section | `clip-path: circle()` follows pointer with easing; ring follows by transform; idle auto-sweep; runs only while on screen | Whole photo shown |
 | 7 | Current rail | Homepage "Just landed" | Track `translateX` loop about 50 s, paused on hover and focus-within; duplicated items are `aria-hidden` and not focusable | Plain horizontally scrollable row |
 | 8 | Logo bubbles | Footer logo and 404 logo, on hover, focus or tap | Four bubbles rise and wobble (transform, opacity) | No bubbles |
