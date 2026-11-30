@@ -5,7 +5,7 @@ export interface SavedOrder {
   name: string;
   method: "COLLECTION" | "DELIVERY";
   when: string;
-  items: { title: string; subtitle: string; qty: number; unitCents: number; photo?: string; specimen: boolean }[];
+  items: { title: string; subtitle: string; qty: number; unitCents: number; photo?: string; specimen: boolean; code?: string }[];
   subtotalCents: number;
   deliveryCents: number;
   totalCents: number;

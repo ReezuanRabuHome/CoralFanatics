@@ -109,11 +109,16 @@ function expect(cond, msg) {
     await m.fill("#postal", "123456");
     await m.fill("#street", "Blk 123 Example Street 45");
     await m.locator("input[type=checkbox][required]").check();
+    expect(await m.getByText("no GST is charged").isVisible(), "no-GST note missing");
+    expect((await m.getByText(/^GST$/).count()) === 0, "a GST line is still shown");
     await m.getByRole("button", { name: /^Pay/ }).click();
-    await m.getByText("Securing your order").waitFor();
+    await m.getByRole("heading", { name: "Held for you while you pay" }).waitFor();
+    await m.getByRole("button", { name: "Simulate successful payment" }).click();
     await m.waitForURL(/\/checkout\/confirmation/, { timeout: 8000 });
     await m.getByRole("heading", { name: /Thank you, Alex/ }).waitFor({ timeout: 3000 });
     expect(await m.getByText("Reef Salt Mix").isVisible(), "ordered item missing on confirmation");
+    await m.waitForTimeout(500);
+    expect((await m.locator('[data-status-flip][data-status="SOLD"]').count()) > 0, "coral not shown as sold");
     expect((await m.getByRole("button", { name: /Bag, 0 items/ }).count()) === 1, "bag not emptied");
   });
 
@@ -212,6 +217,7 @@ function expect(cond, msg) {
     await d.fill("#phone", "91234567");
     await d.locator("input[type=checkbox][required]").check();
     await d.getByRole("button", { name: /^Pay/ }).click();
+    await d.getByRole("button", { name: "Simulate successful payment" }).click();
     await d.waitForURL(/\/checkout\/confirmation/, { timeout: 8000 });
     await d.getByText(/ready to collect/).waitFor({ timeout: 3000 });
   });
@@ -223,6 +229,42 @@ function expect(cond, msg) {
     await d.keyboard.press("Escape");
     await d.waitForTimeout(400);
     expect(await d.locator("[aria-hidden=true] [role=dialog][aria-label='Your bag']").count() === 1, "drawer did not close");
+  });
+
+  await check("Checkout hold: coral flips to Reserved, Cancel keeps the bag, Pay again restarts the hold", async () => {
+    await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+    await d.getByRole("button", { name: "Add to bag" }).first().click();
+    await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
+    await d.waitForURL(/\/checkout\/?$/);
+    await d.fill("#email", "hold@example.com");
+    await d.fill("#name", "Kim Tan");
+    await d.fill("#phone", "91234567");
+    await d.locator("input[type=checkbox][required]").check();
+    const pay = d.getByRole("button", { name: /^Pay/ });
+    await pay.click();
+    await pay.click({ force: true, timeout: 500 }).catch(() => {});
+    expect((await d.getByRole("dialog", { name: "Held for you while you pay" }).count()) === 1, "panel missing or doubled");
+    await d.waitForTimeout(500);
+    expect((await d.locator("[data-status-flip]").first().getAttribute("data-status")) === "RESERVED", "not reserved");
+    await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    expect((await d.getByRole("dialog", { name: "Held for you while you pay" }).count()) === 0, "panel did not close");
+    expect((await d.inputValue("#email")) === "hold@example.com", "form not kept");
+    await pay.click();
+    expect(/^1[45]:/.test(await d.locator("[data-hold-remaining]").innerText()), "hold did not restart");
+    await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
+  });
+
+  await check("Hold expiry releases the items (fast demo)", async () => {
+    await d.goto(BASE + "/checkout?fasthold=1", { waitUntil: "load" });
+    await d.fill("#email", "hold@example.com");
+    await d.fill("#name", "Kim Tan");
+    await d.fill("#phone", "91234567");
+    await d.locator("input[type=checkbox][required]").check();
+    await d.getByRole("button", { name: /^Pay/ }).click();
+    await d.getByText("The hold ended and the items are back on sale.").waitFor({ timeout: 40000 });
+    expect(await d.getByRole("button", { name: "Start again" }).isVisible(), "no Start again");
+    expect((await d.locator("[data-status-flip]").first().getAttribute("data-status")) === "AVAILABLE", "not released");
+    await d.getByRole("button", { name: "Start again" }).click();
   });
 
   await check("Unknown pages show a friendly 404", async () => {

@@ -33,5 +33,7 @@ export const fulfilment = {
 export const policies = {
   livestockTerms:
     "Livestock terms to be provided by Coral Fanatics, covering live-arrival policy, acclimatisation guidance and how long uncollected livestock is held.",
-  gstNote: "GST treatment to be confirmed",
+  /** Q2 resolved 30 Nov 2026: Coral Fanatics is not GST-registered, so no GST is charged or shown. */
+  gstRegistered: false,
+  priceNote: "Coral Fanatics is not GST-registered, so no GST is charged.",
 };

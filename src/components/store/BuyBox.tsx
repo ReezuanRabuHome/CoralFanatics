@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Product } from "@/data/sample";
 import { formatPrice } from "@/lib/money";
+import { policies } from "@/config/placeholders";
 import { AddToBagButton, QtyStepper } from "@/components/store/bag";
 
 /** Price, option tiles, quantity and add to bag for quantity-based products. */
@@ -17,6 +18,7 @@ export function BuyBox({ p }: { p: Product }) {
     <div>
       <p className="tabular text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(v.priceCents)}</p>
       <p className="t-small mt-1 text-fg-2">{availability}</p>
+      <p className="t-small mt-1 text-fg-3">{policies.priceNote}</p>
 
       {p.variants.length > 1 && (
         <fieldset className="mt-8">
