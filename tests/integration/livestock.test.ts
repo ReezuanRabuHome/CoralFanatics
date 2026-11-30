@@ -143,6 +143,52 @@ describe("statuses", () => {
     expect(await coral("CF-SPS-0142")).toMatchObject({ status: "AVAILABLE", unavailableReason: null });
   });
 
+  test("a draft can't reach the shop through Unavailable → Make available (Staff with publishing off)", async () => {
+    await db.setting.upsert({
+      where: { key: "staffPermissions" },
+      update: { value: { publish: false } },
+      create: { key: "staffPermissions", value: { publish: false } },
+    });
+    const r = ok(await svc.createCoral(actorOf(staff), { speciesId: await speciesId("hammer-coral"), priceCents: 12000, uploadIds: [], publish: false }));
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: r.code, action: "markUnavailable", reason: "HOLD" }));
+    expect(ok(await svc.changeCoralStatus(actorOf(staff), { code: r.code, action: "makeAvailable" })).status).toBe("DRAFT");
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: r.code, action: "markUnavailable", reason: "LOST" }));
+    expect(ok(await svc.changeCoralStatus(actorOf(owner), { code: r.code, action: "undoLost", note: "Found it" })).status).toBe("DRAFT");
+    const c = await coral(r.code);
+    expect(c).toMatchObject({ status: "DRAFT", firstPublishedAt: null, publishedAt: null });
+    // Still a never-published draft: Staff may still discard it.
+    ok(await svc.discardDraft(actorOf(staff), { code: r.code }));
+  });
+
+  test("an archived species' corals can't be put on sale", async () => {
+    const id = await speciesId("hammer-coral");
+    const r = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: false }));
+    const held = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: true }));
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: held.code, action: "markUnavailable", reason: "QUARANTINE" }));
+    await db.product.update({ where: { id }, data: { status: "ARCHIVED" } });
+    expect(await svc.changeCoralStatus(actorOf(owner), { code: r.code, action: "publish" })).toEqual({ ok: false, error: "This species is archived." });
+    expect(await svc.changeCoralStatus(actorOf(owner), { code: held.code, action: "makeAvailable" })).toEqual({
+      ok: false,
+      error: "This species is archived.",
+    });
+    expect((await coral(held.code)).status).toBe("UNAVAILABLE");
+  });
+
+  test("the same photo can't be added twice", async () => {
+    const u = await upload(staff);
+    expect(await svc.createCoral(actorOf(staff), { speciesId: await speciesId("hammer-coral"), priceCents: 12000, uploadIds: [u, u], publish: false })).toEqual(
+      {
+        ok: false,
+        error: "Each photo can only be added once.",
+      },
+    );
+    expect(await svc.addCoralPhotos(actorOf(staff), { code: "CF-SPS-0143", uploadIds: [u, u] })).toEqual({
+      ok: false,
+      error: "Each photo can only be added once.",
+    });
+    expect((await db.pendingUpload.findUniqueOrThrow({ where: { id: u } })).status).toBe("READY");
+  });
+
   test("publishing needs a photo, then sets the first-published date", async () => {
     const r = ok(await svc.createCoral(actorOf(staff), { speciesId: await speciesId("hammer-coral"), priceCents: 12000, uploadIds: [], publish: false }));
     expect(await svc.changeCoralStatus(actorOf(staff), { code: r.code, action: "publish" })).toEqual({

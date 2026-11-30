@@ -24,7 +24,11 @@ const EDITABLE: SpecimenStatus[] = ["DRAFT", "AVAILABLE", "UNAVAILABLE"];
 
 const code = z.string().regex(/^CF-[A-Z]{3}-\d{4,}$/, "That isn't a coral ID.");
 const cents = z.number().int("Use a whole number of cents.").min(0, "Prices can't be negative.").max(100_000_000);
-const uploadIds = z.array(z.string().min(1)).max(MAX_PHOTOS, "A coral can have at most 8 photos.").default([]);
+const uploadIds = z
+  .array(z.string().min(1))
+  .max(MAX_PHOTOS, "A coral can have at most 8 photos.")
+  .refine((ids) => new Set(ids).size === ids.length, "Each photo can only be added once.")
+  .default([]);
 const sizeNote = z.string().trim().max(40, "Keep the size short, e.g. 3 cm.").optional();
 const notes = z.string().trim().max(500, "Keep notes under 500 characters.").optional();
 
@@ -203,6 +207,7 @@ export function changeCoralStatus(actor: Actor, input: unknown): Promise<Result<
       );
       if (!t.ok) refuse(s.status === "RESERVED" && s.reservedOrder ? `This coral is in a customer's checkout (${s.reservedOrder.number}).` : t.reason);
       if (!t.ok || t.to === "DELETED") return refuse("That isn't possible.");
+      if (t.to === "AVAILABLE" && s.product.status === "ARCHIVED") refuse("This species is archived.");
       await requireCan(actor, t.permission, t.permission === "livestock.undoSale" ? "Only an Owner can undo this." : "You don't have permission to do that.");
       const undo = d.action === "undoSale" || d.action === "undoLost";
       if (undo && !d.note) refuse("Say why you're undoing this.");

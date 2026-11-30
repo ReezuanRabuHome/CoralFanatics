@@ -20,6 +20,16 @@ describe("guards", () => {
     }
   });
 
+  test("every API route outside Better Auth's own uses apiActor (signed in and two-factor set up)", () => {
+    const routes = walk("src/app/api").filter((f) => f.endsWith("route.ts") && !f.includes("/api/auth/"));
+    expect(routes.length).toBeGreaterThan(0);
+    for (const r of routes) {
+      const src = readFileSync(r, "utf8");
+      expect(src, r).toMatch(/await apiActor\(/);
+      expect(src, r).not.toMatch(/getActor\(/);
+    }
+  });
+
   const actionFiles = walk("src/modules").filter((f) => f.endsWith("actions.ts"));
 
   test("every exported server action calls requireActor first", () => {

@@ -57,6 +57,18 @@ describe("sales and availability", () => {
   });
 });
 
+describe("corals that were never published", () => {
+  const neverPublished = (s: Partial<CoralState> = {}) => state({ status: "UNAVAILABLE", unavailableReason: "HOLD", firstPublishedAt: null, ...s });
+
+  test("making a never-published coral available sends it back to draft, not on sale", () => {
+    expect(nextStatus(neverPublished(), "makeAvailable")).toEqual({ ok: true, to: "DRAFT", permission: "livestock.status" });
+  });
+
+  test("restoring a never-published lost coral sends it back to draft", () => {
+    expect(nextStatus(neverPublished({ unavailableReason: "LOST" }), "undoLost")).toEqual({ ok: true, to: "DRAFT", permission: "livestock.undoSale" });
+  });
+});
+
 describe("undo (Owner only)", () => {
   test("an in-store sale can be undone", () => {
     expect(nextStatus(state({ status: "SOLD", soldChannel: "IN_STORE" }), "undoSale")).toEqual({ ok: true, to: "AVAILABLE", permission: "livestock.undoSale" });

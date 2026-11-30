@@ -33,6 +33,7 @@ type Coral = {
   sizeNote: string | null;
   notes: string | null;
   unavailableReason: string | null;
+  firstPublishedAt: Date | null;
   soldChannel: string | null;
   soldPriceCents: number | null;
   reservedBy: string | null;
@@ -193,8 +194,13 @@ export function CoralDetail({
           </Button>
         )}
         {allowed.makeAvailable && (
-          <Button variant="outline" disabled={pending} onClick={() => act("makeAvailable", {}, `${c.code} is available.`)}>
-            Make available
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => act("makeAvailable", {}, c.firstPublishedAt ? `${c.code} is available.` : `${c.code} is back in drafts.`)}
+          >
+            {/* A coral that was never published goes back to draft; only Publish puts it on sale. */}
+            {c.firstPublishedAt ? "Make available" : "Back to draft"}
           </Button>
         )}
         {allowed.markUnavailable && (

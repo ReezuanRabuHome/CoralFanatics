@@ -38,10 +38,12 @@ async function depthOf(tx: Tx, categoryId: string): Promise<number> {
 
 const isCoralsGroup = (c: { slug: string; parentId: string | null }) => c.parentId === null && c.slug === "corals";
 
-/** True once any coral of a species in this category (or its sub-categories) exists. */
-async function codeInUse(tx: Tx, categoryId: string): Promise<boolean> {
-  const ids = [categoryId, ...(await tx.category.findMany({ where: { parentId: categoryId }, select: { id: true } })).map((c) => c.id)];
-  return (await tx.specimen.count({ where: { product: { categoryId: { in: ids } } } })) > 0;
+/**
+ * True once any coral ID has been issued with this code, even if those corals have since moved to
+ * another category or been discarded: IDs are never reused, so the code is spent for good.
+ */
+async function codeIssued(tx: Tx, code: string): Promise<boolean> {
+  return ((await tx.specimenSequence.findUnique({ where: { prefix: code } }))?.nextValue ?? 1) > 1;
 }
 
 async function uniqueSlug(tx: Tx, parentId: string | null, base: string, exceptId?: string): Promise<string> {
@@ -56,6 +58,7 @@ async function checkCode(tx: Tx, code: string, exceptId?: string) {
   if (!isValidCategoryCode(code)) refuse(CODE_HELP);
   const clash = await tx.category.findFirst({ where: { specimenCode: code, ...(exceptId ? { id: { not: exceptId } } : {}) } });
   if (clash) refuse("That code is already used by another category.");
+  if (await codeIssued(tx, code)) refuse("That code was used for earlier coral IDs and can't be reused.");
 }
 
 const audit = (tx: Tx, actor: Actor, action: string, entityId: string, before?: unknown, after?: unknown) =>
@@ -83,6 +86,7 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
       include: { _count: { select: { products: true } }, products: { select: { _count: { select: { specimens: true } } } } },
     });
     const own = new Map(all.map((c) => [c.id, c.products.reduce((n, p) => n + p._count.specimens, 0)]));
+    const issued = new Set((await prisma.specimenSequence.findMany({ where: { nextValue: { gt: 1 } } })).map((r) => r.prefix));
     const build = (parentId: string | null, depth: number): CategoryNode[] =>
       all
         .filter((c) => c.parentId === parentId)
@@ -96,7 +100,7 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
             slug: c.slug,
             status: c.status,
             specimenCode: c.specimenCode,
-            codeLocked: c.specimenCode !== null && specimenCount > 0,
+            codeLocked: c.specimenCode !== null && issued.has(c.specimenCode),
             specimenCount,
             productCount,
             depth,
@@ -154,7 +158,7 @@ export function setCategoryCode(actor: Actor, input: unknown): Promise<Result> {
       const c = (await tx.category.findUnique({ where: { id: data.id }, include: { parent: true } })) ?? refuse("That category no longer exists.");
       if (!c.parent || !isCoralsGroup(c.parent)) refuse("Only coral categories have an ID code.");
       if (c.specimenCode === data.code) return {};
-      if (await codeInUse(tx, c.id)) refuse("This code is in use by corals and can't change.");
+      if (c.specimenCode && (await codeIssued(tx, c.specimenCode))) refuse("This code is in use by corals and can't change.");
       await checkCode(tx, data.code, c.id);
       await tx.category.update({ where: { id: c.id }, data: { specimenCode: data.code } });
       await audit(tx, actor, "category.code_changed", c.id, { specimenCode: c.specimenCode }, { specimenCode: data.code });

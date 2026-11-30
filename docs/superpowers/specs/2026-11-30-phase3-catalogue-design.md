@@ -91,9 +91,9 @@ The shop needs real admin screens for building its catalogue: unique corals with
      - converts to sRGB from the embedded profile;
      - records width, height, the main colour and a tiny blurred preview.
    - **Colours are never adjusted** (resize and encode only).
-   - Upload addresses are one-time, signed, and expire after 10 minutes. They are tied to the signed-in user, the coral, the content type and the size limit.
+   - Upload addresses are one-time, signed, and expire after 10 minutes. They are tied to the signed-in user, the content type and the size limit (not to a coral: photos wait in the user's holding area until a coral is saved, see the new-coral flow). The address is checked before any bytes are read, and the body is cut off as soon as it passes the size the address was issued for. At most two photos are processed at once on the server; the browser sends them one at a time.
    - Files are served only to signed-in admin users in Phase 3. Public serving comes with the storefront in Phase 4.
-   - The store is behind a small interface (`put`, `get`, `delete`, `uploadUrl`) with a local-folder implementation (`MEDIA_DIR`, gitignored). The R2 implementation is added in Phase 7.
+   - The store is behind a small interface (`put`, `get`, `delete`) with a local-folder implementation (`MEDIA_DIR`, gitignored). The R2 implementation is added in Phase 7, together with `uploadUrl` (a presigned R2 address); until then the app's own upload route receives the bytes.
 9. **Admin layout and look:** the owner-approved Deep sea admin. Every screen checks its permission on the server (the Phase 2 guard test applies). The prototype markers on Livestock (and on Products and Inventory, which wait for Part 2) are removed as each screen becomes real.
 10. **Testing on Safari's engine (chosen by the developer, option A):** CI also runs the admin journeys in Playwright's WebKit engine (free on GitHub Actions; not installed in this session). A real-iPad check of the camera opening from "New coral" waits for the Phase 7 server.
 11. **Owner checkpoint** at the end of Part 1: screenshots on desktop, iPad and phone of:

@@ -54,6 +54,15 @@ export async function requireActor(h?: Headers): Promise<Actor> {
   return actor;
 }
 
+/**
+ * For API routes (which can't redirect): the signed-in admin user, or null when signed out or when
+ * two-factor setup is required and missing — the same gate `requireActor` applies to pages and actions.
+ */
+export async function apiActor(req: Request): Promise<Actor | null> {
+  const actor = await getActor(req.headers);
+  return actor && !needsTwoFactorSetup(actor) ? actor : null;
+}
+
 export async function getStaffToggles(): Promise<StaffToggles> {
   const row = await prisma.setting.findUnique({ where: { key: "staffPermissions" } });
   return { ...DEFAULT_STAFF_TOGGLES, ...((row?.value as Partial<StaffToggles> | null) ?? {}) };

@@ -39,14 +39,15 @@ export function nextStatus(s: CoralState, action: CoralAction, ctx: { reason?: U
     case "makeAvailable":
       if (s.status !== "UNAVAILABLE") return refuse("Only unavailable corals can be made available.");
       if (s.unavailableReason === "LOST") return refuse("A lost coral can only be restored with Undo.");
-      return allow("AVAILABLE", "livestock.status");
+      // A coral that was never published goes back to draft: only Publish (with its permission and photo check) puts it on sale.
+      return allow(s.firstPublishedAt === null ? "DRAFT" : "AVAILABLE", "livestock.status");
     case "undoSale":
       if (s.status !== "SOLD") return refuse("Only sold corals can have their sale undone.");
       if (s.soldChannel !== "IN_STORE") return refuse("Online sales can't be undone here.");
       return allow("AVAILABLE", "livestock.undoSale");
     case "undoLost":
       return s.status === "UNAVAILABLE" && s.unavailableReason === "LOST"
-        ? allow("AVAILABLE", "livestock.undoSale")
+        ? allow(s.firstPublishedAt === null ? "DRAFT" : "AVAILABLE", "livestock.undoSale")
         : refuse("Only lost corals can be restored.");
     case "discard":
       return s.status === "DRAFT" && s.firstPublishedAt === null

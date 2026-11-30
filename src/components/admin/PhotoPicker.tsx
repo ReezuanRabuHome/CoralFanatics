@@ -3,8 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, ImagePlus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { limitConcurrency } from "@/lib/queue";
 
 type Item = { key: string; preview: string; file: File; state: "uploading" | "ready" | "error"; uploadId?: string; warning?: string; error?: string };
+
+// One photo at a time: each is processed on the server at full size, and a weak connection at the
+// tank does better with one upload than eight.
+const oneAtATime = limitConcurrency(1);
 
 async function upload(file: File): Promise<{ uploadId: string; warning?: string }> {
   const slot = await fetch("/api/uploads", {
@@ -46,7 +51,7 @@ export function PhotoPicker({ max, onChange, existing = 0 }: { max: number; onCh
 
   function start(item: Item) {
     patch(item.key, { state: "uploading", error: undefined });
-    upload(item.file).then(
+    oneAtATime(() => upload(item.file)).then(
       (r) => patch(item.key, { state: "ready", uploadId: r.uploadId, warning: r.warning }),
       (e: Error) => patch(item.key, { state: "error", error: e.message }),
     );

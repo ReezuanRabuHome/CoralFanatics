@@ -1,14 +1,40 @@
-import { getActor } from "@/modules/auth/session";
-import { MAX_UPLOAD_BYTES, receiveUpload } from "@/modules/media/uploads";
+import { apiActor } from "@/modules/auth/session";
+import { checkUploadSlot, receiveUpload } from "@/modules/media/uploads";
 
-/** PUT the photo bytes to the one-time address. The photo is processed before this answers. */
+const tooBig = () => Response.json({ ok: false, error: "The file is bigger than expected." }, { status: 413 });
+
+/**
+ * Reads the body up to `max` bytes, stopping (and cancelling the upload) as soon as it goes over,
+ * whatever the request's Content-Length said. Returns null when it's too big.
+ */
+async function readAtMost(body: ReadableStream<Uint8Array> | null, max: number): Promise<Buffer | null> {
+  if (!body) return Buffer.alloc(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks, size);
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
+/** PUT the photo bytes to the one-time address. The address is checked first; the photo is processed before this answers. */
 export async function PUT(req: Request, { params }: { params: Promise<{ token: string }> }) {
-  const actor = await getActor(req.headers);
+  const actor = await apiActor(req);
   if (!actor) return Response.json({ ok: false, error: "Sign in again." }, { status: 401 });
-  const declared = Number(req.headers.get("content-length") ?? 0);
-  if (declared > MAX_UPLOAD_BYTES) return Response.json({ ok: false, error: "Photos can be up to 25 MB." }, { status: 413 });
-  const body = Buffer.from(await req.arrayBuffer());
-  if (body.length > MAX_UPLOAD_BYTES) return Response.json({ ok: false, error: "Photos can be up to 25 MB." }, { status: 413 });
-  const r = await receiveUpload(actor, (await params).token, body, req.headers.get("content-type") ?? "");
+  const token = (await params).token;
+  const contentType = req.headers.get("content-type") ?? "";
+  const slot = await checkUploadSlot(actor, token, contentType);
+  if (!slot.ok) return Response.json(slot, { status: 400 });
+  if (Number(req.headers.get("content-length") ?? 0) > slot.maxBytes) return tooBig();
+  const body = await readAtMost(req.body, slot.maxBytes);
+  if (!body) return tooBig();
+  const r = await receiveUpload(actor, token, body, contentType);
   return Response.json(r, { status: r.ok ? 200 : 400 });
 }

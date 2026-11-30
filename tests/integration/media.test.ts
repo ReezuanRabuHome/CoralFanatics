@@ -12,7 +12,23 @@ const { processPhoto } = await import("@/modules/media/process");
 const { mediaStorage } = await import("@/modules/media/storage");
 const { createUploadSlot, receiveUpload, takeReadyUploads, purgeStaleUploads } = await import("@/modules/media/uploads");
 const { GET: mediaGET } = await import("@/app/api/media/[...key]/route");
+const { POST: slotPOST } = await import("@/app/api/uploads/route");
+const { PUT: uploadPUT } = await import("@/app/api/uploads/[token]/route");
 const { actorOf, createUser, db, headersFor, resetData, signIn } = await import("./helpers");
+
+/** A request body sent in chunks with no Content-Length (as a client may), counting what was read. */
+function chunked(total: number, chunkSize = 64 * 1024) {
+  let sent = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (sent >= total) return c.close();
+      const n = Math.min(chunkSize, total - sent);
+      sent += n;
+      c.enqueue(new Uint8Array(n));
+    },
+  });
+  return { stream, read: () => sent };
+}
 
 const LIME = readFileSync("public/photos/acropora-lime.jpg"); // 2000 × 1708, a real shop photo
 
@@ -214,6 +230,73 @@ describe("upload slots", () => {
   });
 });
 
+describe("upload routes", () => {
+  const put = (token: string, body: BodyInit, cookie: string) =>
+    uploadPUT(
+      new Request(`http://localhost:3000/api/uploads/${token}`, {
+        method: "PUT",
+        body,
+        headers: { ...Object.fromEntries(headersFor(cookie)), "content-type": "image/jpeg" },
+        duplex: "half",
+      } as RequestInit),
+      {
+        params: Promise.resolve({ token }),
+      },
+    );
+  const newSlot = async (cookie: string, size: number) => {
+    const res = await slotPOST(
+      new Request("http://localhost:3000/api/uploads", {
+        method: "POST",
+        headers: headersFor(cookie),
+        body: JSON.stringify({ contentType: "image/jpeg", size }),
+      }),
+    );
+    return (await res.json()) as { ok: boolean; uploadId: string; uploadUrl: string };
+  };
+
+  test("a body larger than the slot is cut off while it arrives, even without a Content-Length", async () => {
+    const { cookie } = await signIn("staff@example.test");
+    const s = await newSlot(cookie, 1000);
+    const body = chunked(30 * 1024 * 1024);
+    const res = await put(s.uploadUrl.split("/").pop()!, body.stream, cookie);
+    expect(res.status).toBe(413);
+    expect(body.read()).toBeLessThan(2 * 1024 * 1024);
+    expect((await db.pendingUpload.findUniqueOrThrow({ where: { id: s.uploadId } })).status).toBe("WAITING");
+  });
+
+  test("an invalid address is refused before the body is read", async () => {
+    const { cookie } = await signIn("staff@example.test");
+    const body = chunked(10 * 1024 * 1024);
+    const res = await put("not-a-real-token-not-a-real-token-not-a-real", body.stream, cookie);
+    expect(res.status).toBe(400);
+    expect(body.read()).toBeLessThan(1024 * 1024);
+  });
+
+  test("a whole photo streamed to the route is processed", async () => {
+    const { cookie } = await signIn("staff@example.test");
+    const s = await newSlot(cookie, LIME.length);
+    const res = await put(s.uploadUrl.split("/").pop()!, new Blob([new Uint8Array(LIME)]), cookie);
+    expect(await res.json()).toMatchObject({ ok: true, uploadId: s.uploadId, width: 2000 });
+  });
+
+  test("an Owner who hasn't set up two-factor can't use the upload or photo routes", async () => {
+    const { cookie } = await signIn("owner@example.test");
+    const res = await slotPOST(
+      new Request("http://localhost:3000/api/uploads", {
+        method: "POST",
+        headers: headersFor(cookie),
+        body: JSON.stringify({ contentType: "image/jpeg", size: 100 }),
+      }),
+    );
+    expect(res.status).toBe(401);
+    await processPhoto(LIME, "test/gate");
+    const photo = await mediaGET(new Request("http://localhost:3000/api/media/test/gate/400.webp", { headers: headersFor(cookie) }), {
+      params: Promise.resolve({ key: ["test", "gate", "400.webp"] }),
+    });
+    expect(photo.status).toBe(404);
+  });
+});
+
 describe("serving photos", () => {
   test("signed-out requests get 404; a signed-in admin gets the photo, privately cached", async () => {
     await processPhoto(LIME, "test/serve");
@@ -222,7 +305,7 @@ describe("serving photos", () => {
         params: Promise.resolve({ key: ["test", "serve", "400.webp"] }),
       });
     expect((await get(new Headers())).status).toBe(404);
-    const { cookie } = await signIn("owner@example.test");
+    const { cookie } = await signIn("staff@example.test");
     const res = await get(headersFor(cookie));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/webp");
@@ -230,7 +313,7 @@ describe("serving photos", () => {
   });
 
   test("keys can't escape the media folder", async () => {
-    const { cookie } = await signIn("owner@example.test");
+    const { cookie } = await signIn("staff@example.test");
     const res = await mediaGET(new Request("http://localhost:3000/api/media/x", { headers: headersFor(cookie) }), {
       params: Promise.resolve({ key: ["..", "..", ".env"] }),
     });
