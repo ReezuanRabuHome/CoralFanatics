@@ -1,0 +1,36 @@
+# 0006: Stock and unique-piece locking order
+
+**Status:** accepted, 1 Dec 2026 (Phase 3 Part 2 final review). It binds Phase 5 (checkout and reservations) and Phase 6 (cancel and refund).
+
+## Context
+Three kinds of write touch the same rows:
+- staff stock changes: adjust, count, receive;
+- staff catalogue edits: change a size's SKU, archive a size, switch a product between counted and unique;
+- system writes from Phase 5 on: reserve at checkout, consume when the payment webhook arrives, release when a hold expires, return when an order is refunded.
+
+Without one fixed order, two of these can deadlock, or one can act on a state that changed underneath it. Examples: stock received onto a product that was just switched to unique pieces, or an SKU changed after its first sale.
+
+## Decision
+1. **Counted stock.** Every writer takes the locks in this order, inside one transaction:
+   1. a **share lock on the product row**, taken through the stock row so the lookup and the lock are one step: `SELECT p.id FROM "InventoryItem" i JOIN "ProductVariant" v … JOIN "Product" p … WHERE i.id = $1 FOR SHARE OF p`;
+   2. the **stock rows** (`InventoryItem`), always in ascending id order when there are several. The change itself is one conditional `UPDATE … WHERE "onHand" + Δ >= reserved` (or, for a reservation, `"onHand" - reserved >= q`) `… RETURNING`;
+   3. the movement and audit inserts.
+
+   Product and size state (archived, unique) is read **after** the locks, never before.
+2. **Catalogue edits** that change what a stock row means take the product row `FOR UPDATE`. Before changing a size's SKU, the edit also locks that size's stock row `FOR UPDATE`, then checks it has no movements or order lines. Every stock writer updates that row, so a first sale can't slip in between.
+3. **Unique pieces** (corals, unique fish and inverts) are guarded the same way:
+   - the species row is taken `FOR SHARE`;
+   - the coded category is taken `FOR SHARE` while an ID is created; the code change itself takes it `FOR UPDATE`;
+   - status changes are single conditional updates on the piece (`WHERE status = <expected>`).
+4. **Staff-only refusals** apply to staff actions only:
+   - no adding stock to archived sizes;
+   - no stock on unique products;
+   - prices after first publish.
+
+   System writers (online sale, expiry release, refund return) take the same locks, but must succeed on archived sizes and archived products, so a customer's held or paid items are never stranded.
+5. **Movement history is append-only** in the database (trigger `InventoryMovement_append_only`). Corrections are new movements, never edits.
+
+## Consequences
+- Phase 5's `placeOrder` and paid-webhook processing take product share locks, then stock rows sorted by id, then unique pieces by id. The Phase 5 plan's Global Constraints carry this.
+- Deadlocks between staff and system writers can't form a cycle. PostgreSQL detects and aborts the rare remaining shapes, and the caller retries.
+- The code comment at the top of `src/modules/inventory/service.ts` points here.

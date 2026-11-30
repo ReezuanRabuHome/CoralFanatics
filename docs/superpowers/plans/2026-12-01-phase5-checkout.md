@@ -24,6 +24,10 @@
   - Reserve with `UPDATE "Specimen" SET status='RESERVED', "reservedOrderId"=…, "reservedUntil"=… WHERE id=… AND status='AVAILABLE'`.
   - Stock is reserved with `UPDATE "InventoryItem" SET reserved = reserved + $q WHERE id=$id AND "onHand" - reserved >= $q`.
   - The existing CHECKs (`Specimen_reservation`, `InventoryItem_stock`) and the append-only movement trigger stay intact.
+- **Locking order (ADR 0006, binding):**
+  - every write in `placeOrder`, the webhook, expiry and refunds takes the **product share lock first** (through the stock row: `… FOR SHARE OF p`), then **stock rows in ascending id order**, then unique pieces in ascending id order, then inserts;
+  - product and size state is read after locking;
+  - system writers must succeed on archived sizes and archived products (staff-only refusals don't apply to them) and must never go through `lockItem`'s staff checks.
 - The hold lasts 15 minutes (`HOLD_MINUTES`, default 15, validated in `src/env.ts`; tests may set 1).
 - **Only the verified webhook marks an order paid.** The signature is hex HMAC-SHA256 over the raw body bytes with `HITPAY_WEBHOOK_SALT`, in the `Hitpay-Signature` header, compared in constant time.
 - **Secrets:** `HITPAY_API_KEY`, `HITPAY_WEBHOOK_SALT` and `RESEND_API_KEY` are server-only env vars, validated in `src/env.ts`, never in client code or logs. `check:security` must still pass. HitPay calls use `HITPAY_API_BASE` (default `https://api.sandbox.hit-pay.com`).

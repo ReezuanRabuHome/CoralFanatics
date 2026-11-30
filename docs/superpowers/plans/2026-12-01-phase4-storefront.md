@@ -62,7 +62,7 @@
 - Produces:
   - **View types** that replace the sample types with the same field names:
     - `SpecimenView` has `code`, `speciesSlug`, `species`, `scientificName`, `type` (top category slug), `typeLabel`, `subType`, `priceCents`, `status`, `sizeNote`, `notes`, `lighting?`, `flow?`, `placement?`, `care?`, `growth?`, `colours`, `listedDaysAgo`, `photo?: PhotoRef`, `description?: DescriptionBlock[]`.
-    - `ProductView` has `id`, `slug`, `name`, `brand?`, `scientificName?`, `section` ("fish" | "invertebrates" | "equipment" | "additives"), `subCategory`, `isLivestock`, `variants: { id, name, priceCents, stock }[]`, `description`, `highlights`, `specs: [string, string][]`, `lowStockThreshold`, `photo?: PhotoRef`, `representativePhoto`.
+    - `ProductView` has `id`, `slug`, `name`, `brand?`, `scientificName?`, `section` ("fish" | "invertebrates" | "equipment" | "additives"), `subCategory`, `isLivestock`, `variants: { id, name, priceCents, stock, lowStockThreshold }[] (threshold is per size; "Only N left" uses each size's own threshold)`, `description`, `highlights`, `specs: [string, string][]`, `photo?: PhotoRef`, `representativePhoto`.
     - `PhotoRef` is `{ keyBase, width, height, alt, dominantColour?, blurDataUrl? }`.
   - **Visibility:** `visibleSpecimenWhere`, `visibleProductWhere`.
   - **Coral functions:** `listCoralTypes()`, `listCorals(typeSlug)`, `getCoral(code)`, `coralSiblings(code)`, `moreCorals(typeSlug, exceptCode)`, `newCorals()`.
