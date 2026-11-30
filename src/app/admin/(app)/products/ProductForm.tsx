@@ -328,7 +328,8 @@ export function ProductForm({
                 onClick={async () => {
                   const r = await setInventoryModelAction({ id: product.id, model: "SPECIMEN" });
                   if (!r.ok) return setError(r.error);
-                  router.refresh();
+                  // Unique species are managed on their own page; this product page no longer exists.
+                  router.push(`/admin/species/${product.id}?changed=unique`);
                 }}
               >
                 Sell as unique pieces

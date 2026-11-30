@@ -55,7 +55,10 @@ export function SpeciesForm({
   const [status, setStatus] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [description, setDescription] = useState(species?.description ?? "");
-  const groups = [...new Set(categories.map((c) => c.group))];
+  // An existing species stays in its own top group (Corals, or Marine life); a new one may start in any.
+  const currentTop = species ? categories.find((c) => c.id === species.categoryId)?.top : undefined;
+  const choices = currentTop ? categories.filter((c) => c.top === currentTop) : categories;
+  const groups = [...new Set(choices.map((c) => c.group))];
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -118,7 +121,7 @@ export function SpeciesForm({
           </option>
           {groups.map((g) => (
             <optgroup key={g} label={g}>
-              {categories
+              {choices
                 .filter((c) => c.group === g)
                 .map((c) => (
                   <option key={c.id} value={c.id} disabled={!c.coded}>

@@ -52,6 +52,14 @@ async function signIn(page, email) {
   await page.waitForURL(BASE + "/admin");
 }
 
+/** Opens a page and waits until it has settled, so a navigation the app started itself can't cut it short. */
+async function go(page, url) {
+  await page.waitForLoadState("networkidle");
+  await page.goto(url);
+  await page.waitForLoadState("networkidle");
+  await page.waitForFunction(() => !document.querySelector("[data-hydrates]") || document.querySelector('[data-hydrates][data-ready="true"]'));
+}
+
 async function noSidewaysScroll(page, label) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow <= 0, `${label}: ${overflow}px wider than the screen`);
@@ -330,14 +338,17 @@ async function noSidewaysScroll(page, label) {
   });
 
   await check("Owner gives Fish a code and lists a unique fish", async () => {
-    await owner.goto(BASE + "/admin/categories");
+    await go(owner, BASE + "/admin/categories");
     await owner.getByRole("button", { name: "Add ID code for Fish" }).click();
     const code = owner.getByRole("dialog").getByLabel("ID code");
     expect((await code.getAttribute("placeholder")) === "FSH", "FSH not suggested in the code field");
     await code.fill("fsh");
     await owner.getByRole("dialog").getByRole("button", { name: "Save" }).click();
     await owner.getByText("Code saved.").waitFor();
-    await owner.goto(BASE + "/admin/livestock/new");
+    await owner.getByRole("dialog").waitFor({ state: "detached" });
+    // The category row shows the code once the page has refreshed.
+    await owner.getByRole("button", { name: "Change ID code for Fish" }).waitFor();
+    await go(owner, BASE + "/admin/livestock/new");
     await owner.getByLabel("Choose from library").setInputFiles("public/photos/hammer-green.jpg");
     await owner.getByText("Smaller than recommended for zoom").first().waitFor();
     await owner.getByRole("button", { name: "New species" }).click();
@@ -349,7 +360,7 @@ async function noSidewaysScroll(page, label) {
     await owner.getByLabel("Price (S$)").fill("55");
     await owner.getByRole("button", { name: "Save as draft" }).click();
     await owner.waitForURL(/\/admin\/livestock\/CF-FSH-0001$/);
-    await owner.goto(BASE + "/admin/livestock?status=DRAFT");
+    await go(owner, BASE + "/admin/livestock?status=DRAFT");
     await owner
       .getByRole("link", { name: /CF-FSH-0001/ })
       .first()

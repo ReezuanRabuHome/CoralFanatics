@@ -14,8 +14,6 @@ export default async function NewCoralPage() {
   if (!tree.ok) throw new Error(tree.error);
   return (
     <div className="mx-auto max-w-[880px]">
-      <h1 className="font-heading text-[30px] leading-tight font-medium">New coral</h1>
-      <p className="mt-1 text-fg-2">Photos, species and price. The ID is given when you save.</p>
       <NewCoralFlow
         species={species.species
           .filter((s) => s.status !== "ARCHIVED")

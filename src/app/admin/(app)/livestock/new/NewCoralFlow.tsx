@@ -60,125 +60,130 @@ export function NewCoralFlow({ species: initial, categories, canPublish }: { spe
 
   const submitter = (e: React.FormEvent<HTMLFormElement>) => ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "publish";
 
+  const marine = chosen ? categories.some((c) => c.top === "marine-life" && c.group === chosen.categoryPath.split(" › ")[0]) : false;
   return (
-    <form onSubmit={(e) => save(e, submitter(e))} className="mt-6 space-y-6" noValidate>
-      {error && <Alert>{error}</Alert>}
+    <>
+      <h1 className="font-heading text-[30px] leading-tight font-medium">{marine ? "New piece" : "New coral"}</h1>
+      <p className="mt-1 text-fg-2">Photos, species and price. The ID is given when you save.</p>
+      <form onSubmit={(e) => save(e, submitter(e))} className="mt-6 space-y-6" noValidate>
+        {error && <Alert>{error}</Alert>}
 
-      <Card className="p-4 sm:p-5">
-        <h2 className="mb-3 text-[16px] font-semibold">1. Photos</h2>
-        <PhotoPicker max={8} onChange={onPhotos} />
-      </Card>
+        <Card className="p-4 sm:p-5">
+          <h2 className="mb-3 text-[16px] font-semibold">1. Photos</h2>
+          <PhotoPicker max={8} onChange={onPhotos} />
+        </Card>
 
-      <Card className="p-4 sm:p-5">
-        <h2 className="mb-3 text-[16px] font-semibold">2. Species</h2>
-        <div className="relative">
-          <Label htmlFor="species-search">Species</Label>
-          <Input
-            id="species-search"
-            role="combobox"
-            aria-expanded={open}
-            aria-controls="species-list"
-            aria-autocomplete="list"
-            autoComplete="off"
-            placeholder="Search, e.g. fox flame"
-            value={chosen && !open ? chosen.name : query}
-            onFocus={() => setOpen(true)}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setChosen(undefined);
-              setOpen(true);
-            }}
-          />
-          {open && (
-            <ul
-              id="species-list"
-              role="listbox"
-              className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-[6px] border border-field bg-surface-2 shadow-xl"
-            >
-              {matches.map((s) => (
-                <li
-                  key={s.id}
-                  role="option"
-                  aria-selected={chosen?.id === s.id}
-                  tabIndex={-1}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setChosen(s);
-                    setQuery(s.name);
-                    setOpen(false);
-                  }}
-                  className="cursor-pointer px-3 py-2.5 hover:bg-surface-3"
-                >
-                  <span className="font-semibold">{s.name}</span>
-                  <span className="ml-2 text-[13px] text-fg-2">{s.categoryPath}</span>
-                </li>
-              ))}
-              {matches.length === 0 && <li className="px-3 py-2.5 text-fg-2">No species match.</li>}
-            </ul>
-          )}
-        </div>
-        {chosen && <p className="mt-2 text-[13px] text-fg-2">{chosen.categoryPath}: the ID will start with that category&apos;s letters.</p>}
-        <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setNewSpecies(true)}>
-          <Plus aria-hidden />
-          New species
-        </Button>
-      </Card>
-
-      <Card className="space-y-4 p-4 sm:p-5">
-        <h2 className="text-[16px] font-semibold">3. Price and details</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label htmlFor="price">Price (S$)</Label>
-            <Input id="price" name="price" inputMode="decimal" required placeholder="85.00" className="tabular" />
+        <Card className="p-4 sm:p-5">
+          <h2 className="mb-3 text-[16px] font-semibold">2. Species</h2>
+          <div className="relative">
+            <Label htmlFor="species-search">Species</Label>
+            <Input
+              id="species-search"
+              role="combobox"
+              aria-expanded={open}
+              aria-controls="species-list"
+              aria-autocomplete="list"
+              autoComplete="off"
+              placeholder="Search, e.g. fox flame"
+              value={chosen && !open ? chosen.name : query}
+              onFocus={() => setOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setChosen(undefined);
+                setOpen(true);
+              }}
+            />
+            {open && (
+              <ul
+                id="species-list"
+                role="listbox"
+                className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-[6px] border border-field bg-surface-2 shadow-xl"
+              >
+                {matches.map((s) => (
+                  <li
+                    key={s.id}
+                    role="option"
+                    aria-selected={chosen?.id === s.id}
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setChosen(s);
+                      setQuery(s.name);
+                      setOpen(false);
+                    }}
+                    className="cursor-pointer px-3 py-2.5 hover:bg-surface-3"
+                  >
+                    <span className="font-semibold">{s.name}</span>
+                    <span className="ml-2 text-[13px] text-fg-2">{s.categoryPath}</span>
+                  </li>
+                ))}
+                {matches.length === 0 && <li className="px-3 py-2.5 text-fg-2">No species match.</li>}
+              </ul>
+            )}
           </div>
-          <div>
-            <Label htmlFor="size">Approximate size (optional)</Label>
-            <Input id="size" name="size" maxLength={40} placeholder="e.g. 3 cm" />
-          </div>
-        </div>
-        <div>
-          <Label htmlFor="notes">Notes for this piece (optional)</Label>
-          <Input id="notes" name="notes" maxLength={500} placeholder="e.g. Two growth tips, green base" />
-        </div>
-      </Card>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" value="draft" variant="outline" size="lg" disabled={saving || uploads.busy}>
-          Save as draft
-        </Button>
-        {canPublish && (
-          <Button type="submit" value="publish" size="lg" disabled={saving || uploads.busy || uploads.ids.length === 0}>
-            Publish now
+          {chosen && <p className="mt-2 text-[13px] text-fg-2">{chosen.categoryPath}: the ID will start with that category&apos;s letters.</p>}
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setNewSpecies(true)}>
+            <Plus aria-hidden />
+            New species
           </Button>
-        )}
-        <p className="text-[13px] text-fg-2">
-          {uploads.busy ? "Waiting for photos to finish uploading…" : uploads.ids.length === 0 ? "Publishing needs at least one photo." : ""}
-        </p>
-      </div>
+        </Card>
 
-      <Dialog open={newSpecies} onOpenChange={setNewSpecies}>
-        <DialogContent
-          title="New species"
-          description="Every coral of this species inherits these details."
-          className="max-h-[90dvh] max-w-[760px] overflow-y-auto"
-        >
-          <SpeciesForm
-            categories={categories}
-            onCreated={(s) => {
-              const option = {
-                id: s.id,
-                name: s.name,
-                scientificName: s.scientificName || null,
-                categoryPath: categories.find((c) => c.id === s.categoryId)?.label ?? "",
-              };
-              setSpecies((list) => [option, ...list]);
-              setChosen(option);
-              setQuery(s.name);
-              setNewSpecies(false);
-            }}
-          />
-        </DialogContent>
-      </Dialog>
-    </form>
+        <Card className="space-y-4 p-4 sm:p-5">
+          <h2 className="text-[16px] font-semibold">3. Price and details</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="price">Price (S$)</Label>
+              <Input id="price" name="price" inputMode="decimal" required placeholder="85.00" className="tabular" />
+            </div>
+            <div>
+              <Label htmlFor="size">Approximate size (optional)</Label>
+              <Input id="size" name="size" maxLength={40} placeholder="e.g. 3 cm" />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="notes">Notes for this piece (optional)</Label>
+            <Input id="notes" name="notes" maxLength={500} placeholder="e.g. Two growth tips, green base" />
+          </div>
+        </Card>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" value="draft" variant="outline" size="lg" disabled={saving || uploads.busy}>
+            Save as draft
+          </Button>
+          {canPublish && (
+            <Button type="submit" value="publish" size="lg" disabled={saving || uploads.busy || uploads.ids.length === 0}>
+              Publish now
+            </Button>
+          )}
+          <p className="text-[13px] text-fg-2">
+            {uploads.busy ? "Waiting for photos to finish uploading…" : uploads.ids.length === 0 ? "Publishing needs at least one photo." : ""}
+          </p>
+        </div>
+
+        <Dialog open={newSpecies} onOpenChange={setNewSpecies}>
+          <DialogContent
+            title="New species"
+            description="Every coral of this species inherits these details."
+            className="max-h-[90dvh] max-w-[760px] overflow-y-auto"
+          >
+            <SpeciesForm
+              categories={categories}
+              onCreated={(s) => {
+                const option = {
+                  id: s.id,
+                  name: s.name,
+                  scientificName: s.scientificName || null,
+                  categoryPath: categories.find((c) => c.id === s.categoryId)?.label ?? "",
+                };
+                setSpecies((list) => [option, ...list]);
+                setChosen(option);
+                setQuery(s.name);
+                setNewSpecies(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      </form>
+    </>
   );
 }

@@ -63,7 +63,7 @@ async function checkCode(tx: Tx, code: string, exceptId?: string) {
   if (!isValidCategoryCode(code)) refuse(CODE_HELP);
   const clash = await tx.category.findFirst({ where: { specimenCode: code, ...(exceptId ? { id: { not: exceptId } } : {}) } });
   if (clash) refuse("That code is already used by another category.");
-  if (await codeIssued(tx, code)) refuse("That code was used for earlier coral IDs and can't be reused.");
+  if (await codeIssued(tx, code)) refuse("That code was used for earlier IDs and can't be reused.");
 }
 
 const audit = (tx: Tx, actor: Actor, action: string, entityId: string, before?: unknown, after?: unknown) =>
@@ -169,7 +169,7 @@ export function setCategoryCode(actor: Actor, input: unknown): Promise<Result> {
       const c = (await tx.category.findUnique({ where: { id: data.id }, include: { parent: true } })) ?? refuse("That category no longer exists.");
       if (!c.parent || !takesCode(c.parent)) refuse(NOT_CODED);
       if (c.specimenCode === data.code) return {};
-      if (c.specimenCode && (await codeIssued(tx, c.specimenCode))) refuse("This code is in use by corals and can't change.");
+      if (c.specimenCode && (await codeIssued(tx, c.specimenCode))) refuse("This code is already used in IDs and can't change.");
       await checkCode(tx, data.code, c.id);
       await tx.category.update({ where: { id: c.id }, data: { specimenCode: data.code } });
       await audit(tx, actor, "category.code_changed", c.id, { specimenCode: c.specimenCode }, { specimenCode: data.code });

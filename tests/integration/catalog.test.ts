@@ -106,7 +106,10 @@ describe("categories", () => {
     if (!r.ok) throw new Error(r.error);
     expect((await setCategoryCode(actorOf(owner), { id: r.id, code: "ZOE" })).ok).toBe(true);
     const sps = await cat({ specimenCode: "SPS" });
-    expect(await setCategoryCode(actorOf(owner), { id: sps.id, code: "SPX" })).toEqual({ ok: false, error: "This code is in use by corals and can't change." });
+    expect(await setCategoryCode(actorOf(owner), { id: sps.id, code: "SPX" })).toEqual({
+      ok: false,
+      error: "This code is already used in IDs and can't change.",
+    });
   });
 
   test("once a code has issued an ID it stays locked and can't be given to another category", async () => {
@@ -115,7 +118,10 @@ describe("categories", () => {
     if (!r.ok) throw new Error(r.error);
     // A coral was given CF-ZOA-0001 and later its species moved away: the category has no corals now.
     await db.specimenSequence.create({ data: { prefix: "ZOA", nextValue: 2 } });
-    expect(await setCategoryCode(actorOf(owner), { id: r.id, code: "ZOB" })).toEqual({ ok: false, error: "This code is in use by corals and can't change." });
+    expect(await setCategoryCode(actorOf(owner), { id: r.id, code: "ZOB" })).toEqual({
+      ok: false,
+      error: "This code is already used in IDs and can't change.",
+    });
     const tree = await listCategoryTree(actorOf(owner));
     if (!tree.ok) throw new Error(tree.error);
     expect(tree.groups.find((g) => g.slug === "corals")!.children.find((c) => c.specimenCode === "ZOA")).toMatchObject({ codeLocked: true });
@@ -123,7 +129,7 @@ describe("categories", () => {
     await db.specimenSequence.create({ data: { prefix: "OLD", nextValue: 5 } });
     expect(await createCategory(actorOf(owner), { parentId: corals.id, name: "Other", code: "OLD" })).toEqual({
       ok: false,
-      error: "That code was used for earlier coral IDs and can't be reused.",
+      error: "That code was used for earlier IDs and can't be reused.",
     });
   });
 
@@ -211,6 +217,28 @@ describe("species", () => {
       ok: false,
       error: "Choose a coral, fish or invertebrate category.",
     });
+  });
+
+  const MOVE_CORAL = "Corals move between the Corals categories only.";
+  const MOVE_FISH = "Fish and inverts move between the Marine life categories only.";
+  const codedFish = async () => {
+    const fish = await cat({ slug: "fish" });
+    await db.category.update({ where: { id: fish.id }, data: { specimenCode: "FSH" } });
+    return fish;
+  };
+
+  test("a coral species can't be moved into Fish (edit)", async () => {
+    const fish = await codedFish();
+    const fox = await db.product.findFirstOrThrow({ where: { inventoryModel: "SPECIMEN" } });
+    const full = { ...(await input()), name: fox.name };
+    expect(await updateSpecies(actorOf(staff), { id: fox.id, ...full, categoryId: fish.id })).toEqual({ ok: false, error: MOVE_CORAL });
+  });
+
+  test("a unique fish can't be moved into a coral category", async () => {
+    const fish = await codedFish();
+    const r = await createSpecies(actorOf(staff), await input({ name: "Yellow Tang", categoryId: fish.id }));
+    if (!r.ok) throw new Error(r.error);
+    expect(await updateSpecies(actorOf(staff), { id: r.id, ...(await input({ name: "Yellow Tang" })) })).toEqual({ ok: false, error: MOVE_FISH });
   });
 
   test("a duplicate name gets its own slug", async () => {

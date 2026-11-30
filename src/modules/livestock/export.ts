@@ -68,7 +68,7 @@ export function exportCorals(actor: Actor, query: Omit<CoralQuery, "view">): Pro
     const filters =
       describeCoralFilters(query, names)
         .map((f) => f.text)
-        .join("; ") || "None (all corals)";
+        .join("; ") || "None (every piece)";
     const now = new Date();
     const file = await writeWorkbook({ name: "Corals", columns: COLUMNS, rows }, [
       ["Exported by", `${actor.name} (${actor.email})`],

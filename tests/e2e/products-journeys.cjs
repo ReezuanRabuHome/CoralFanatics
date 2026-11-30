@@ -649,6 +649,28 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await noSidewaysScroll(phoneStaff, "history on a phone");
   });
 
+  await check("A fish product switched to unique pieces opens its species page", async () => {
+    await go(staff, BASE + "/admin/categories");
+    await staff.getByRole("button", { name: "Add ID code for Fish" }).click();
+    await staff.getByRole("dialog").getByLabel("ID code").fill("FSH");
+    await staff.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await staff.getByText("Code saved.").waitFor();
+    await staff.getByRole("dialog").waitFor({ state: "detached" });
+    await staff.getByRole("button", { name: "Change ID code for Fish" }).waitFor();
+    await go(staff, BASE + "/admin/products/new");
+    await staff.getByLabel("Product name").fill("Journey Single Tang");
+    await chooseCategory(staff, "Tangs");
+    await size(staff, 1).getByLabel("Size name").fill("One");
+    await size(staff, 1).getByLabel("Price (S$)", { exact: true }).fill("60");
+    await staff.getByRole("button", { name: "Create product" }).click();
+    await staff.waitForURL(/\/admin\/products\/(?!new$)[^/]+$/);
+    const id = staff.url().split("/").pop();
+    await staff.getByRole("button", { name: "Sell as unique pieces" }).click();
+    await staff.waitForURL(new RegExp(`/admin/species/${id}`));
+    await staff.getByText("This product is now sold as unique pieces. Add pieces on the Livestock page.").waitFor();
+    await staff.getByRole("heading", { level: 1, name: "Journey Single Tang" }).waitFor();
+  });
+
   await check("No JavaScript errors during the product journeys", async () => {
     const all = [...errors, ...strayLoadFailed()];
     expect(all.length === 0, all.slice(0, 3).join(" | "));

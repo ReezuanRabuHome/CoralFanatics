@@ -8,6 +8,7 @@ export type Tx = Prisma.TransactionClient;
 export const TX = { maxWait: 15_000, timeout: 30_000 };
 export const NO_EDIT = "You don't have permission to edit the catalogue.";
 export const CHANGED = "This product changed while you were working. Refresh and try again.";
+export const UNIQUE_ELSEWHERE = "This species is sold as unique pieces; manage it on the Livestock and Species pages.";
 export const CORALS_ELSEWHERE = "Corals are listed as unique pieces on the Livestock page.";
 
 export const audit = (tx: Tx, actor: Actor, action: string, productId: string, before?: unknown, after?: unknown) =>
@@ -20,6 +21,6 @@ export const lockProduct = (tx: Tx, id: string) => tx.$queryRaw`SELECT id FROM "
 export async function loadProductLocked(tx: Tx, id: string) {
   await lockProduct(tx, id);
   const p = (await tx.product.findUnique({ where: { id } })) ?? refuse("That product no longer exists.");
-  if (p.inventoryModel === "SPECIMEN") refuse(CORALS_ELSEWHERE);
+  if (p.inventoryModel === "SPECIMEN") refuse(UNIQUE_ELSEWHERE);
   return p;
 }

@@ -345,7 +345,16 @@ describe("bulk actions", () => {
     const r = await bulkProducts(actorOf(manager), { ids: [coral.id], action: "unpublish" });
     if (!r.ok) throw new Error(r.error);
     expect(r.changed).toEqual([]);
-    expect(r.skipped[0]!.reason).toBe("Corals are listed as unique pieces on the Livestock page.");
+    expect(r.skipped[0]!.reason).toBe("This species is sold as unique pieces; manage it on the Livestock and Species pages.");
+  });
+
+  test("a coral species can't be moved into Fish (bulk move)", async () => {
+    await db.category.update({ where: { id: (await db.category.findFirstOrThrow({ where: { slug: "fish" } })).id }, data: { specimenCode: "FSH" } });
+    const coral = await db.product.findFirstOrThrow({ where: { inventoryModel: "SPECIMEN" } });
+    const r = await bulkProducts(actorOf(manager), { ids: [coral.id], action: "move", categoryId: fishId });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.changed).toEqual([]);
+    expect(r.skipped[0]!.reason).toBe("Corals move between the Corals categories only.");
   });
 });
 

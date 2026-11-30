@@ -60,6 +60,22 @@ export async function uniqueCategoryPath(tx: Tx, categoryId: string): Promise<st
   return cur && (cur.slug === "corals" || cur.slug === "marine-life") && names.length ? names.join(" › ") : null;
 }
 
+/** Which top group a category sits in, if it is one that holds unique pieces. */
+export async function uniqueGroupOf(tx: Tx, categoryId: string): Promise<"corals" | "marine-life" | null> {
+  let cur = await tx.category.findUnique({ where: { id: categoryId } });
+  while (cur?.parentId) cur = await tx.category.findUnique({ where: { id: cur.parentId } });
+  return cur && (cur.slug === "corals" || cur.slug === "marine-life") ? cur.slug : null;
+}
+
+export const MOVE_CORAL = "Corals move between the Corals categories only.";
+export const MOVE_MARINE = "Fish and inverts move between the Marine life categories only.";
+
+/** A unique species stays in its own top group: Corals with Corals, Marine life with Marine life. */
+export async function requireSameGroup(tx: Tx, fromCategoryId: string, toCategoryId: string): Promise<void> {
+  const from = await uniqueGroupOf(tx, fromCategoryId);
+  if (from && from !== (await uniqueGroupOf(tx, toCategoryId))) refuse(from === "corals" ? MOVE_CORAL : MOVE_MARINE);
+}
+
 /**
  * Where a unique piece's ID code comes from: the category or its first ancestor with a code. Null when none
  * has one yet; `topName` is then the category the owner should give a code (the one directly under the group).
@@ -208,6 +224,7 @@ export function updateSpecies(actor: Actor, input: unknown): Promise<Result> {
       const before = (await tx.product.findFirst({ where: { id: d.id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
       if (!(await uniqueCategoryPath(tx, d.categoryId))) refuse("Choose a coral, fish or invertebrate category.");
       await requireCodedCategory(tx, d.categoryId);
+      await requireSameGroup(tx, before.categoryId, d.categoryId);
       const next = fields(d);
       const same =
         before.name === next.name &&

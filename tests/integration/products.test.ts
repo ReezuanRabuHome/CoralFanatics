@@ -217,6 +217,11 @@ describe("products", () => {
     return { ...base(), isLivestock: true, categoryId: fishId };
   };
 
+  test("only livestock can be switched to unique pieces", async () => {
+    const { id } = ok(await svc.createProduct(actorOf(owner), base()));
+    expect(fail(await svc.setInventoryModel(actorOf(owner), { id, model: "SPECIMEN" }))).toBe("Only fish and inverts can be sold as unique pieces.");
+  });
+
   test("the type is locked after the first sale", async () => {
     const { id } = ok(await svc.createProduct(actorOf(owner), await fishBase()));
     const item = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: id } }, orderBy: { onHand: "asc" } });
