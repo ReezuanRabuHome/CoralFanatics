@@ -835,6 +835,94 @@ html {
   }
 }
 
+/* Depth dive (motion 2, DepthDive.tsx). The background is sticky inside the tall section. */
+.depth-bg {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  margin-bottom: -100dvh;
+  overflow: hidden;
+  pointer-events: none;
+}
+.depth-layer {
+  position: absolute;
+  inset: 0;
+}
+.depth-l0 {
+  background: linear-gradient(180deg, #1d4f93, #12306b);
+}
+.depth-l1 {
+  background: linear-gradient(180deg, #1b2a7e, #151660);
+  opacity: 0;
+}
+.depth-l2 {
+  background: linear-gradient(180deg, #120d36, #0b0820);
+  opacity: 0;
+}
+.depth-snow {
+  position: absolute;
+  inset: 0;
+  opacity: 0.2;
+}
+.depth-snow i {
+  position: absolute;
+  border-radius: 50%;
+  background: #cfd2ff;
+  opacity: 0.55;
+}
+.depth-gauge {
+  position: absolute;
+  top: 18%;
+  bottom: 18%;
+  right: max(16px, 2.5vw);
+  display: flex;
+  gap: 10px;
+}
+.depth-track {
+  position: relative;
+  width: 3px;
+  border-radius: 2px;
+  background: rgb(233 235 255 / 0.25);
+}
+.depth-mark {
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 12px var(--color-accent);
+}
+.depth-readout {
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--color-fg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .depth-snow i {
+    animation: snow-drift linear infinite;
+  }
+  .depth-dive[data-paused="true"] .depth-snow i {
+    animation-play-state: paused;
+  }
+  @keyframes snow-drift {
+    from {
+      transform: translateY(40px);
+    }
+    to {
+      transform: translateY(-60vh);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .depth-snow {
+    display: none;
+  }
+}
+
 /* Current rail (motion 7, CurrentRail.tsx). */
 .rail-viewport {
   overflow: hidden;

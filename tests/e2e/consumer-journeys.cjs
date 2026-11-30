@@ -172,6 +172,18 @@ function expect(cond, msg) {
     await n.close();
   });
 
+  await check("Depth gauge reads deeper as you scroll the homepage", async () => {
+    await d.goto(BASE + "/", { waitUntil: "load" });
+    const read = d.locator("[data-depth-readout]");
+    await d.locator("[data-depth-dive]").scrollIntoViewIfNeeded();
+    await d.waitForTimeout(300);
+    const a = parseInt(await read.innerText());
+    await d.mouse.wheel(0, 1600);
+    await d.waitForTimeout(500);
+    const b = parseInt(await read.innerText());
+    expect(b > a, `depth did not increase (${a} → ${b})`);
+  });
+
   await check("Shelf arrows scroll on product pages", async () => {
     await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
     const fwd = d.getByRole("button", { name: "Scroll forward" }).first();

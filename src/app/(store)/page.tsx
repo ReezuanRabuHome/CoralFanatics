@@ -1,39 +1,66 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Photo } from "@/components/Photo";
-import { Badge } from "@/components/brand/Badge";
 import { LightsOnHero } from "@/components/home/LightsOnHero";
 import { CurrentRail } from "@/components/home/CurrentRail";
-import { RevealText } from "@/components/motion/Text";
-import { coralTypes, getProduct, getSpecimen, productHref, specimens, type CoralType } from "@/data/sample";
+import { DepthDive, type DepthStop } from "@/components/home/DepthDive";
+import { getProduct, getSpecimen, productHref, products, specimens, type CoralType } from "@/data/sample";
 import { formatPriceShort } from "@/lib/money";
 import { store } from "@/config/placeholders";
 
-function More({ href, children, className = "" }: { href: string; children: React.ReactNode; className?: string }) {
-  return (
-    <Link href={href} className={`link text-[17px] ${className}`}>
-      {children}
-      <ChevronRight className="size-4" strokeWidth={2} aria-hidden />
-    </Link>
-  );
-}
-
-const coralTiles: Record<CoralType, { photo: string; line: string }> = {
-  sps: { photo: "/photos/acropora-green-yellow-polyps.jpg", line: "Acropora, Montipora and more." },
-  lps: { photo: "/photos/hammer-green.jpg", line: "Hammers, chalices, acans and more." },
-  mushrooms: { photo: "/photos/ricordea-yuma-orange.jpg", line: "Ricordea, Rhodactis and more." },
-};
-
-/** Staggers scroll reveals for items that enter the viewport together. */
-const stagger = (i: number) => ({ animationRange: `entry ${i * 6}% entry ${32 + i * 6}%` }) as React.CSSProperties;
+const available = (t: CoralType) => specimens.filter((s) => s.type === t && s.status === "AVAILABLE").length;
 
 export default function HomePage() {
   // Homepage only features pieces with real photographs.
-  const featured = specimens
-    .filter((s) => s.status === "AVAILABLE" && s.photo)
-    .sort((a, b) => a.listedDaysAgo - b.listedDaysAgo);
+  const featured = specimens.filter((s) => s.status === "AVAILABLE" && s.photo).sort((a, b) => a.listedDaysAgo - b.listedDaysAgo);
   const heroPiece = getSpecimen("CF-SPS-0146") ?? featured[0]!;
   const skimmer = getProduct("nyos-quantum-protein-skimmer");
+  const fish = products.filter((p) => p.section === "fish").length;
+
+  // Ordered by the light each group needs, from the bright top of the tank down.
+  const stops: DepthStop[] = [
+    {
+      depth: "0–5 m",
+      light: "Strong light",
+      title: "SPS corals",
+      line: "Acropora and Montipora want bright light and strong flow, so they sit near the top of the tank.",
+      href: "/corals/sps",
+      photo: "/photos/acropora-green-yellow-polyps.jpg",
+      count: available("sps"),
+      cta: `Shop ${available("sps")} SPS pieces`,
+    },
+    {
+      depth: "10 m",
+      light: "Moderate light",
+      title: "LPS corals",
+      line: "Hammers and chalices do well mid-tank, with moderate light and gentle flow.",
+      href: "/corals/lps",
+      photo: "/photos/hammer-green.jpg",
+      count: available("lps"),
+      cta: `Shop ${available("lps")} LPS pieces`,
+    },
+    {
+      depth: "20 m",
+      light: "Low light",
+      title: "Mushrooms",
+      line: "Ricordea and Rhodactis are happy low down, in the shade.",
+      href: "/corals/mushrooms",
+      photo: "/photos/ricordea-yuma-orange.jpg",
+      count: available("mushrooms"),
+      cta: `Shop ${available("mushrooms")} mushrooms`,
+    },
+    {
+      depth: "25 m",
+      light: "Fish and invertebrates",
+      title: "Marine life",
+      line: "Tangs, gobies and clownfish, plus hermit crabs, shrimp and snails for the clean-up crew.",
+      href: "/marine-life/fish",
+      photo: "/photos/blue-tangs.jpg",
+      count: fish,
+      cta: "Shop marine fish",
+      extra: { label: "Shop invertebrates", href: "/marine-life/invertebrates" },
+    },
+  ];
 
   return (
     <>
@@ -41,79 +68,15 @@ export default function HomePage() {
 
       <CurrentRail items={featured} />
 
-      {/* Corals */}
-      <section className="bg-surface pt-8 pb-20 lg:pb-28">
-        <div className="container-content mb-12 text-center lg:mb-16">
-          <RevealText text="Nature’s finest details." className="t-section" />
-          <p className="t-sub reveal mx-auto mt-4 max-w-[36ch] text-fg-2">SPS, LPS and mushroom corals, each photographed in our shop.</p>
-        </div>
-        <div className="container-wide grid gap-3 md:grid-cols-3 md:gap-4">
-          {(Object.keys(coralTypes) as CoralType[]).map((t, i) => {
-            const n = specimens.filter((s) => s.type === t && s.status === "AVAILABLE").length;
-            return (
-              <Link
-                key={t}
-                href={`/corals/${t}`}
-                style={stagger(i)}
-                className="on-ocean reveal group relative flex aspect-[4/5] flex-col items-center overflow-hidden rounded-[28px] bg-[#06090b] pt-10 text-center text-white"
-              >
-                  <Photo src={coralTiles[t].photo} alt={`${coralTypes[t].label} coral from the shop`} ratio="auto" className="h-full" sizes="(min-width: 768px) 33vw, 100vw" imgClassName="group-hover:scale-[1.05]" />
-                <div className="absolute inset-x-0 top-0 h-[62%] bg-gradient-to-b from-black/90 via-black/60 to-transparent" />
-                <div className="relative px-6">
-                  <h3 className="t-tile">{coralTypes[t].label}</h3>
-                  <p className="mt-2 text-[17px] text-white/80">{coralTiles[t].line}</p>
-                  <p className="mt-4 inline-flex items-center gap-0.5 text-[17px] font-medium text-white group-hover:underline">
-                    Shop {n} pieces <ChevronRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={2} />
-                  </p>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+      <DepthDive stops={stops} />
 
-      {/* Marine life */}
-      <section className="bg-surface py-20 lg:py-28">
-        <div className="container-content mb-12 text-center lg:mb-16">
-          <RevealText text="Bring your reef to life." className="t-section" />
-          <p className="t-sub reveal mx-auto mt-4 max-w-[36ch] text-fg-2">Marine fish and invertebrates for every kind of reef.</p>
-        </div>
-        <div className="container-wide grid gap-3 md:grid-cols-2 md:gap-4">
-          {[
-            { title: "Marine fish", line: "Tangs, gobies, clownfish and more.", href: "/marine-life/fish", photo: "/photos/blue-tangs.jpg", pos: "50% 60%" },
-            { title: "Invertebrates", line: "Hermit crabs, shrimp, snails and urchins.", href: "/marine-life/invertebrates", photo: "/photos/electric-blue-hermit-crabs.jpg", pos: "50% 65%" },
-          ].map((t, i) => (
-            <Link
-              key={t.title}
-              href={t.href}
-              style={stagger(i)}
-              className="on-ocean reveal group relative flex aspect-[4/5] flex-col items-center overflow-hidden rounded-[28px] bg-surface pt-10 text-center text-white md:aspect-[5/6]"
-            >
-                <Photo src={t.photo} alt={`${t.title} at Coral Fanatics`} ratio="auto" className="h-full" sizes="(min-width: 768px) 50vw, 100vw" position={t.pos} imgClassName="group-hover:scale-[1.05]" />
-              <div className="absolute inset-x-0 top-0 h-[55%] bg-gradient-to-b from-black/85 via-black/50 to-transparent" />
-              <div className="relative px-6">
-                <h3 className="t-tile">{t.title}</h3>
-                <p className="mt-2 text-[17px] text-white/80">{t.line}</p>
-                <p className="mt-4 inline-flex items-center gap-0.5 text-[17px] font-medium text-white group-hover:underline">
-                  Shop {t.title.toLowerCase()} <ChevronRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={2} />
-                </p>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      {/* Equipment: one featured product plus plain category links */}
-      <section className="border-y border-line bg-surface py-20 lg:py-28">
+      {/* Equipment: one featured product on a white panel, plus plain category links */}
+      <section className="border-t border-line py-20 lg:py-28">
         <div className="container-wide grid items-center gap-10 lg:grid-cols-2 lg:gap-20">
-          {skimmer && (
-            <Link href={productHref(skimmer)} className="reveal group block overflow-hidden rounded-[28px] bg-white">
-                <Photo src={skimmer.photo} alt={`${skimmer.brand} ${skimmer.name}`} tone="white" sizes="(min-width: 1024px) 45vw, 100vw" className="!bg-white" imgClassName="!object-contain p-6 group-hover:scale-[1.03]" />
-            </Link>
-          )}
-          <div>
-            <RevealText text="Everything your reef needs." className="t-section" />
-            <p className="t-sub reveal mt-4 max-w-[34ch] text-fg-2">Skimmers, lighting, pumps, salt, testing and additives.</p>
+          <div className="lg:order-2">
+            <p className="eyebrow">Equipment and dry goods</p>
+            <h2 className="t-section mt-3">Everything else your reef needs</h2>
+            <p className="t-sub mt-4 max-w-[34ch] text-fg-2">Skimmers, lighting, pumps, salt, testing and additives.</p>
             <ul className="mt-10 border-t border-line">
               {[
                 ["Filtration", "/equipment?sub=Filtration"],
@@ -121,9 +84,9 @@ export default function HomePage() {
                 ["Pumps", "/equipment?sub=Pumps"],
                 ["Salt & Testing", "/equipment?sub=Salt+%26+Testing"],
                 ["Additives", "/additives"],
-              ].map(([label, href], i) => (
-                <li key={label} className="reveal border-b border-line" style={stagger(i)}>
-                  <Link href={href!} className="group flex items-center justify-between py-4 text-[19px] font-medium tracking-[-0.015em] transition-[padding] duration-300 hover:pl-2">
+              ].map(([label, href]) => (
+                <li key={label} className="border-b border-line">
+                  <Link href={href!} className="group flex items-center justify-between py-4 text-[19px] font-medium transition-[padding] duration-300 hover:pl-2">
                     {label}
                     <ChevronRight className="size-5 text-fg-3 transition-transform duration-300 group-hover:translate-x-1 group-hover:text-fg" strokeWidth={1.75} />
                   </Link>
@@ -132,50 +95,44 @@ export default function HomePage() {
             </ul>
             {skimmer && (
               <p className="mt-8 text-[15px] text-fg-2">
-                Featured: <Link href={productHref(skimmer)} className="link">{skimmer.brand} {skimmer.name}, {formatPriceShort(skimmer.variants[0]!.priceCents)}</Link>
+                Featured:{" "}
+                <Link href={productHref(skimmer)} className="link">
+                  {skimmer.brand} {skimmer.name}, {formatPriceShort(skimmer.variants[0]!.priceCents)}
+                </Link>
               </p>
             )}
           </div>
+          {skimmer && (
+            <Link href={productHref(skimmer)} className="group block overflow-hidden rounded-[10px] bg-white p-6 lg:order-1">
+              <Photo src={skimmer.photo} alt={`${skimmer.brand} ${skimmer.name}`} tone="white" sizes="(min-width: 1024px) 45vw, 100vw" className="!bg-white" imgClassName="!object-contain transition-transform duration-700 group-hover:scale-[1.03]" />
+            </Link>
+          )}
         </div>
       </section>
 
-      {/* Story + visit */}
-      <section id="story" data-dark className="on-ocean scroll-mt-12 bg-surface py-24 text-white lg:py-36">
-        <div className="container-content text-center">
-          <RevealText text="Driven by a passion for the reef." className="t-section mx-auto max-w-[16ch]" />
-          <p className="t-sub reveal mx-auto mt-6 max-w-[40ch] text-white/70">
-            A specialist reef shop in Singapore, for hobbyists who care about every piece in their tank.
-          </p>
-          <More href="/our-story" className="reveal mt-8">Our story</More>
-        </div>
-        <div id="visit" className="container-content mt-20 grid scroll-mt-20 gap-10 border-t border-white/10 pt-14 text-center md:grid-cols-3">
-          {[
-            ["Visit", store.address],
-            ["Opening hours", store.hours],
-            ["Contact", store.phone],
-          ].map(([h, v], i) => (
-            <div key={h} className="reveal" style={stagger(i)}>
-              <p className="text-[17px] font-semibold">{h}</p>
-              <p className="mt-1 text-[17px] text-white/60">{v}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Closing */}
-      <section className="bg-surface py-24 text-center lg:py-32">
-        <div className="container-content flex flex-col items-center">
-          <div className="reveal">
-            <div className="float-slow">
-              <Badge size={96} href={null} />
-            </div>
+      {/* Story and visit */}
+      <section id="story" className="scroll-mt-12 border-t border-line py-20 lg:py-28">
+        <div className="container-wide grid gap-12 lg:grid-cols-[1.2fr_1fr] lg:gap-20">
+          <div>
+            <p className="eyebrow">About the shop</p>
+            <h2 className="t-section mt-3 max-w-[16ch]">A reef shop in Singapore</h2>
+            <p className="t-sub mt-5 max-w-[40ch] text-fg-2">For hobbyists who care about every piece in their tank. Every coral is photographed here and sold as that exact piece.</p>
+            <Link href="/our-story" className="link mt-6 text-[17px]">
+              Read our story <ChevronRight className="size-4" strokeWidth={2} aria-hidden />
+            </Link>
           </div>
-          <RevealText text="Your next reef begins here." className="t-section mt-8 max-w-[16ch]" />
-          <p className="t-sub reveal mt-4 text-fg-2">New corals and marine life arrive regularly.</p>
-          <div className="reveal mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
-            <Link href="/corals/sps" className="btn btn-primary">Explore the collection</Link>
-            <More href="/#visit">Visit the shop</More>
-          </div>
+          <dl id="visit" className="grid scroll-mt-20 content-start gap-6 border-t border-line pt-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
+            {[
+              ["Visit", store.address],
+              ["Opening hours", store.hours],
+              ["Contact", store.phone],
+            ].map(([h, v]) => (
+              <div key={h}>
+                <dt className="eyebrow">{h}</dt>
+                <dd className="mt-1 text-[17px]">{v}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </section>
     </>
