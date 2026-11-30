@@ -621,6 +621,55 @@ html {
   }
 }
 
+/* Logo bubbles (LogoBubbles.tsx): bubbles rise from where the logo's own bubbles sit. */
+.logo-bubbles i {
+  position: absolute;
+  left: 53%;
+  top: 22%;
+  width: 11%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1.5px solid rgb(233 235 255 / 0.8);
+  background: radial-gradient(circle at 35% 35%, rgb(255 255 255 / 0.7), transparent 60%);
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .logo-bubbles[data-playing="true"] i {
+    animation: bubble 2.2s cubic-bezier(0.3, 0.1, 0.5, 1) backwards;
+  }
+  .logo-bubbles[data-playing="true"] i:nth-child(2) {
+    animation-delay: 0.25s;
+    --dx: -10px;
+    width: 8%;
+  }
+  .logo-bubbles[data-playing="true"] i:nth-child(3) {
+    animation-delay: 0.5s;
+    --dx: 14px;
+    width: 13%;
+  }
+  .logo-bubbles[data-playing="true"] i:nth-child(4) {
+    animation-delay: 0.8s;
+    --dx: -4px;
+    width: 6%;
+  }
+  @keyframes bubble {
+    0% {
+      opacity: 0;
+      transform: translate(0, 0) scale(0.4);
+    }
+    15% {
+      opacity: 1;
+    }
+    55% {
+      transform: translate(calc(var(--dx, 6px) * -1), calc(var(--rise, 100px) * -0.45)) scale(0.9);
+    }
+    100% {
+      opacity: 0;
+      transform: translate(var(--dx, 6px), calc(var(--rise, 100px) * -0.95)) scale(1);
+    }
+  }
+}
+
 /* Image fade-in once loaded (Photo.tsx), so photos never pop in. */
 .img-fade {
   opacity: 0;

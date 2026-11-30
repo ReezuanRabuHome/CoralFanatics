@@ -16,22 +16,28 @@ export const navItems = [
   { label: "Our Story", href: "/#story" },
 ];
 
-/** Thin, translucent global navigation. Dark over the homepage hero, light elsewhere. */
+/** Routes whose pages sit on the light reading surface (checkout, order lookup, policies). */
+const readingRoutes = ["/checkout", "/order-lookup", "/policies"];
+type Surface = "actinic" | "reading";
+
+/**
+ * Thin, translucent global navigation. Its colours follow the surface underneath it:
+ * the innermost [data-surface] region below the bar (actinic = dark, reading = light).
+ */
 export function Header() {
   const pathname = usePathname();
-  // Dark bar only while a dark hero (marked data-dark-hero) sits behind it.
-  // The homepage starts dark to avoid a flash before the first measurement.
-  const [dark, setDark] = useState(pathname === "/");
+  // First paint guesses from the route, so reading pages never flash dark.
+  const [surface, setSurface] = useState<Surface>(readingRoutes.some((r) => pathname.startsWith(r)) ? "reading" : "actinic");
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
+    const header = document.querySelector<HTMLElement>("header[data-site-header]");
     const on = () => {
-      // Dark whenever a dark section (data-dark-hero / data-dark) sits under the bar.
       const probe = 24;
-      const dark = Array.from(document.querySelectorAll("[data-dark-hero],[data-dark]")).some((el) => {
-        const r = el.getBoundingClientRect();
-        return r.top <= probe && r.bottom > probe && getComputedStyle(el).display !== "none";
-      });
-      setDark(dark);
+      const under = document
+        .elementsFromPoint(window.innerWidth / 2, probe)
+        .find((el) => !header?.contains(el) && el.closest("[data-surface]"));
+      const region = under?.closest<HTMLElement>("[data-surface]");
+      setSurface(region?.dataset.surface === "reading" ? "reading" : "actinic");
     };
     on();
     window.addEventListener("scroll", on, { passive: true });
@@ -44,16 +50,16 @@ export function Header() {
   const { count, setOpen, addedTick } = useBag();
   useEffect(() => setMenuOpen(false), [pathname]);
 
-  const bar = dark && !menuOpen ? "bg-ocean-deep/80 text-white/90" : "bg-white/80 text-ink/85";
+  const scope = surface === "reading" ? "surface-reading" : "surface-actinic";
 
   return (
     <>
-      <header className={`fixed inset-x-0 top-0 z-50 backdrop-blur-xl backdrop-saturate-150 transition-colors duration-300 ${bar}`}>
+      <header data-site-header className={`${scope} fixed inset-x-0 top-0 z-50 border-b border-line/60 bg-surface/80 text-fg backdrop-blur-xl backdrop-saturate-150 transition-colors duration-300`}>
         <div className="container-wide flex h-12 items-center justify-between">
           <Link href="/" aria-label="Coral Fanatics home" className="shrink-0"><Badge size={34} href={null} priority /></Link>
           <nav aria-label="Main" className="hidden items-center gap-9 md:flex">
             {navItems.map((n) => (
-              <Link key={n.href} href={n.href} className="text-[13px] tracking-[-0.01em] opacity-90 transition-opacity hover:opacity-100">
+              <Link key={n.href} href={n.href} className="font-heading font-wide text-[12px] font-semibold tracking-[0.1em] uppercase opacity-80 transition-opacity hover:opacity-100">
                 {n.label}
               </Link>
             ))}
@@ -66,7 +72,7 @@ export function Header() {
               <ShoppingBag className="size-[17px]" strokeWidth={1.6} />
               {count > 0 && (
                 <span key={addedTick} className={`tabular absolute right-0.5 bottom-1 grid size-[15px] place-items-center rounded-full bg-current text-[9px] font-semibold ${addedTick ? "bump" : ""}`}>
-                  <span className={dark && !menuOpen ? "text-ocean-deep" : "text-white"}>{count}</span>
+                  <span className="text-surface">{count}</span>
                 </span>
               )}
             </button>
@@ -79,20 +85,20 @@ export function Header() {
       </header>
 
       {/* Mobile menu: full-screen, large type */}
-      <div className={`fixed inset-0 top-12 z-40 bg-white transition-[opacity,visibility] duration-300 md:hidden ${menuOpen ? "visible opacity-100" : "invisible opacity-0"}`}>
+      <div className={`${scope} fixed inset-0 top-12 z-40 bg-surface text-fg transition-[opacity,visibility] duration-300 md:hidden ${menuOpen ? "visible opacity-100" : "invisible opacity-0"}`}>
         {/* Remounts on open so the items arrive in sequence */}
         <nav key={String(menuOpen)} aria-label="Mobile" className="container-wide flex flex-col pt-6">
           {navItems.map((n, i) => (
-            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className="hero-line py-2.5 text-[28px] font-semibold tracking-[-0.02em]" style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
+            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className="hero-line font-heading font-wider py-2.5 text-[26px] font-extrabold uppercase" style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
               {n.label}
             </Link>
           ))}
           <div className="hero-line mt-8 flex flex-col gap-3 text-[17px]" style={{ "--i": 1.5 } as React.CSSProperties}>
-            <Link href="/search" onClick={() => setMenuOpen(false)} className="text-ink-2">Search</Link>
-            <Link href="/order-lookup" onClick={() => setMenuOpen(false)} className="text-ink-2">Check an order</Link>
+            <Link href="/search" onClick={() => setMenuOpen(false)} className="text-fg-2">Search</Link>
+            <Link href="/order-lookup" onClick={() => setMenuOpen(false)} className="text-fg-2">Check an order</Link>
           </div>
-          <div className="t-small hero-line mt-10 space-y-1 text-ink-2" style={{ "--i": 2 } as React.CSSProperties}>
-            <p className="font-medium text-ink">Visit the shop</p>
+          <div className="t-small hero-line mt-10 space-y-1 text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>
+            <p className="font-medium text-fg">Visit the shop</p>
             <p>{store.address}</p>
             <p>{store.hours}</p>
           </div>

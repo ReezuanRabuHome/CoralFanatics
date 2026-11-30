@@ -197,6 +197,34 @@ function expect(cond, msg) {
     expect(await d.getByRole("heading", { name: /drifted away/ }).isVisible(), "404 page missing");
   });
 
+  await check("Footer logo releases bubbles on hover", async () => {
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    const logo = d.locator("footer [data-logo-bubbles]");
+    await logo.scrollIntoViewIfNeeded();
+    await logo.hover();
+    expect((await logo.getAttribute("data-playing")) === "true", "bubbles did not play");
+  });
+
+  await check("Header follows the surface: dark on shop pages, light on reading pages", async () => {
+    const headerSum = async (path) => {
+      await d.goto(BASE + path, { waitUntil: "load" });
+      await d.waitForTimeout(400);
+      return d.getByRole("banner").evaluate((el) => {
+        // Computed colours can be oklab(); paint onto a canvas to read plain RGB.
+        const bg = getComputedStyle(el).backgroundColor;
+        const c = document.createElement("canvas").getContext("2d");
+        c.fillStyle = bg;
+        c.fillRect(0, 0, 1, 1);
+        const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+        return [bg, r + g + b];
+      });
+    };
+    const [darkBg, dark] = await headerSum("/new-arrivals");
+    expect(dark < 200, `header not dark on a shop page: ${darkBg}`);
+    const [lightBg, light] = await headerSum("/policies/delivery");
+    expect(light > 600, `header not light on a reading page: ${lightBg}`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
