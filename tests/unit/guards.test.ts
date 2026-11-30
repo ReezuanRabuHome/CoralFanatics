@@ -20,14 +20,34 @@ describe("guards", () => {
     }
   });
 
-  test("every API route outside Better Auth's own uses apiActor (signed in and two-factor set up)", () => {
-    const routes = walk("src/app/api").filter((f) => f.endsWith("route.ts") && !f.includes("/api/auth/"));
-    expect(routes.length).toBeGreaterThan(0);
+  /**
+   * Routes anyone may call. Each has the reason it is safe, and the code that makes it safe must be in the
+   * file. Every other route needs a signed-in admin. The bag resolver and the HitPay webhook join this list.
+   */
+  const PUBLIC_ROUTES: Record<string, { reason: string; mustUse: RegExp[] }> = {
+    // Shop photos: serves a photo only while its coral or product passes the shop's own visibility rule.
+    "src/app/media/[...key]/route.ts": {
+      reason: "Shop photos of corals and products shoppers can see; drafts and hidden items are 404.",
+      mustUse: [/from "@\/modules\/storefront\/visibility"/, /specimen: visibleSpecimenWhere/, /product: visibleProductWhere/, /isSafeKey\(key\)/],
+    },
+  };
+
+  test("every route outside Better Auth's own uses apiActor (signed in and two-factor set up), or is on the public list", () => {
+    const routes = walk("src/app").filter((f) => f.endsWith("route.ts") && !f.startsWith(join("src/app/api/auth")));
+    expect(routes.length).toBeGreaterThan(5);
     for (const r of routes) {
       const src = readFileSync(r, "utf8");
-      expect(src, r).toMatch(/await apiActor\(/);
+      const open = PUBLIC_ROUTES[r];
+      if (open) {
+        expect(open.reason.length, r).toBeGreaterThan(20);
+        for (const use of open.mustUse) expect(src, `${r} must use ${use}`).toMatch(use);
+        continue;
+      }
+      expect(src, `${r} has no apiActor check and isn't on the public list`).toMatch(/await apiActor\(/);
       expect(src, r).not.toMatch(/getActor\(/);
     }
+    // No stale entries: every public route listed exists.
+    for (const r of Object.keys(PUBLIC_ROUTES)) expect(routes, r).toContain(r);
   });
 
   const actionFiles = walk("src/modules").filter((f) => f.endsWith("actions.ts"));

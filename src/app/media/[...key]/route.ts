@@ -9,8 +9,13 @@ import { visibleProductWhere, visibleSpecimenWhere } from "@/modules/storefront/
  * Served only while the photo belongs to a coral or product shoppers can see (one rule, shared with the
  * shop pages: src/modules/storefront/visibility.ts). Keys never change once made, so a served photo is
  * cached by browsers and the CDN for a year. Anything else is a 404 marked no-store, so a CDN never
- * keeps a "not found" for a photo that is published a moment later. The full-size original is never
- * public, and the admin's own route (/api/media) is unchanged.
+ * keeps a "not found" for a photo that is published a moment later.
+ *
+ * Only size addresses are public: there is no address for the full-size copy (full.jpg). But a size
+ * wider than the photo itself was never made (photos are never enlarged), so that size is answered with
+ * the full-size copy. This is intended: the copy is metadata-free like every size, and it is narrower
+ * than the size asked for. In practice this is any size above the photo's width, e.g. 2400 for a photo
+ * under 2400 px wide. The admin's own route (/api/media) is unchanged.
  */
 const FILE = new RegExp(`^(.+)/(${WIDTHS.join("|")})\\.(webp|jpg)$`);
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -31,7 +36,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ key: st
   if (!photo) return notFound();
 
   const storage = mediaStorage();
-  // Sizes wider than the original aren't made (photos are never enlarged): those come from the full-size copy.
+  // A size wider than the photo wasn't made: answer with the full-size copy, which is narrower than asked.
   const file = width > photo.width ? await storage.get(`${keyBase}/full.jpg`) : await storage.get(key);
   if (!file) return notFound();
   return new Response(new Uint8Array(file.data), { headers: { "content-type": file.contentType, "cache-control": IMMUTABLE } });

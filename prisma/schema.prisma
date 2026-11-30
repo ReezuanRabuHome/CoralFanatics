@@ -297,6 +297,8 @@ model ProductImage {
 
   @@index([productId])
   @@index([specimenId])
+  // The public photo route (/media) looks photos up by key base on every request.
+  @@index([r2KeyBase])
 }
 
 // ───────────── Unique livestock ─────────────
