@@ -105,7 +105,8 @@ const PRIVILEGED: readonly Role[] = ["OWNER", "DEVELOPER"];
  * 1. the actor needs users.manage;
  * 2. nobody changes their own role, disables themselves or clears their own two-factor;
  * 3. Owner and Developer accounts (as target or as the new role) are managed by an Owner only;
- * 4. demoting or disabling an Owner needs at least two active Owners.
+ * 4. an Owner's two-factor login is only cleared on the server (npm run admin:reset-two-factor);
+ * 5. demoting or disabling an Owner needs at least two active Owners.
  */
 export function canManageUser(
   actor: Subject,
@@ -117,6 +118,7 @@ export function canManageUser(
   if (target.id === actor.id && SELF_FORBIDDEN.includes(action)) return { ok: false, reason: "You can't change your own role, status or two-factor login." };
   const touchesPrivileged = PRIVILEGED.includes(target.role) || (ctx.newRole !== undefined && PRIVILEGED.includes(ctx.newRole));
   if (touchesPrivileged && actor.role !== "OWNER") return { ok: false, reason: "Only an Owner can manage Owner or Developer accounts." };
+  if (action === "clearTwoFactor" && target.role === "OWNER") return { ok: false, reason: "An Owner's two-factor login can only be reset on the server." };
   const removesOwner = target.role === "OWNER" && (action === "disable" || (action === "changeRole" && ctx.newRole !== "OWNER"));
   if (removesOwner && ctx.activeOwnerCount < 2) return { ok: false, reason: "There must always be at least one active Owner." };
   return { ok: true };

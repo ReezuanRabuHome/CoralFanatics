@@ -136,6 +136,18 @@ describe("canManageUser", () => {
     }
   });
 
+  test("nobody clears an Owner's two-factor from the admin, not even another Owner", () => {
+    expect(canManageUser(owner, "clearTwoFactor", { id: "owner-2", role: "OWNER" }, { activeOwnerCount: 2 })).toEqual({
+      ok: false,
+      reason: "An Owner's two-factor login can only be reset on the server.",
+    });
+  });
+
+  test("the owner can clear two-factor for staff and the developer", () => {
+    expect(canManageUser(owner, "clearTwoFactor", { id: "s1", role: "STAFF" }, ctx).ok).toBe(true);
+    expect(canManageUser(owner, "clearTwoFactor", { id: dev.id, role: "DEVELOPER" }, ctx).ok).toBe(true);
+  });
+
   test("staff cannot manage anyone", () => {
     expect(canManageUser(staff, "invite", { role: "STAFF" }, ctx)).toEqual({ ok: false, reason: "You don't have permission to manage users." });
   });
