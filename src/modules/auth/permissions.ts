@@ -14,6 +14,7 @@ export type Permission =
   | "catalog.archive"
   | "inventory.adjust"
   | "livestock.status"
+  | "livestock.undoSale"
   | "orders.view"
   | "orders.fulfil"
   | "orders.refund"
@@ -45,6 +46,7 @@ const BASE: Record<Role, readonly Permission[]> = {
     "catalog.archive",
     "inventory.adjust",
     "livestock.status",
+    "livestock.undoSale",
     "orders.view",
     "orders.fulfil",
     "orders.refund",

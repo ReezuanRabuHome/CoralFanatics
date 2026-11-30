@@ -142,6 +142,32 @@ model UserToken {
   @@index([email, kind])
 }
 
+enum PendingUploadStatus {
+  WAITING
+  READY
+  ATTACHED
+}
+
+/// Photos uploaded but not yet attached to a coral: the per-user holding area (deleted after 24 h if unused).
+model PendingUpload {
+  id             String              @id @default(cuid(2))
+  userId         String
+  tokenHash      String              @unique
+  contentType    String
+  maxBytes       Int
+  status         PendingUploadStatus @default(WAITING)
+  keyBase        String?
+  width          Int?
+  height         Int?
+  dominantColour String?
+  blurDataUrl    String?
+  warning        String?
+  expiresAt      DateTime
+  createdAt      DateTime            @default(now())
+
+  @@index([userId, status])
+}
+
 // ───────────── Catalogue ─────────────
 
 enum InventoryModel {
@@ -178,6 +204,8 @@ model Category {
   enabledFilters Json?
   isLivestock    Boolean        @default(false)
   status         CategoryStatus @default(ACTIVE)
+  /// Three-letter coral ID code (SPS, LPS, SFT…), only on categories directly under Corals; locked once a coral uses it.
+  specimenCode   String?        @unique
   products       Product[]
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -302,7 +330,6 @@ model Specimen {
   unavailableReason UnavailableReason?
   sizeNote          String?
   specimenNotes     String?
-  tankLocation      String?
   careOverrides     Json?
   reservedOrderId   String?
   reservedOrder     Order?              @relation("SpecimenReservations", fields: [reservedOrderId], references: [id])
@@ -311,7 +338,11 @@ model Specimen {
   soldOrderItemId   String?             @unique
   soldChannel       SaleChannel?
   soldAt            DateTime?
+  /// Price actually paid for an in-store sale (cents).
+  soldPriceCents    Int?
   publishedAt       DateTime?
+  /// Set on the first publish, never cleared: drafts that were never published can be discarded.
+  firstPublishedAt  DateTime?
   images            ProductImage[]
   movements         InventoryMovement[]
   cartItems         CartItem[]
@@ -347,6 +378,7 @@ enum MovementType {
   LIVESTOCK_LOSS
   RETURN
   STATUS_CHANGE
+  REVERSAL
 }
 
 model InventoryItem {
@@ -385,6 +417,8 @@ model InventoryMovement {
   specimen        Specimen?       @relation(fields: [specimenId], references: [id])
   type            MovementType
   quantityDelta   Int
+  /// Money involved, e.g. the in-store sale price (cents).
+  amountCents     Int?
   onHandAfter     Int?
   fromStatus      SpecimenStatus?
   toStatus        SpecimenStatus?

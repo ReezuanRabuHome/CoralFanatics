@@ -115,9 +115,20 @@ describe("specimens", () => {
     await expect(specimen(f.species.id, "CF-SPS-0001", { status: "AVAILABLE", reservedOrderId: f.order.id })).rejects.toThrow();
   });
 
+  test("sold price cannot be negative", async () => {
+    await expect(specimen(f.species.id, "CF-SPS-0001", { status: "SOLD", soldPriceCents: -1 })).rejects.toThrow(/Specimen_sold_price/);
+  });
+
   test("specimen codes are unique", async () => {
     await specimen(f.species.id, "CF-SPS-0001");
     await expect(specimen(f.species.id, "CF-SPS-0001")).rejects.toThrow();
+  });
+});
+
+describe("categories", () => {
+  test("category ID codes are unique", async () => {
+    await db.category.update({ where: { id: f.category.id }, data: { specimenCode: "ZZZ" } });
+    await expect(db.category.create({ data: { name: "Other", slug: "other", specimenCode: "ZZZ" } })).rejects.toThrow();
   });
 });
 
@@ -143,7 +154,7 @@ describe("orders and sequences", () => {
     const seq = await db.specimenSequence.findMany({ orderBy: { prefix: "asc" } });
     expect(seq.map((s) => [s.prefix, s.nextValue])).toEqual([
       ["LPS", 1],
-      ["MUS", 1],
+      ["SFT", 1],
       ["SPS", 1],
     ]);
   });

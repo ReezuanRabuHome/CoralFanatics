@@ -19,15 +19,40 @@ beforeAll(async () => {
 afterAll(() => db.$disconnect());
 
 describe("seed", () => {
-  test("seeds every sample specimen with its code", async () => {
+  test("seeds every sample specimen; mushroom corals are CF-SFT with the sample numbers", async () => {
     const codes = (await db.specimen.findMany({ select: { code: true } })).map((s) => s.code).sort();
-    expect(codes).toEqual(specimens.map((s) => s.code).sort());
+    expect(codes).toEqual(specimens.map((s) => s.code.replace("CF-MUS-", "CF-SFT-")).sort());
+  });
+
+  test("coral categories carry their codes", async () => {
+    const corals = await db.category.findFirstOrThrow({ where: { slug: "corals", parentId: null } });
+    const kids = await db.category.findMany({ where: { parentId: corals.id }, orderBy: { specimenCode: "asc" } });
+    expect(kids.map((k) => [k.specimenCode, k.name])).toEqual([
+      ["LPS", "LPS"],
+      ["SFT", "Soft corals"],
+      ["SPS", "SPS"],
+    ]);
+  });
+
+  test("Mushrooms sits under Soft corals and holds the mushroom species", async () => {
+    const sft = await db.category.findFirstOrThrow({ where: { specimenCode: "SFT" } });
+    const mush = await db.category.findFirstOrThrow({ where: { parentId: sft.id, name: "Mushrooms" } });
+    const species = await db.product.findMany({ where: { categoryId: mush.id } });
+    expect(species.map((p) => p.slug).sort()).toEqual(["bounce-mushroom", "jawbreaker-mushroom", "ricordea-florida", "ricordea-yuma"]);
+  });
+
+  test("sold sample corals keep their sale price; published ones have a first-published date", async () => {
+    const sold = await db.specimen.findMany({ where: { status: "SOLD" } });
+    expect(sold.length).toBeGreaterThan(0);
+    expect(sold.every((s) => s.soldPriceCents === s.priceCents)).toBe(true);
+    const live = await db.specimen.findMany({ where: { status: { not: "DRAFT" } } });
+    expect(live.every((s) => s.firstPublishedAt !== null)).toBe(true);
   });
 
   test("prices and statuses match sample data", async () => {
     const rows = await db.specimen.findMany();
     for (const s of specimens) {
-      const row = rows.find((r) => r.code === s.code)!;
+      const row = rows.find((r) => r.code === s.code.replace("CF-MUS-", "CF-SFT-"))!;
       expect([row.priceCents, row.status]).toEqual([s.priceCents, s.status]);
     }
   });
@@ -59,7 +84,7 @@ describe("seed", () => {
   test("moves sequences past seeded numbers", async () => {
     expect((await db.orderSequence.findUniqueOrThrow({ where: { id: 1 } })).nextValue).toBe(10045);
     const seq = Object.fromEntries((await db.specimenSequence.findMany()).map((s) => [s.prefix, s.nextValue]));
-    expect(seq).toEqual({ SPS: 147, LPS: 91, MUS: 53 });
+    expect(seq).toEqual({ SPS: 147, LPS: 91, SFT: 53 });
   });
 
   test("marks the data as test data", async () => {

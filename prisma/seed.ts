@@ -9,7 +9,7 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import type { FulfilmentStatus, OrderStatus, PaymentStatus } from "../src/generated/prisma/enums";
-import { coralTypes, products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "../src/data/sample";
+import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "../src/data/sample";
 
 const DAY = 86_400_000;
 const RESERVED_HOLDS: Record<string, { number: string; customer: string }> = {
@@ -44,17 +44,30 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
   if (process.env.NODE_ENV === "production" && !opts.forceTestData) throw new Error("Refusing to load TEST data in production");
 
   // ── Categories ──
-  async function category(name: string, slug: string, parentId: string | null, isLivestock: boolean, sortOrder = 0) {
+  async function category(name: string, slug: string, parentId: string | null, isLivestock: boolean, sortOrder = 0, specimenCode?: string) {
     const existing = await prisma.category.findFirst({ where: { parentId, slug } });
-    if (existing) return prisma.category.update({ where: { id: existing.id }, data: { name, isLivestock, sortOrder } });
-    return prisma.category.create({ data: { name, slug, parentId, isLivestock, sortOrder } });
+    const data = { name, isLivestock, sortOrder, ...(specimenCode ? { specimenCode } : {}) };
+    if (existing) return prisma.category.update({ where: { id: existing.id }, data });
+    return prisma.category.create({ data: { ...data, slug, parentId } });
   }
   const corals = await category("Corals", "corals", null, true, 1);
   const marine = await category("Marine life", "marine-life", null, true, 2);
   const equipment = await category("Equipment", "equipment", null, false, 3);
   const additives = await category("Additives", "additives", null, false, 4);
-  const coralCats = {} as Record<CoralType, { id: string }>;
-  for (const [i, t] of (Object.keys(coralTypes) as CoralType[]).entries()) coralCats[t] = await category(coralTypes[t].label, t, corals.id, true, i);
+  // Coral categories carry the three-letter ID code. Mushrooms are a sub-category of Soft corals (SFT).
+  const sps = await category("SPS", "sps", corals.id, true, 0, "SPS");
+  const lps = await category("LPS", "lps", corals.id, true, 1, "LPS");
+  const sft = await category("Soft corals", "soft-corals", corals.id, true, 2, "SFT");
+  const coralCats: Record<CoralType, { id: string }> = { sps, lps, mushrooms: sft };
+  // Earlier seeds had Mushrooms directly under Corals with CF-MUS codes: remove those TEST leftovers.
+  await prisma.specimen.deleteMany({ where: { code: { startsWith: "CF-MUS-" } } });
+  const oldMushrooms = await prisma.category.findFirst({ where: { parentId: corals.id, slug: "mushrooms" } });
+  if (oldMushrooms) {
+    const oldIds = [oldMushrooms.id, ...(await prisma.category.findMany({ where: { parentId: oldMushrooms.id } })).map((c) => c.id)];
+    await prisma.product.updateMany({ where: { categoryId: { in: oldIds } }, data: { categoryId: sft.id } });
+    await prisma.category.deleteMany({ where: { parentId: oldMushrooms.id } });
+    await prisma.category.delete({ where: { id: oldMushrooms.id } });
+  }
   const sectionParent: Record<SampleProduct["section"], { id: string }> = {
     fish: await category("Fish", "fish", marine.id, true, 1),
     invertebrates: await category("Invertebrates", "invertebrates", marine.id, true, 2),
@@ -164,7 +177,8 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
 
   // ── Species templates and unique specimens ──
   for (const s of specimens) {
-    const cat = await child(coralCats[s.type], s.subType, true);
+    const cat = await child(coralCats[s.type], s.type === "mushrooms" ? "Mushrooms" : s.subType, true);
+    const code = s.code.replace("CF-MUS-", "CF-SFT-");
     const data = {
       categoryId: cat.id,
       name: s.species,
@@ -193,14 +207,15 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       status: s.status,
       specimenNotes: s.notes,
       sizeNote: `${s.sizeCm} cm`,
-      tankLocation: s.tank,
       publishedAt: new Date(Date.now() - s.listedDaysAgo * DAY),
+      firstPublishedAt: s.status === "DRAFT" ? null : new Date(Date.now() - s.listedDaysAgo * DAY),
+      soldPriceCents: s.status === "SOLD" ? s.priceCents : null,
       reservedOrderId: order?.id ?? null,
       reservedUntil: order ? FAR_FUTURE : null,
       soldChannel: s.status === "SOLD" ? ("IN_STORE" as const) : null,
       soldAt: s.status === "SOLD" ? new Date(Date.now() - s.listedDaysAgo * DAY) : null,
     };
-    const row = await prisma.specimen.upsert({ where: { code: s.code }, update: fields, create: { code: s.code, ...fields } });
+    const row = await prisma.specimen.upsert({ where: { code }, update: fields, create: { code, ...fields } });
     if (order) {
       await prisma.orderItem.create({
         data: {
@@ -208,7 +223,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
           productId: species.id,
           specimenId: row.id,
           productName: s.species,
-          specimenCode: s.code,
+          specimenCode: code,
           isLivestock: true,
           unitPriceCents: s.priceCents,
           quantity: 1,

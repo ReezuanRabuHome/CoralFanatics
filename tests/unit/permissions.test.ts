@@ -20,6 +20,7 @@ const expected: Record<Permission, [boolean, boolean, boolean]> = {
   "catalog.archive": [true, true, false],
   "inventory.adjust": [true, true, true],
   "livestock.status": [true, true, true],
+  "livestock.undoSale": [false, true, false],
   "orders.view": [true, true, true],
   "orders.fulfil": [true, true, true],
   "orders.refund": [false, true, false],
