@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Store, Truck } from "lucide-react";
 import { fulfilment } from "@/config/placeholders";
 
@@ -33,7 +34,7 @@ export function FulfilmentSummary({ livestock }: { livestock: boolean; lines?: s
       ))}
       {livestock && (
         <li className="t-small pl-[34px]">
-          <a href="/policies/livestock" className="link">Livestock policy</a>
+          <Link href="/policies/livestock" className="link">Livestock policy</Link>
         </li>
       )}
     </ul>
