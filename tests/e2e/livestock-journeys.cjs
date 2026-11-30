@@ -61,10 +61,10 @@ async function noSidewaysScroll(page, label) {
   const fresh = async (opts) => {
     const page = await (await browser.newContext(opts)).newPage();
     pages.push(page);
-    page.on("pageerror", (e) => errors.push(e.message));
     // Safari's engine logs "… ?_rsc=… due to access control checks" when Next.js cancels a background
     // prefetch because the page navigated first. That is browser noise, not an app error.
     const benign = (t) => /401|403|404|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
+    page.on("pageerror", (e) => !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && !benign(m.text()) && errors.push(m.text()));
     return page;
   };
