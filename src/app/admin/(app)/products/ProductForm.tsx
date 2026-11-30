@@ -119,6 +119,7 @@ export function ProductForm({
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState<string[]>();
   const [busy, setBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [dirty, setDirty] = useState(false);
   const onPhotos = useCallback((ids: string[], b: boolean) => setUploads({ ids, busy: b }), []);
 
@@ -314,7 +315,7 @@ export function ProductForm({
         </Section>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="lg" disabled={busy || uploads.busy}>
+          <Button type="submit" size="lg" disabled={busy || switching || uploads.busy}>
             {busy ? "Saving…" : product ? "Save changes" : "Create product"}
           </Button>
           {uploads.busy && <p className="text-[13px] text-fg-2">Waiting for photos to finish uploading…</p>}
@@ -331,9 +332,9 @@ export function ProductForm({
                 type="button"
                 variant="ghost"
                 className="mt-4 h-11"
-                disabled={busy}
+                disabled={busy || switching}
                 onClick={async () => {
-                  setBusy(true);
+                  setSwitching(true);
                   setError(undefined);
                   try {
                     const r = await setInventoryModelAction({ id: product.id, model: "SPECIMEN" });
@@ -343,7 +344,7 @@ export function ProductForm({
                   } catch {
                     setError(ACTION_FAILED);
                   } finally {
-                    setBusy(false);
+                    setSwitching(false);
                   }
                 }}
               >

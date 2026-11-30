@@ -200,9 +200,15 @@ describe("products", () => {
       variants: [...input.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, ...extra }],
     });
     expect(fail(await svc.updateProduct(actorOf(owner), withNew({ openingStock: 3, archived: true })))).toBe("An archived size can't start with stock.");
-    expect(fail(await svc.createProduct(actorOf(owner), { ...base(), name: "Archived start", variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0, openingStock: 2, archived: true }] }))).toBe(
-      "An archived size can't start with stock.",
-    );
+    expect(
+      fail(
+        await svc.createProduct(actorOf(owner), {
+          ...base(),
+          name: "Archived start",
+          variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0, openingStock: 2, archived: true }],
+        }),
+      ),
+    ).toBe("An archived size can't start with stock.");
     expect(await db.productVariant.count({ where: { productId: id } })).toBe(2);
     // A new size on an archived product can't start with stock either, but can start empty.
     ok(await svc.archiveProduct(actorOf(owner), { id }));
@@ -210,7 +216,12 @@ describe("products", () => {
     const added = { ...again, variants: [...again.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, openingStock: 3 }] };
     expect(fail(await svc.updateProduct(actorOf(owner), added))).toBe("This product is archived. Restore it before adding stock.");
     expect(await db.productVariant.count({ where: { productId: id } })).toBe(2);
-    ok(await svc.updateProduct(actorOf(owner), { ...again, variants: [...again.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, openingStock: 0 }] }));
+    ok(
+      await svc.updateProduct(actorOf(owner), {
+        ...again,
+        variants: [...again.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, openingStock: 0 }],
+      }),
+    );
     expect(await db.productVariant.count({ where: { productId: id } })).toBe(3);
   });
 

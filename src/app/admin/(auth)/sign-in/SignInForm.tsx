@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ACTION_FAILED } from "@/lib/action-failed";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,15 +22,20 @@ export function SignInForm({ defaultEmail, notice }: { defaultEmail: string; not
     const form = new FormData(e.currentTarget);
     setBusy(true);
     setError(undefined);
-    const { data, error } = await authClient.signIn.email({ email: String(form.get("email")), password: String(form.get("password")) });
-    if (error) {
-      setError(messageFor(error.code, error.message));
+    try {
+      const { data, error } = await authClient.signIn.email({ email: String(form.get("email")), password: String(form.get("password")) });
+      if (error) {
+        setError(messageFor(error.code, error.message));
+        setBusy(false);
+        return;
+      }
+      const twoFactor = (data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect;
+      router.replace(twoFactor ? "/admin/two-factor" : "/admin");
+      router.refresh();
+    } catch {
+      setError(ACTION_FAILED);
       setBusy(false);
-      return;
     }
-    const twoFactor = (data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect;
-    router.replace(twoFactor ? "/admin/two-factor" : "/admin");
-    router.refresh();
   }
 
   return (

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ACTION_FAILED } from "@/lib/action-failed";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,13 +22,18 @@ export function LinkPasswordForm({ kind, token, email }: { kind: "invite" | "res
     if (password !== String(form.get("confirm"))) return setError("The two passwords don't match.");
     setBusy(true);
     setError(undefined);
-    const r =
-      kind === "invite" ? await acceptInviteAction({ token, name: String(form.get("name")), password }) : await resetPasswordAction({ token, password });
-    if (!r.ok) {
+    try {
+      const r =
+        kind === "invite" ? await acceptInviteAction({ token, name: String(form.get("name")), password }) : await resetPasswordAction({ token, password });
+      if (!r.ok) {
+        setBusy(false);
+        return setError(r.error);
+      }
+      router.replace(`/admin/sign-in?email=${encodeURIComponent(email)}&${kind === "invite" ? "welcome" : "reset"}=1`);
+    } catch {
       setBusy(false);
-      return setError(r.error);
+      setError(ACTION_FAILED);
     }
-    router.replace(`/admin/sign-in?email=${encodeURIComponent(email)}&${kind === "invite" ? "welcome" : "reset"}=1`);
   }
 
   return (

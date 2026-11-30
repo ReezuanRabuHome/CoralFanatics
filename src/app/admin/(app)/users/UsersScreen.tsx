@@ -9,6 +9,7 @@ import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ACTION_FAILED } from "@/lib/action-failed";
 import type { Role } from "@/modules/auth/permissions";
 import {
   changeRoleAction,
@@ -40,6 +41,8 @@ export function UsersScreen({ users, invites, actor }: { users: UserRow[]; invit
   const [link, setLink] = useState<Link>();
   const [confirm, setConfirm] = useState<Confirm>();
   const [inviteOpen, setInviteOpen] = useState(false);
+  /** The invite form and the reset-link buttons aren't in a transition, so they track their own busy state. */
+  const [working, setWorking] = useState(false);
   const inviteRoles: Role[] = actor.role === "OWNER" ? ROLES : ["STAFF"];
 
   /** Runs a server action; the server re-checks every rule, so a refusal shows its plain reason. */
@@ -47,9 +50,13 @@ export function UsersScreen({ users, invites, actor }: { users: UserRow[]; invit
     setError(undefined);
     setStatus(undefined);
     startTransition(async () => {
-      const r = await fn();
-      if (!r.ok) setError(r.error ?? "That didn't work. Try again.");
-      else setStatus(done);
+      try {
+        const r = await fn();
+        if (!r.ok) setError(r.error ?? "That didn't work. Try again.");
+        else setStatus(done);
+      } catch {
+        setError(ACTION_FAILED);
+      }
       router.refresh();
     });
   }
@@ -58,19 +65,33 @@ export function UsersScreen({ users, invites, actor }: { users: UserRow[]; invit
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     setError(undefined);
-    const email = String(form.get("email"));
-    const r = await inviteUserAction({ email, role: String(form.get("role")) });
-    if (!r.ok) return setError(r.error);
-    setInviteOpen(false);
-    setLink({ title: `Invite link for ${email.trim().toLowerCase()}`, url: r.url, expiresAt: r.expiresAt });
-    router.refresh();
+    setWorking(true);
+    try {
+      const email = String(form.get("email"));
+      const r = await inviteUserAction({ email, role: String(form.get("role")) });
+      if (!r.ok) return setError(r.error);
+      setInviteOpen(false);
+      setLink({ title: `Invite link for ${email.trim().toLowerCase()}`, url: r.url, expiresAt: r.expiresAt });
+      router.refresh();
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setWorking(false);
+    }
   }
 
   async function resetLink(u: UserRow) {
     setError(undefined);
-    const r = await generateResetLinkAction({ userId: u.id });
-    if (!r.ok) return setError(r.error);
-    setLink({ title: `Password reset link for ${u.name}`, url: r.url, expiresAt: r.expiresAt });
+    setWorking(true);
+    try {
+      const r = await generateResetLinkAction({ userId: u.id });
+      if (!r.ok) return setError(r.error);
+      setLink({ title: `Password reset link for ${u.name}`, url: r.url, expiresAt: r.expiresAt });
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setWorking(false);
+    }
   }
 
   return (
@@ -179,7 +200,7 @@ export function UsersScreen({ users, invites, actor }: { users: UserRow[]; invit
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap justify-end gap-2">
                     {u.allowed.resetLink && (
-                      <Button variant="outline" size="sm" disabled={pending} onClick={() => resetLink(u)}>
+                      <Button variant="outline" size="sm" disabled={pending || working} onClick={() => resetLink(u)}>
                         <KeyRound aria-hidden />
                         Reset link
                       </Button>
@@ -293,7 +314,7 @@ export function UsersScreen({ users, invites, actor }: { users: UserRow[]; invit
               </select>
               <p className="mt-1.5 text-[13px] text-fg-2">Owners and Developers must set up two-factor login before they can use the admin.</p>
             </div>
-            <Button type="submit" className="w-full">
+            <Button type="submit" className="w-full" disabled={working}>
               Create invite link
             </Button>
           </form>

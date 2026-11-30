@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { useState } from "react";
+import { ACTION_FAILED } from "@/lib/action-failed";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,24 +24,34 @@ export function SetupFlow() {
     e.preventDefault();
     setBusy(true);
     setError(undefined);
-    const { data, error } = await authClient.twoFactor.enable({ password: String(new FormData(e.currentTarget).get("password")) });
-    setBusy(false);
-    if (error || !data || !("totpURI" in data))
-      return setError(error?.code === "INVALID_PASSWORD" ? "That password isn't right." : (error?.message ?? "Couldn't start setup. Try again."));
-    const secret = new URL(data.totpURI).searchParams.get("secret") ?? "";
-    const qr = await QRCode.toDataURL(data.totpURI, { margin: 1, width: 220, color: { dark: "#0a1733", light: "#ffffff" } });
-    setEnabled({ qr, secret, backupCodes: data.backupCodes });
-    setStep("scan");
+    try {
+      const { data, error } = await authClient.twoFactor.enable({ password: String(new FormData(e.currentTarget).get("password")) });
+      if (error || !data || !("totpURI" in data))
+        return setError(error?.code === "INVALID_PASSWORD" ? "That password isn't right." : (error?.message ?? "Couldn't start setup. Try again."));
+      const secret = new URL(data.totpURI).searchParams.get("secret") ?? "";
+      const qr = await QRCode.toDataURL(data.totpURI, { margin: 1, width: 220, color: { dark: "#0a1733", light: "#ffffff" } });
+      setEnabled({ qr, secret, backupCodes: data.backupCodes });
+      setStep("scan");
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirm(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     setError(undefined);
-    const { error } = await authClient.twoFactor.verifyTotp({ code: String(new FormData(e.currentTarget).get("code")).trim() });
-    setBusy(false);
-    if (error) return setError("That code isn't right. Wait for a new code in the app and try again.");
-    setStep("codes");
+    try {
+      const { error } = await authClient.twoFactor.verifyTotp({ code: String(new FormData(e.currentTarget).get("code")).trim() });
+      if (error) return setError("That code isn't right. Wait for a new code in the app and try again.");
+      setStep("codes");
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (step === "password")

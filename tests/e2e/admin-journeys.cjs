@@ -387,6 +387,60 @@ async function signIn(page, email, { code } = {}) {
     expect(res.status() === 404, `status ${res.status()}`);
   });
 
+  const FAILED = "Something went wrong. Check your connection and try again.";
+  /** Makes matching POSTs fail the way a dropped connection does. */
+  const dropWhen = (page, match) =>
+    page.route("**/*", (route) => (route.request().method() === "POST" && match(route.request()) ? route.abort() : route.continue()));
+
+  await check("A dropped connection on sign-in shows a message and the button comes back", async () => {
+    const p = await fresh();
+    await p.goto(BASE + "/admin/sign-in");
+    await dropWhen(p, (r) => r.url().includes("/api/auth/"));
+    await p.getByLabel("Email").fill("staff2@e2e.test");
+    await p.getByLabel("Password").fill(PASSWORD);
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await p.getByText(FAILED).waitFor({ timeout: 8000 });
+    expect(await p.getByRole("button", { name: "Sign in" }).isEnabled(), "Sign in stayed disabled after the failure");
+  });
+
+  await check("A dropped connection on Users shows a message and the buttons come back", async () => {
+    await users();
+    await dropWhen(ownerPage, (r) => !!r.headers()["next-action"]);
+    try {
+      await ownerPage.getByRole("button", { name: "Invite someone" }).click();
+      const dialog = ownerPage.getByRole("dialog");
+      await dialog.getByLabel("Email").fill("dropped.invite@e2e.test");
+      await dialog.getByRole("button", { name: "Create invite link" }).click();
+      await dialog.getByText(FAILED).waitFor({ timeout: 8000 });
+      expect(await dialog.getByRole("button", { name: "Create invite link" }).isEnabled(), "Create invite link stayed disabled after the failure");
+      await ownerPage.keyboard.press("Escape");
+      await row("Third Staff").getByRole("button", { name: "Reset link" }).click();
+      await ownerPage.getByText(FAILED).first().waitFor({ timeout: 8000 });
+      expect(await row("Third Staff").getByRole("button", { name: "Reset link" }).isEnabled(), "Reset link stayed disabled after the failure");
+    } finally {
+      await ownerPage.unroute("**/*");
+    }
+  });
+
+  await check("A dropped connection on Categories shows a message and the buttons come back", async () => {
+    await ownerPage.goto(BASE + "/admin/categories");
+    await ownerPage.getByRole("heading", { level: 1 }).waitFor();
+    await dropWhen(ownerPage, (r) => !!r.headers()["next-action"]);
+    try {
+      await ownerPage.getByRole("button", { name: "Rename" }).first().click();
+      const dialog = ownerPage.getByRole("dialog");
+      await dialog.getByLabel("Name").fill("Dropped rename");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await dialog.getByText(FAILED).waitFor({ timeout: 8000 });
+      // The message shows first; the button comes back when the page refresh that follows has finished.
+      const save = dialog.getByRole("button", { name: "Save" });
+      for (let i = 0; i < 40 && !(await save.isEnabled()); i++) await ownerPage.waitForTimeout(200);
+      expect(await save.isEnabled(), "Save stayed disabled after the failure");
+    } finally {
+      await ownerPage.unroute("**/*");
+    }
+  });
+
   await check("Products and Inventory can be reached by tapping on iPad and phone", async () => {
     for (const [label, device] of [
       ["iPad portrait", devices["iPad Pro 11"]],

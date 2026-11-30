@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ACTION_FAILED } from "@/lib/action-failed";
 import { cn } from "@/lib/cn";
 import type { CategoryNode } from "@/modules/catalog/categories";
 import { createCategoryAction, moveCategoryAction, renameCategoryAction, setCategoryCodeAction, setCategoryHiddenAction } from "@/modules/catalog/actions";
@@ -30,11 +31,15 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
     setError(undefined);
     setStatus(undefined);
     start(async () => {
-      const r = await fn();
-      if (!r.ok) setError(r.error);
-      else {
-        setStatus(done);
-        after?.();
+      try {
+        const r = await fn();
+        if (!r.ok) setError(r.error);
+        else {
+          setStatus(done);
+          after?.();
+        }
+      } catch {
+        setError(ACTION_FAILED);
       }
       router.refresh();
     });

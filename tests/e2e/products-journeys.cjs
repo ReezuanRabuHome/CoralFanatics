@@ -460,6 +460,14 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await noSidewaysScroll(phoneStaff, "bulk bar on a phone");
   });
 
+  await check("Phone: Clear all in the Inventory filters also clears Published products only", async () => {
+    await go(phoneStaff, BASE + "/admin/inventory?published=1");
+    expect(new URL(phoneStaff.url()).searchParams.has("published"), "the published param isn't set to start with");
+    await phoneStaff.getByRole("button", { name: /^Filters/ }).click();
+    await phoneStaff.getByRole("dialog").getByRole("button", { name: "Clear all" }).click();
+    await phoneStaff.waitForURL((u) => !u.searchParams.has("published"));
+  });
+
   // ── Inventory screens ──
   const stockRegion = (page) => page.getByRole("region", { name: "Stock", exact: true });
   const adjustButton = (page, product, sizeName) => page.getByRole("button", { name: `Adjust ${product}, ${sizeName}`, exact: true });

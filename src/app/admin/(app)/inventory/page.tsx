@@ -159,7 +159,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
           })}
         </div>
         <ColumnMenu column={{ ...col("category"), sort: undefined }} state={state} trigger="button" count={query.categoryIds?.length} />
-        <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} state={state} alsoClear={["q"]} className="md:hidden" />
+        <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} state={state} alsoClear={["q", "published"]} className="md:hidden" />
         <a
           href={`/api/inventory/export?${new URLSearchParams([["sheet", "stock"], ...stockQueryToParams(query)])}`}
           download
