@@ -16,7 +16,7 @@ export function Gallery({ labels, tone, note, photos = [] }: { labels: string[];
           src={photos[i]}
           alt={labels[i] ?? ""}
           tone={tone}
-          className={tone === "white" ? "!bg-mist" : ""}
+          className={tone === "white" ? "!bg-white" : ""}
           sizes="(min-width: 1024px) 55vw, 100vw"
           priority
         />
@@ -31,7 +31,7 @@ export function Gallery({ labels, tone, note, photos = [] }: { labels: string[];
               aria-selected={n === i}
               aria-label={`Image ${n + 1} of ${labels.length}`}
               onClick={() => setI(n)}
-              className={`size-2 rounded-full transition-colors ${n === i ? "bg-ink" : "bg-ink/20 hover:bg-ink/40"}`}
+              className={`size-2 rounded-full transition-colors ${n === i ? "bg-fg" : "bg-fg/25 hover:bg-fg/45"}`}
             />
           ))}
         </div>
@@ -45,7 +45,7 @@ export function CopyId({ id }: { id: string }) {
   return (
     <button
       type="button"
-      className="t-id inline-flex items-center gap-1.5 text-ink-2 hover:text-ink"
+      className="t-id inline-flex items-center gap-1.5 text-fg-2 hover:text-fg"
       onClick={() => {
         navigator.clipboard?.writeText(id).catch(() => {});
         setOk(true);
@@ -54,7 +54,7 @@ export function CopyId({ id }: { id: string }) {
       aria-label={`Copy specimen ID ${id}`}
     >
       Specimen {id}
-      {ok ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+      {ok ? <Check className="size-3.5 text-accent" /> : <Copy className="size-3.5" />}
     </button>
   );
 }
@@ -62,11 +62,11 @@ export function CopyId({ id }: { id: string }) {
 /** Editorial detail sections: heading left, content right, hairline between. */
 export function DetailTabs({ tabs }: { tabs: { id: string; label: string; content: React.ReactNode }[] }) {
   return (
-    <div className="divide-y divide-hairline border-y border-hairline">
+    <div className="divide-y divide-line border-y border-line">
       {tabs.map((t) => (
         <section key={t.id} className="grid gap-4 py-10 md:grid-cols-[1fr_2fr] md:gap-12 lg:py-14">
           <h2 className="t-h3 md:text-[24px]">{t.label}</h2>
-          <div className="max-w-[60ch] text-[17px] leading-relaxed text-ink">{t.content}</div>
+          <div className="max-w-[60ch] text-[17px] leading-relaxed text-fg">{t.content}</div>
         </section>
       ))}
     </div>

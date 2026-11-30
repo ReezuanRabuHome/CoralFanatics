@@ -495,6 +495,18 @@ html {
 
 /* ───────── Scroll-linked set pieces (progress in --p from src/lib/motion.ts) ───────── */
 
+/* Line mask for headline motion (Text.tsx) */
+.line-mask {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
+}
+.line-in {
+  display: inline-block;
+}
+
 /* Word masks for headline motion */
 .word-mask {
   display: inline-block;
@@ -565,23 +577,22 @@ html {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Page-load headline: words rise in sequence */
-  .words-in .word {
-    animation: word-up 1000ms var(--ease-reef-slow) both;
-    animation-delay: calc(var(--d, 0ms) + var(--i) * 70ms);
+  /* Page-load headline: the line rises once from behind its clip (Text.tsx) */
+  .words-in .line-in {
+    animation: line-up 900ms var(--ease-reef-slow) both;
+    animation-delay: var(--d, 0ms);
   }
-  @keyframes word-up {
+  @keyframes line-up {
     from {
-      transform: translateY(108%);
+      transform: translateY(105%);
     }
   }
-  /* In-view headline: words rise when scrolled into view */
-  .reveal-words .word {
-    transform: translateY(108%);
-    transition: transform 1000ms var(--ease-reef-slow);
-    transition-delay: calc(var(--i) * 55ms);
+  /* In-view headline: the line rises when scrolled into view */
+  .reveal-words .line-in {
+    transform: translateY(105%);
+    transition: transform 900ms var(--ease-reef-slow);
   }
-  .reveal-words[data-shown="true"] .word {
+  .reveal-words[data-shown="true"] .line-in {
     transform: none;
   }
   /* Hero photo fades in on load */
@@ -711,6 +722,76 @@ html {
 .surface-actinic [data-tone="neutral"] {
   background-color: rgb(233 235 255 / 0.08);
   color: var(--color-fg-2);
+}
+
+/* Status flip (motion 5, StatusFlip.tsx): a split-flap style label. */
+.flip {
+  display: inline-block;
+  perspective: 400px;
+}
+.flip-face {
+  display: inline-flex;
+  height: 1.5rem;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 4px;
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+}
+.flip-face[data-turning="true"] {
+  transform: rotateX(90deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .flip-face {
+    transition: transform 180ms ease-in;
+  }
+}
+.flip-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  background: currentColor;
+}
+.flip-dot-success {
+  border-radius: 999px;
+}
+.flip-dot-warning {
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+.flip-dot-danger {
+  border-radius: 1px;
+}
+.flip-dot-info {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.flip-dot-neutral {
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+}
+.surface-reading .flip-face[data-tone="success"] {
+  background-color: #e3f1ea;
+  color: #2f7d5b;
+}
+.surface-reading .flip-face[data-tone="warning"] {
+  background-color: #fbefd9;
+  color: #8a5608;
+}
+.surface-reading .flip-face[data-tone="danger"] {
+  background-color: #f8e3df;
+  color: #b4412f;
+}
+.surface-reading .flip-face[data-tone="neutral"] {
+  background-color: #eceef4;
+  color: #565a78;
 }
 
 /* Logo bubbles (LogoBubbles.tsx): bubbles rise from where the logo's own bubbles sit. */

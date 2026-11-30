@@ -40,20 +40,20 @@ export default function SearchPage() {
   const total = results.corals.length + results.other.length;
 
   return (
-    <div className="bg-mist">
+    <div className="bg-surface">
       <div className="container-wide min-h-[80vh] pt-24 pb-24 lg:pt-28">
         <label className="relative mx-auto block max-w-[720px]">
           <span className="sr-only">Search the shop</span>
-          <Search className="pointer-events-none absolute top-1/2 left-5 size-5 -translate-y-1/2 text-ink-2" strokeWidth={1.75} />
+          <Search className="pointer-events-none absolute top-1/2 left-5 size-5 -translate-y-1/2 text-fg-2" strokeWidth={1.75} />
           <input
             ref={input}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search corals, fish, equipment or a specimen ID"
-            className="h-16 w-full rounded-2xl bg-white pr-14 pl-14 text-[19px] shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_30px_rgb(0_0_0/0.06)] outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-reef)_18%,transparent)]"
+            className="h-16 w-full rounded-[10px] border border-line bg-surface-2 pr-14 pl-14 text-[19px] outline-none placeholder:text-fg-3 focus:border-[var(--color-focus)] focus:shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-focus)_22%,transparent)]"
           />
           {q && (
-            <button onClick={() => { setQ(""); input.current?.focus(); }} className="absolute top-1/2 right-4 grid size-8 -translate-y-1/2 place-items-center rounded-full bg-mist" aria-label="Clear search">
+            <button onClick={() => { setQ(""); input.current?.focus(); }} className="absolute top-1/2 right-4 grid size-8 -translate-y-1/2 place-items-center rounded-md bg-surface-3" aria-label="Clear search">
               <X className="size-4" />
             </button>
           )}
@@ -61,21 +61,21 @@ export default function SearchPage() {
 
         {term.length < 2 ? (
           <div className="mx-auto mt-10 max-w-[720px]">
-            <p className="text-[13px] text-ink-2">Popular searches</p>
+            <p className="text-[13px] text-fg-2">Popular searches</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {suggestions.map((sug) => (
-                <button key={sug} onClick={() => setQ(sug)} className="h-9 rounded-full bg-white px-4 text-[14px] shadow-[0_1px_2px_rgb(0_0_0/0.06)] hover:bg-mist-2">{sug}</button>
+                <button key={sug} onClick={() => setQ(sug)} className="h-9 rounded-md bg-surface-3 px-4 text-[14px] hover:bg-line">{sug}</button>
               ))}
             </div>
           </div>
         ) : total === 0 ? (
           <div className="py-24 text-center">
             <p className="t-h3">No results for &ldquo;{q}&rdquo;.</p>
-            <p className="mt-2 text-ink-2">Try a common name like &ldquo;hammer&rdquo; or a specimen ID like &ldquo;0146&rdquo;.</p>
+            <p className="mt-2 text-fg-2">Try a common name like &ldquo;hammer&rdquo; or a specimen ID like &ldquo;0146&rdquo;.</p>
           </div>
         ) : (
           <div className="mt-12" aria-live="polite">
-            <p className="t-small mb-6 text-ink-2">{total} result{total === 1 ? "" : "s"}</p>
+            <p className="t-small mb-6 text-fg-2">{total} result{total === 1 ? "" : "s"}</p>
             {results.corals.length > 0 && (
               <section className="mb-14">
                 <h2 className="t-h3 mb-5">Corals</h2>

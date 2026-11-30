@@ -9,6 +9,7 @@ import { CopyId, DetailTabs, Gallery } from "@/components/store/pdp";
 import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
 import { Shelf, SpecimenCard } from "@/components/store/cards";
 import { WordsIn } from "@/components/motion/Text";
+import { StatusFlip } from "@/components/motion/StatusFlip";
 import { fulfilment, policies } from "@/config/placeholders";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
@@ -42,8 +43,8 @@ export default async function SpecimenPage({ params }: { params: Params }) {
   return (
     <>
       <div className="container-wide pt-20 pb-16 lg:pt-24">
-        <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-ink-2">
-          <Link href={`/corals/${s.type}`} className="hover:text-ink hover:underline">{s.type === "mushrooms" ? "Mushrooms" : `${type.label} Corals`}</Link>
+        <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
+          <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">{s.type === "mushrooms" ? "Mushrooms" : `${type.label} Corals`}</Link>
           <ChevronRight className="size-3.5" aria-hidden />
           <span>{s.subType}</span>
         </nav>
@@ -59,13 +60,16 @@ export default async function SpecimenPage({ params }: { params: Params }) {
           </div>
 
           <div className="lg:col-span-5 lg:pt-4">
-            {s.listedDaysAgo <= 1 && <p className="mb-2 text-[15px] font-medium text-coral-ink">New</p>}
+            {s.listedDaysAgo <= 1 && <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-fg"><span aria-hidden className="size-1.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />New</p>}
             <h1 className="t-title"><WordsIn text={s.species} /></h1>
-            <p className="mt-2 text-[17px] text-ink-2 italic">{s.scientificName}</p>
+            <p className="mt-2 text-[17px] text-fg-2 italic">{s.scientificName}</p>
             <div className="mt-2"><CopyId id={s.code} /></div>
 
-            <p className="tabular mt-8 text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(s.priceCents)}</p>
-            <p className="t-small mt-1 text-ink-2">One of a kind. {statusCopy[s.status]}</p>
+            <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <p className="tabular text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(s.priceCents)}</p>
+              <StatusFlip status={s.status} />
+            </div>
+            <p className="t-small mt-1 text-fg-2">One of a kind. {statusCopy[s.status]}</p>
 
             <div className="mt-8">
               {canBuy ? (
@@ -77,24 +81,25 @@ export default async function SpecimenPage({ params }: { params: Params }) {
               )}
             </div>
 
-            <div className="mt-10 rounded-2xl bg-mist p-6">
+            <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6">
               <FulfilmentSummary livestock />
             </div>
 
             <div className="mt-10">
-              <h2 className="mb-3 text-[15px] font-semibold">At a glance</h2>
+              <h2 className="eyebrow mb-3">This specimen</h2>
               <FactsGrid
                 facts={[
-                  ["Approximate size", `~${s.sizeCm} cm`],
+                  ["Size", `${s.sizeCm} cm`],
                   ["Lighting", s.lighting],
                   ["Flow", s.flow],
                   ["Placement", s.placement],
-                  ["Care level", s.care],
+                  ["Care", s.care],
                   ["Growth", s.growth],
+                  ["Tank", s.tank],
                 ]}
               />
             </div>
-            <p className="t-small mt-4 text-ink-2">Photographed under reef lighting. Colours vary with your lighting and display.</p>
+            <p className="t-small mt-4 text-fg-2">Photographed under reef lighting. Colours vary with your lighting and display.</p>
           </div>
         </div>
 
@@ -107,7 +112,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 content: (
                   <div className="space-y-4">
                     <p>{s.notes}</p>
-                    <p className="text-ink-2">The species description for {s.species} will be written by the shop and shared by every piece of this species.</p>
+                    <p className="text-fg-2">The species description for {s.species} will be written by the shop and shared by every piece of this species.</p>
                   </div>
                 ),
               },
@@ -117,7 +122,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 content: (
                   <p>
                     {s.lighting} lighting, {s.flow.toLowerCase()} flow, best placed in the {s.placement.toLowerCase()} part of the reef.
-                    Suited to {s.care.toLowerCase()} reef keepers. <span className="text-ink-2">Water parameters will be added if provided by the shop.</span>
+                    Suited to {s.care.toLowerCase()} reef keepers. <span className="text-fg-2">Water parameters will be added if provided by the shop.</span>
                   </p>
                 ),
               },
@@ -128,7 +133,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                   <div className="space-y-3">
                     <p>{fulfilment.collection.detail}</p>
                     <p>{fulfilment.delivery.detail}</p>
-                    <p className="text-ink-2">{policies.livestockTerms}</p>
+                    <p className="text-fg-2">{policies.livestockTerms}</p>
                   </div>
                 ),
               },
@@ -138,13 +143,13 @@ export default async function SpecimenPage({ params }: { params: Params }) {
       </div>
 
       {siblings.length > 0 && (
-        <div id="siblings" className="scroll-mt-12 bg-mist">
+        <div id="siblings" className="scroll-mt-12 border-t border-line bg-surface">
           <Shelf title={`More ${s.species}.`} tagline="Other pieces of the same coral.">
             {siblings.map((x) => <li key={x.code}><SpecimenCard s={x} /></li>)}
           </Shelf>
         </div>
       )}
-      <div className={siblings.length ? "bg-white" : "bg-mist"}>
+      <div className="border-t border-line bg-surface">
         <Shelf title={`More ${type.label}.`} tagline="You may also like.">
           {more.map((x) => <li key={x.code}><SpecimenCard s={x} /></li>)}
         </Shelf>
@@ -152,7 +157,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
 
       {/* Mobile purchase bar */}
       {canBuy && (
-        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-4 bg-white/85 px-5 py-3 backdrop-blur-xl lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-4 border-t border-line bg-surface/85 px-5 py-3 backdrop-blur-xl lg:hidden">
           <p className="tabular text-[17px] font-semibold">{formatPrice(s.priceCents)}</p>
           <div className="ml-auto w-1/2">
             <AddToBagButton line={{ kind: "specimen", code: s.code }} className="btn btn-primary w-full" />

@@ -4,10 +4,10 @@ import { fulfilment } from "@/config/placeholders";
 /** Key facts as simple rows: label left, value right. */
 export function FactsGrid({ facts }: { facts: [string, string][] }) {
   return (
-    <dl className="border-t border-hairline">
+    <dl className="border-t border-line">
       {facts.map(([k, v]) => (
-        <div key={k} className="flex justify-between gap-4 border-b border-hairline py-3 text-[15px]">
-          <dt className="text-ink-2">{k}</dt>
+        <div key={k} className="flex items-baseline justify-between gap-4 border-b border-line py-3 text-[15px]">
+          <dt className="font-mono text-[11px] tracking-[0.06em] text-fg-2 uppercase">{k}</dt>
           <dd className="text-right font-medium">{v}</dd>
         </div>
       ))}
@@ -27,7 +27,7 @@ export function FulfilmentSummary({ livestock }: { livestock: boolean; lines?: s
           <r.icon className="mt-0.5 size-5 shrink-0" strokeWidth={1.5} aria-hidden />
           <div>
             <p className="text-[15px] font-semibold">{r.title}</p>
-            <p className="t-small text-ink-2">{r.detail}</p>
+            <p className="t-small text-fg-2">{r.detail}</p>
           </div>
         </li>
       ))}

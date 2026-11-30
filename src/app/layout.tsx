@@ -19,7 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en-SG" data-scroll-behavior="smooth">
       <body className="min-h-dvh">
         <noscript>
-          <style>{`.img-fade{opacity:1}.reveal-words .word{transform:none!important}`}</style>
+          <style>{`.img-fade{opacity:1}.reveal-words .line-in{transform:none!important}`}</style>
         </noscript>
         {children}
         {/* Prototype marker: placeholders.md requires placeholders to be identifiable outside production. */}

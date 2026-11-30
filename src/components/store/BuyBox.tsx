@@ -16,7 +16,7 @@ export function BuyBox({ p }: { p: Product }) {
   return (
     <div>
       <p className="tabular text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(v.priceCents)}</p>
-      <p className="t-small mt-1 text-ink-2">{availability}</p>
+      <p className="t-small mt-1 text-fg-2">{availability}</p>
 
       {p.variants.length > 1 && (
         <fieldset className="mt-8">
@@ -30,10 +30,10 @@ export function BuyBox({ p }: { p: Product }) {
                   type="button"
                   aria-pressed={on}
                   onClick={() => { setVariantId(x.id); setQty(1); }}
-                  className={`flex items-center justify-between rounded-xl border px-5 py-4 text-left transition-colors ${on ? "border-reef ring-1 ring-reef" : "border-hairline hover:border-ink-3"}`}
+                  className={`flex items-center justify-between rounded-xl border px-5 py-4 text-left transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-line hover:border-fg-3"}`}
                 >
                   <span className="text-[17px] font-medium">{x.name}</span>
-                  <span className="tabular text-[15px] text-ink-2">{x.stock > 0 ? formatPrice(x.priceCents) : "Sold out"}</span>
+                  <span className="tabular text-[15px] text-fg-2">{x.stock > 0 ? formatPrice(x.priceCents) : "Sold out"}</span>
                 </button>
               );
             })}
@@ -50,7 +50,7 @@ export function BuyBox({ p }: { p: Product }) {
         </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-3 bg-white/85 px-5 py-3 backdrop-blur-xl lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-3 border-t border-line bg-surface/85 px-5 py-3 backdrop-blur-xl lg:hidden">
         {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
         <div className="flex-1">
           {v.stock > 0

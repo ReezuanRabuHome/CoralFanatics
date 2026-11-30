@@ -1,35 +1,26 @@
 "use client";
 
 /**
- * Word-by-word headline motion. Screen readers get the plain text; the animated
- * word spans are hidden from them.
- *  - <WordsIn>: words rise into place on page load (hero, page titles).
- *  - <RevealText>: words rise into place when scrolled into view.
+ * Headline motion, rev 4: the whole headline rises once from behind a clip,
+ * with no word-by-word stagger (the per-word fill read as Apple).
+ *  - <WordsIn>: rises on page load (page titles).
+ *  - <RevealText>: rises when scrolled into view.
+ * Both are static under prefers-reduced-motion (CSS in globals.css).
  */
 import { useEffect, useRef } from "react";
 
-function Words({ text }: { text: string }) {
+function Line({ text }: { text: string }) {
   return (
-    <>
-      <span className="sr-only">{text}</span>
-      <span aria-hidden="true">
-        {text.split(" ").map((w, i, all) => (
-          <span key={i}>
-            <span className="word-mask">
-              <span className="word" style={{ "--i": i } as React.CSSProperties}>{w}</span>
-            </span>
-            {i < all.length - 1 ? " " : ""}
-          </span>
-        ))}
-      </span>
-    </>
+    <span className="line-mask">
+      <span className="line-in">{text}</span>
+    </span>
   );
 }
 
 export function WordsIn({ text, delay = 0 }: { text: string; delay?: number }) {
   return (
     <span className="words-in" style={{ "--d": `${delay}ms` } as React.CSSProperties}>
-      <Words text={text} />
+      <Line text={text} />
     </span>
   );
 }
@@ -53,7 +44,7 @@ export function RevealText({ text, as: Tag = "h2", className = "" }: { text: str
   }, []);
   return (
     <Tag ref={ref as never} className={`reveal-words ${className}`}>
-      <Words text={text} />
+      <Line text={text} />
     </Tag>
   );
 }
