@@ -178,3 +178,10 @@ export async function getProductAction(id: string) {
   const actor = await requireActor();
   return products.getProduct(actor, id);
 }
+
+export async function bulkProductsAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await products.bulkProducts(actor, input);
+  revalidatePath("/admin/products");
+  return r;
+}

@@ -7,6 +7,7 @@
  * Re-run e2e:setup before each run. Exits non-zero if any check fails.
  */
 const { readFileSync, mkdirSync } = require("node:fs");
+const ExcelJS = require("exceljs");
 const playwright = require("playwright");
 const { totp } = require("./lib/totp.cjs");
 
@@ -70,9 +71,18 @@ async function chooseCategory(page, name) {
 async function go(page, url) {
   await page.goto(url);
   await page.waitForLoadState("networkidle");
+  // A page with a client-side form marks it data-ready once React has taken over; clicking before then is lost.
+  await page.waitForFunction(() => !document.querySelector("form[data-hydrates]") || document.querySelector('form[data-hydrates][data-ready="true"]'));
   // The site scrolls smoothly; a click that has to scroll first can then see the button still moving.
   await page.addStyleTag({ content: "html{scroll-behavior:auto !important}" });
 }
+
+/** The URL the first check saved; a later check fails with a clear message when that check didn't get that far. */
+let savedProductUrl;
+const needUrl = () => {
+  if (!savedProductUrl) throw new Error("no product URL: the first check (create a counted product) didn't finish");
+  return savedProductUrl;
+};
 
 const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: true });
 
@@ -91,7 +101,6 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   };
   const ipad = devices["iPad Pro 11"];
   const phone = devices["iPhone 13"];
-  let productUrl;
 
   const staff = await fresh(ipad);
   await signIn(staff, "staff@e2e.test");
@@ -124,7 +133,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await size(staff, 2).getByLabel("Opening stock").fill("3");
     await staff.getByRole("button", { name: "Create product" }).click();
     await staff.waitForURL(/\/admin\/products\/(?!new$)[^/]+$/);
-    productUrl = staff.url();
+    savedProductUrl = staff.url();
     await staff.getByRole("heading", { level: 1, name: "Journey Pair of Clownfish" }).waitFor();
     await size(staff, 1).getByText("On hand 6").waitFor();
     await size(staff, 2).getByText("On hand 3").waitFor();
@@ -135,10 +144,10 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   await check("Owner publishes it; staff can't then change its price or add a size", async () => {
     const owner = await fresh(ipad);
     await signIn(owner, "owner@e2e.test");
-    await go(owner, productUrl);
+    await go(owner, needUrl());
     await owner.getByRole("button", { name: "Publish", exact: true }).click();
     await owner.getByTestId("product-status").filter({ hasText: "Published" }).waitFor();
-    await go(staff, productUrl);
+    await go(staff, needUrl());
     expect(await size(staff, 1).getByLabel("Price (S$)", { exact: true }).isDisabled(), "price is editable for staff on a published product");
     await staff.getByText("Ask the Owner to change prices.").first().waitFor();
     expect((await staff.getByRole("button", { name: "Add size" }).count()) === 0, "Add size is offered to staff on a published product");
@@ -146,7 +155,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   });
 
   await check("A size with stock is archived, not removed", async () => {
-    await go(staff, productUrl);
+    await go(staff, needUrl());
     expect((await size(staff, 2).getByRole("button", { name: "Remove" }).count()) === 0, "Remove is offered for a size with stock");
     await size(staff, 2).getByRole("button", { name: "Archive" }).click();
     await staff.getByRole("button", { name: "Save changes" }).click();
@@ -164,7 +173,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   await check("Owner removes a new size that has no history, and a draft's price stays editable", async () => {
     const owner = await fresh(ipad);
     await signIn(owner, "owner@e2e.test");
-    await go(owner, productUrl);
+    await go(owner, needUrl());
     await owner.getByRole("button", { name: "Add size" }).click();
     await size(owner, 3).getByLabel("Size name").fill("Spare");
     await size(owner, 3).getByLabel("Price (S$)", { exact: true }).fill("55");
@@ -199,7 +208,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   });
 
   await check("A new brand added from the editor is chosen for the product", async () => {
-    await go(staff, productUrl);
+    await go(staff, needUrl());
     await staff.getByRole("button", { name: "New brand" }).click();
     const dialog = staff.getByRole("dialog");
     await dialog.getByLabel("Brand name").fill("Editor Brand");
@@ -208,7 +217,64 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     const chosen = await staff.getByLabel("Brand", { exact: true }).evaluate((s) => s.selectedOptions[0]?.textContent);
     expect(chosen === "Editor Brand", `brand select shows ${chosen}`);
     // The editor must not have been submitted by the dialog's form.
-    expect(staff.url() === productUrl, "the page moved after adding a brand");
+    expect(staff.url() === needUrl(), "the page moved after adding a brand");
+  });
+
+  // ── The products list ──
+  const lister = await fresh(ipad);
+  await signIn(lister, "owner@e2e.test");
+  const shownNames = (page) => page.locator("tr[data-product-id] td:nth-child(3) a").allTextContents();
+
+  await check("Filter products by low stock and category, then export", async () => {
+    await go(lister, BASE + "/admin/products?status=ALL&view=table");
+    await lister.getByRole("button", { name: /^Stock/ }).click();
+    await lister.getByRole("checkbox", { name: "Low", exact: true }).check();
+    await lister.getByRole("button", { name: "Apply" }).click();
+    await lister.waitForURL(/stock=low/);
+    await lister.getByText("Stock: Low").waitFor();
+    const lowAll = await shownNames(lister);
+    expect(lowAll.includes("Yellow Tang"), `Yellow Tang isn't low in: ${lowAll.join(", ")}`);
+    expect(!lowAll.includes("Regal Blue Tang"), "Regal Blue Tang (3 left, threshold 2) shown as low");
+    await lister.getByRole("button", { name: /^Filter by category/ }).click();
+    await lister.getByRole("checkbox", { name: "Tangs", exact: true }).check();
+    await lister.getByRole("button", { name: "Apply" }).click();
+    await lister.getByText("Category: Tangs").waitFor();
+    const shown = await shownNames(lister);
+    expect(shown.length > 0 && shown.length < lowAll.length && shown.every((n) => /Tang/.test(n)), `unexpected rows: ${shown.join(", ")}`);
+    expect(lister.url().includes("stock=low"), "the stock filter was dropped when the category was added");
+    const [download] = await Promise.all([lister.waitForEvent("download"), lister.getByRole("link", { name: "Export to Excel" }).click()]);
+    expect(/^coral-fanatics-products-\d{4}-\d{2}-\d{2}\.xlsx$/.test(download.suggestedFilename()), `file name ${download.suggestedFilename()}`);
+    mkdirSync("test-results", { recursive: true });
+    const file = `test-results/${BROWSER}-products-export.xlsx`;
+    await download.saveAs(file);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(file);
+    const names = wb.worksheets[0].getColumn(1).values.slice(2);
+    expect(JSON.stringify(names) === JSON.stringify(shown), `sheet ${names} vs screen ${shown}`);
+    await noSidewaysScroll(lister, "products list on iPad");
+  });
+
+  await check("Select three products and publish; the one without a photo is reported", async () => {
+    // Journey Pair of Clownfish has a photo; the seeded tangs don't. Take all three off sale, then try to put them back.
+    const three = ["Yellow Tang", "Regal Blue Tang", "Journey Pair of Clownfish"];
+    const pick = async () => {
+      for (const n of three) await lister.getByRole("checkbox", { name: `Select ${n}`, exact: true }).check();
+    };
+    await go(lister, BASE + "/admin/products?status=PUBLISHED&view=table");
+    await pick();
+    await lister.getByText("3 selected").waitFor();
+    await lister.getByRole("button", { name: "Unpublish", exact: true }).click();
+    await lister.getByText("3 products unpublished.").waitFor();
+    await go(lister, BASE + "/admin/products?status=DRAFT&view=table");
+    await pick();
+    await lister.getByRole("button", { name: "Publish", exact: true }).click();
+    await lister.getByText("1 product published.").waitFor();
+    await lister.getByText("2 skipped:").waitFor();
+    await lister.getByText("Yellow Tang: No photo").waitFor();
+    await lister.getByText("Regal Blue Tang: No photo").waitFor();
+    await go(lister, BASE + "/admin/products?status=PUBLISHED&view=table");
+    expect((await shownNames(lister)).includes("Journey Pair of Clownfish"), "the product with a photo wasn't published");
+    expect(!(await shownNames(lister)).includes("Yellow Tang"), "a product without a photo was published");
   });
 
   const phoneStaff = await fresh(phone);
@@ -218,7 +284,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await go(phoneStaff, BASE + "/admin/products/new");
     await phoneStaff.getByRole("button", { name: "Add size" }).click();
     await noSidewaysScroll(phoneStaff, "new product on a phone");
-    await go(phoneStaff, productUrl);
+    await go(phoneStaff, needUrl());
     await phoneStaff.getByRole("heading", { level: 1, name: "Journey Pair of Clownfish" }).waitFor();
     await noSidewaysScroll(phoneStaff, "product on a phone");
     await go(phoneStaff, BASE + "/admin/brands");
@@ -237,6 +303,40 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await phoneStaff.waitForURL(/\/admin\/products\/(?!new$)[^/]+$/);
     await phoneStaff.getByTestId("product-status").filter({ hasText: "Draft" }).waitFor();
     expect((await size(phoneStaff, 1).getByLabel("Price (S$)", { exact: true }).inputValue()) === "85.50", "price didn't round-trip");
+  });
+
+  await check("Phone: the Filters panel and bulk bar fit", async () => {
+    await go(phoneStaff, BASE + "/admin/products?status=ALL&view=table");
+    await noSidewaysScroll(phoneStaff, "products list on a phone");
+    const vw = phoneStaff.viewportSize().width;
+    await phoneStaff.getByRole("button", { name: /^Filters/ }).click();
+    const panel = phoneStaff.getByRole("dialog");
+    const box = await panel.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= vw + 0.5, `Filters panel is ${box && box.x}..${box && box.x + box.width} on a ${vw}px screen`);
+    await panel.getByLabel("Price from (S$)").fill("1");
+    await panel.getByRole("button", { name: "Show results" }).click();
+    await phoneStaff.getByText("Price: from S$1.00").waitFor();
+    await go(phoneStaff, BASE + "/admin/products?status=ALL&view=table");
+    const first = phoneStaff.locator("tr[data-product-id] input[type=checkbox]");
+    await first.nth(0).check();
+    await first.nth(1).check();
+    await first.nth(2).check();
+    const bar = phoneStaff.getByRole("region", { name: "Bulk actions" });
+    await bar.getByText("3 selected").waitFor();
+    const b = await bar.boundingBox();
+    expect(b && b.x >= 0 && b.x + b.width <= vw + 0.5, `bulk bar is ${b && b.x}..${b && b.x + b.width} on a ${vw}px screen`);
+    expect(b && b.y >= 0 && b.y + b.height <= phoneStaff.viewportSize().height + 0.5, "the bulk bar is not on screen");
+    for (const btn of await bar.getByRole("button").all()) {
+      const bb = await btn.boundingBox();
+      expect(bb && bb.height >= 44, `a bulk bar button is ${bb && bb.height}px tall`);
+    }
+    const tick = await first.nth(0).evaluate((e) => e.closest("label").getBoundingClientRect().toJSON());
+    expect(tick.width >= 44 && tick.height >= 44, `the tick's target is ${tick.width}x${tick.height}`);
+    await bar.getByRole("button", { name: "Move to…" }).click();
+    const pickCat = bar.getByLabel("Move to category");
+    const sb = await pickCat.boundingBox();
+    expect(sb && sb.x >= 0 && sb.x + sb.width <= vw + 0.5, "the category picker runs off the screen");
+    await noSidewaysScroll(phoneStaff, "bulk bar on a phone");
   });
 
   await check("No JavaScript errors during the product journeys", async () => {

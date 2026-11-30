@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { Plus } from "lucide-react";
 import { PhotoPicker } from "@/components/admin/PhotoPicker";
 import { Alert } from "@/components/ui/alert";
@@ -92,6 +92,12 @@ export function ProductForm({
   can: EditorCan;
 }) {
   const router = useRouter();
+  // Set once React has taken over the page, so the journeys never click a button that does nothing yet.
+  const ready = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const [name, setName] = useState(product?.name ?? "");
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? "");
   const [brandId, setBrandId] = useState(product?.brandId ?? "");
@@ -170,6 +176,8 @@ export function ProductForm({
   return (
     <div className="mt-6 space-y-6">
       <form
+        data-hydrates
+        data-ready={ready ? "true" : undefined}
         onSubmit={save}
         noValidate
         className="space-y-6"

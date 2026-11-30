@@ -4,10 +4,12 @@ import { prisma } from "@/lib/db";
 import { Prisma, type ProductStatus } from "@/generated/prisma/client";
 import type { Actor } from "@/modules/auth/session";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
-import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
+import { parse, refuse, Refusal, requireCan, run, type Result } from "@/modules/shared/service";
 import { slugify } from "./categories";
 import { audit, CHANGED, CORALS_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, TX, type Tx } from "./product-common";
-import { sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
+import { rollUpStock, type StockState } from "@/modules/inventory/stock";
+import type { ProductQuery, ProductSortKey, ProductType } from "./product-query";
+import { coralCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
 import { suggestSku } from "./sku";
 
 /**
@@ -473,30 +475,36 @@ const STEPS = {
   },
 } satisfies Record<string, Step>;
 
+const NO_PHOTO = "Add at least one photo before publishing.";
+const NO_ACTIVE_SIZE = "Add at least one active size before publishing.";
+
+/** One status step on one product, inside the caller's transaction. Refuses (throws) when the rules say no. */
+async function applyStep(tx: Tx, actor: Actor, kind: keyof typeof STEPS, id: string, extra: object = {}): Promise<void> {
+  const s: Step = STEPS[kind];
+  const p = await loadProductLocked(tx, id);
+  if (!s.from.includes(p.status)) refuse(s.wrong[p.status] ?? CHANGED);
+  const now = new Date();
+  if (kind === "publish") {
+    if (!(await tx.productImage.count({ where: { productId: p.id } }))) refuse(NO_PHOTO);
+    if (!(await tx.productVariant.count({ where: { productId: p.id, status: "ACTIVE" } }))) refuse(NO_ACTIVE_SIZE);
+  }
+  const r = await tx.product.updateMany({
+    where: { id: p.id, status: p.status },
+    data: {
+      status: s.to,
+      ...(kind === "publish" ? { publishedAt: p.publishedAt ?? now, firstPublishedAt: p.firstPublishedAt ?? now } : {}),
+    },
+  });
+  if (r.count !== 1) refuse(CHANGED);
+  await audit(tx, actor, s.action, p.id, { status: p.status }, { status: s.to, ...extra });
+}
+
 function step(kind: keyof typeof STEPS, actor: Actor, input: unknown): Promise<Result> {
   return run(async () => {
-    const s: Step = STEPS[kind];
-    await requireCan(actor, s.perm, s.denied);
+    await requireCan(actor, STEPS[kind].perm, STEPS[kind].denied);
     const d = parse(z.object({ id: z.string().min(1) }), input);
-    return prisma.$transaction(async (tx) => {
-      const p = await loadProductLocked(tx, d.id);
-      if (!s.from.includes(p.status)) refuse(s.wrong[p.status] ?? CHANGED);
-      const now = new Date();
-      if (kind === "publish") {
-        if (!(await tx.productImage.count({ where: { productId: p.id } }))) refuse("Add at least one photo before publishing.");
-        if (!(await tx.productVariant.count({ where: { productId: p.id, status: "ACTIVE" } }))) refuse("Add at least one active size before publishing.");
-      }
-      const r = await tx.product.updateMany({
-        where: { id: p.id, status: p.status },
-        data: {
-          status: s.to,
-          ...(kind === "publish" ? { publishedAt: p.publishedAt ?? now, firstPublishedAt: p.firstPublishedAt ?? now } : {}),
-        },
-      });
-      if (r.count !== 1) refuse(CHANGED);
-      await audit(tx, actor, s.action, p.id, { status: p.status }, { status: s.to });
-      return {};
-    });
+    await prisma.$transaction((tx) => applyStep(tx, actor, kind, d.id), TX);
+    return {};
   });
 }
 
@@ -595,16 +603,269 @@ export function getProduct(actor: Actor, id: string) {
   });
 }
 
-/** A plain list of counted products, until the products list screen with filters (Task 6) replaces it. */
-export function listProductsBasic(actor: Actor) {
+// ── The list ──
+
+export type ProductListItem = {
+  id: string;
+  name: string;
+  status: ProductStatus;
+  type: ProductType;
+  categoryId: string;
+  /** The top category, e.g. "Fish". */
+  topCategory: string;
+  /** The path below the top category, e.g. "Tangs", or null. */
+  subCategory: string | null;
+  brandId: string | null;
+  brandName: string | null;
+  /** Counted: the cheapest and dearest active size. Unique: the pieces on sale. Null when there is none. */
+  lowestPriceCents: number | null;
+  highestPriceCents: number | null;
+  /** Active sizes (counted) or pieces on sale (unique). */
+  sizes: number;
+  /** Counted only (null for unique products, whose pieces are on the Livestock page). */
+  available: number | null;
+  reserved: number | null;
+  onHand: number | null;
+  stock: StockState | null;
+  photos: number;
+  primaryImageKey: string | null;
+  updatedAt: Date;
+};
+export type ProductCategoryOption = { id: string; name: string; depth: 1 | 2 | 3; parentId: string | null; isLivestock: boolean; inCorals: boolean };
+export type ProductList = {
+  products: ProductListItem[];
+  counts: Record<ProductStatus, number>;
+  facets: { categories: ProductCategoryOption[]; brands: { id: string; name: string }[] };
+};
+
+type Tree = { options: ProductCategoryOption[]; path: Map<string, string[]>; withDescendants: (ids: string[]) => string[] };
+
+/** The whole category tree, in tree order (up to 3 levels), with each category's path. */
+async function categoryTree(): Promise<Tree> {
+  const all = await prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
+  const options: ProductCategoryOption[] = [];
+  const path = new Map<string, string[]>();
+  const children = new Map<string, string[]>();
+  for (const c of all) if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c.id]);
+  const walk = (parentId: string | null, depth: number, trail: string[], inCorals: boolean) => {
+    for (const c of all.filter((k) => k.parentId === parentId)) {
+      const here = [...trail, c.name];
+      const corals = inCorals || (c.parentId === null && c.slug === "corals");
+      options.push({ id: c.id, name: c.name, depth: depth as 1 | 2 | 3, parentId: c.parentId, isLivestock: c.isLivestock, inCorals: corals });
+      path.set(c.id, here);
+      if (depth < 3) walk(c.id, depth + 1, here, corals);
+    }
+  };
+  walk(null, 1, [], false);
+  const withDescendants = (ids: string[]) => {
+    const out = new Set(ids);
+    const queue = [...ids];
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      for (const k of children.get(id) ?? []) {
+        if (out.has(k)) continue;
+        out.add(k);
+        queue.push(k);
+      }
+    }
+    return [...out];
+  };
+  return { options, path, withDescendants };
+}
+
+const STATUS_ORDER: Record<ProductStatus, number> = { DRAFT: 0, PUBLISHED: 1, ARCHIVED: 2 };
+const between = <T>(r: { from?: T; to?: T } | undefined) =>
+  r ? { ...(r.from !== undefined ? { gte: r.from } : {}), ...(r.to !== undefined ? { lte: r.to } : {}) } : undefined;
+
+/**
+ * The products list: every product (counted and unique) matching the query. The database narrows by search,
+ * category, type, brand, photos and updated; price and stock are worked out here from each product's active
+ * sizes (one stock rule, in modules/inventory/stock.ts). Tab counts ignore the status filter itself.
+ */
+export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & { view?: ProductQuery["view"] } = {}): Promise<Result<ProductList>> {
   return run(async () => {
     await requireCan(actor, "catalog.edit", NO_EDIT);
-    const rows = await prisma.product.findMany({
-      where: { inventoryModel: "QUANTITY" },
-      orderBy: [{ updatedAt: "desc" }, { name: "asc" }],
-      take: 200,
-      select: { id: true, name: true, status: true, category: { select: { name: true } }, _count: { select: { variants: true } } },
+    const tree = await categoryTree();
+    const and: Prisma.ProductWhereInput[] = [];
+    const text = query.q?.trim();
+    if (text) {
+      and.push({
+        OR: [
+          { name: { contains: text, mode: "insensitive" } },
+          { scientificName: { contains: text, mode: "insensitive" } },
+          { brand: { name: { contains: text, mode: "insensitive" } } },
+          { variants: { some: { sku: { contains: text, mode: "insensitive" } } } },
+        ],
+      });
+    }
+    if (query.categoryIds?.length) and.push({ categoryId: { in: tree.withDescendants(query.categoryIds) } });
+    if (query.types?.length) and.push({ inventoryModel: { in: query.types } });
+    if (query.brandIds?.length) and.push({ brandId: { in: query.brandIds } });
+    if (query.photos) and.push({ inventoryModel: "QUANTITY", images: { none: {} } });
+    if (query.updated) and.push({ updatedAt: between(query.updated) });
+    // Stock filters are about counted products only.
+    if (query.stock?.length) and.push({ inventoryModel: "QUANTITY" });
+
+    const [found, pieces, brands] = await Promise.all([
+      prisma.product.findMany({
+        where: and.length ? { AND: and } : {},
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          inventoryModel: true,
+          categoryId: true,
+          brandId: true,
+          updatedAt: true,
+          brand: { select: { name: true } },
+          images: { orderBy: { sortOrder: "asc" }, select: { r2KeyBase: true, isPrimary: true } },
+          variants: {
+            where: { status: "ACTIVE" },
+            select: { priceCents: true, inventoryItem: { select: { onHand: true, reserved: true, lowStockThreshold: true } } },
+          },
+        },
+      }),
+      prisma.specimen.groupBy({
+        by: ["productId"],
+        where: { status: { in: ["AVAILABLE", "RESERVED"] } },
+        _min: { priceCents: true },
+        _max: { priceCents: true },
+        _count: true,
+      }),
+      prisma.brand.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    ]);
+    const onSale = new Map(pieces.map((g) => [g.productId, g]));
+
+    const items: ProductListItem[] = found.map((p) => {
+      const path = tree.path.get(p.categoryId) ?? [];
+      const unique = p.inventoryModel === "SPECIMEN";
+      const prices = p.variants.map((v) => v.priceCents);
+      const roll = unique ? null : rollUpStock(p.variants.map((v) => v.inventoryItem ?? { onHand: 0, reserved: 0, lowStockThreshold: 0 }));
+      const mine = onSale.get(p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        status: p.status,
+        type: p.inventoryModel,
+        categoryId: p.categoryId,
+        topCategory: path[0] ?? "",
+        subCategory: path.length > 1 ? path.slice(1).join(" › ") : null,
+        brandId: p.brandId,
+        brandName: p.brand?.name ?? null,
+        lowestPriceCents: unique ? (mine?._min.priceCents ?? null) : prices.length ? Math.min(...prices) : null,
+        highestPriceCents: unique ? (mine?._max.priceCents ?? null) : prices.length ? Math.max(...prices) : null,
+        sizes: unique ? (mine?._count ?? 0) : p.variants.length,
+        available: roll?.available ?? null,
+        reserved: roll?.reserved ?? null,
+        onHand: roll?.onHand ?? null,
+        stock: roll?.state ?? null,
+        photos: p.images.length,
+        primaryImageKey: (p.images.find((i) => i.isPrimary) ?? p.images[0])?.r2KeyBase ?? null,
+        updatedAt: p.updatedAt,
+      };
     });
-    return { products: rows.map((p) => ({ id: p.id, name: p.name, status: p.status, categoryName: p.category.name, sizes: p._count.variants })) };
+
+    const rest = items.filter((p) => {
+      if (query.price) {
+        const low = p.lowestPriceCents;
+        if (low === null) return false;
+        if (query.price.from !== undefined && low < query.price.from) return false;
+        if (query.price.to !== undefined && low > query.price.to) return false;
+      }
+      if (query.stock?.length && !(p.stock && (query.stock as string[]).includes(p.stock))) return false;
+      return true;
+    });
+    const counts: Record<ProductStatus, number> = { DRAFT: 0, PUBLISHED: 0, ARCHIVED: 0 };
+    for (const p of rest) counts[p.status]++;
+    const shown = query.status?.length ? rest.filter((p) => query.status!.includes(p.status)) : rest;
+
+    const place = new Map(tree.options.map((c, i) => [c.id, i]));
+    const sign = query.sort?.dir === "desc" ? -1 : 1;
+    // Rows without a value (no price, no stock figure) come last whichever way the column is sorted.
+    const num = (a: number | null, b: number | null): number | null => (a === null || b === null ? (a === b ? 0 : a === null ? 1 : -1) : null);
+    const by: Record<ProductSortKey, (a: ProductListItem, b: ProductListItem) => number> = {
+      name: (a, b) => sign * a.name.localeCompare(b.name),
+      category: (a, b) => sign * ((place.get(a.categoryId) ?? 1e9) - (place.get(b.categoryId) ?? 1e9)),
+      type: (a, b) => sign * a.type.localeCompare(b.type),
+      price: (a, b) => num(a.lowestPriceCents, b.lowestPriceCents) ?? sign * (a.lowestPriceCents! - b.lowestPriceCents!),
+      stock: (a, b) => num(a.available, b.available) ?? sign * (a.available! - b.available!),
+      status: (a, b) => sign * (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]),
+      updated: (a, b) => sign * (a.updatedAt.getTime() - b.updatedAt.getTime()),
+    };
+    const key = query.sort?.key;
+    shown.sort((a, b) => (key ? by[key](a, b) : b.updatedAt.getTime() - a.updatedAt.getTime()) || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+
+    return { products: shown, counts, facets: { categories: tree.options, brands } };
+  });
+}
+
+// ── Bulk actions ──
+
+const BULK_ACTIONS = ["publish", "unpublish", "archive", "restore", "move"] as const;
+const bulkSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1, "Choose at least one product.").max(200, "Choose up to 200 products at a time."),
+  action: z.enum(BULK_ACTIONS),
+  categoryId: z.string().min(1).optional(),
+});
+export type BulkProductsResult = { changed: string[]; skipped: { id: string; name: string; reason: string }[] };
+
+const ALREADY_THERE = "Already in that category";
+const UNIQUE_MOVE = "Unique products can't move to a non-livestock category";
+const CORAL_MOVE = "Corals move between the Corals categories only.";
+/** The short words the bulk summary uses for the reasons the single-product rules give. */
+const SHORT_REASON: Record<string, string> = {
+  [NO_PHOTO]: "No photo",
+  [NO_ACTIVE_SIZE]: "No active size",
+  [STEPS.publish.wrong.PUBLISHED!]: "Already published",
+  [STEPS.publish.wrong.ARCHIVED!]: "Archived",
+  [STEPS.unpublish.wrong.ARCHIVED!]: "Archived",
+};
+
+/** Moves one product to another category, inside the caller's transaction. Counted products keep the single-product rule (never into Corals). */
+async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): Promise<void> {
+  await lockProduct(tx, id);
+  const p = (await tx.product.findUnique({ where: { id } })) ?? refuse("That product no longer exists.");
+  if (p.categoryId === categoryId) refuse(ALREADY_THERE);
+  let isLivestock: boolean;
+  if (p.inventoryModel === "SPECIMEN") {
+    const target = (await tx.category.findUnique({ where: { id: categoryId } })) ?? refuse("Choose a category.");
+    if (!target.isLivestock) refuse(UNIQUE_MOVE);
+    // A coral species stays among the coral categories (that is where its ID codes come from).
+    if ((await coralCategoryPath(tx, p.categoryId)) && !(await coralCategoryPath(tx, categoryId))) refuse(CORAL_MOVE);
+    isLivestock = p.isLivestock;
+  } else {
+    isLivestock = await checkCategory(tx, categoryId);
+  }
+  const r = await tx.product.updateMany({ where: { id: p.id, categoryId: p.categoryId }, data: { categoryId, isLivestock } });
+  if (r.count !== 1) refuse(CHANGED);
+  await audit(tx, actor, "product.moved", p.id, { categoryId: p.categoryId, isLivestock: p.isLivestock }, { categoryId, isLivestock, bulk: true });
+}
+
+/**
+ * One action on up to 200 products. The action's permission is checked first, for the whole selection; then each
+ * product changes (in its own transaction, with one audit row) or is skipped with a reason, so one failure never
+ * undoes the others. Uses the same rules as the single-product actions.
+ */
+export function bulkProducts(actor: Actor, input: unknown): Promise<Result<BulkProductsResult>> {
+  return run(async () => {
+    const d = parse(bulkSchema, input);
+    if (d.action === "move") await requireCan(actor, "catalog.edit", NO_EDIT);
+    else await requireCan(actor, STEPS[d.action].perm, STEPS[d.action].denied);
+    if (d.action === "move" && !d.categoryId) refuse("Choose a category.");
+    const ids = [...new Set(d.ids)];
+    const names = new Map((await prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+    const result: BulkProductsResult = { changed: [], skipped: [] };
+    for (const id of ids) {
+      try {
+        await prisma.$transaction(
+          (tx) => (d.action === "move" ? applyMove(tx, actor, id, d.categoryId!) : applyStep(tx, actor, d.action, id, { bulk: true })),
+          TX,
+        );
+        result.changed.push(id);
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        result.skipped.push({ id, name: names.get(id) ?? "(removed)", reason: SHORT_REASON[e.message] ?? e.message });
+      }
+    }
+    return result;
   });
 }
