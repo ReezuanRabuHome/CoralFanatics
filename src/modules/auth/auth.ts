@@ -1,19 +1,32 @@
 import "server-only";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { prisma } from "@/lib/db";
 import { env } from "@/env";
-import { checkLogin, clearFailures, clientIp, normaliseEmail, recordFailure } from "./rate-limit";
+import { beginAttempt, clientIp, normaliseEmail, settleAttempt, type Attempt } from "./rate-limit";
 
-/** Endpoints that check a password or a second factor: limited, and refused for disabled users. */
+export const MAX_SESSION_AGE_MS = 7 * 86_400_000;
+
 const SIGN_IN = "/sign-in/email";
+const ENABLE_TWO_FACTOR = "/two-factor/enable";
 const SECOND_FACTOR = ["/two-factor/verify-totp", "/two-factor/verify-backup-code"];
-const isLoginPath = (path?: string) => path === SIGN_IN || SECOND_FACTOR.includes(path ?? "");
+
+/**
+ * Deny by default: only the Better Auth endpoints the admin actually uses are reachable.
+ * Everything else (update-user, change-password, get-totp-uri, generate-backup-codes, disable,
+ * password-reset by email, social sign-in…) answers 404. Users change through our own server
+ * actions, which check permissions and write the audit log.
+ */
+const OPEN_PATHS = new Set(["/ok", "/error", "/get-session", "/sign-out", SIGN_IN, ENABLE_TWO_FACTOR, ...SECOND_FACTOR]);
+
+/** Endpoints that check a password or a code: limited per IP + email and per IP. */
+const isPasswordOrCodePath = (path?: string) => path === SIGN_IN || path === ENABLE_TWO_FACTOR || SECOND_FACTOR.includes(path ?? "");
 
 type HookCtx = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+type SessionUser = { id: string; email: string; status?: string; twoFactorEnabled?: boolean };
 
 /** The user a pending two-factor sign-in belongs to (same lookup the two-factor plugin uses). */
 async function pendingTwoFactorUser(ctx: HookCtx) {
@@ -24,13 +37,10 @@ async function pendingTwoFactorUser(ctx: HookCtx) {
   return v ? ctx.context.internalAdapter.findUserById(v.value) : null;
 }
 
-async function loginEmail(ctx: HookCtx): Promise<string | undefined> {
-  if (ctx.path === SIGN_IN) return normaliseEmail((ctx.body as { email?: string } | undefined)?.email);
-  return normaliseEmail((await pendingTwoFactorUser(ctx))?.email);
-}
+/** Attempts started in the before hook, settled in the after hook (same request context). */
+const attempts = new WeakMap<object, Attempt>();
 
-/** The email resolved before the endpoint ran (a failed code can invalidate the pending sign-in). */
-const resolvedEmail = new WeakMap<object, string | undefined>();
+const refuse = (status: "TOO_MANY_REQUESTS" | "FORBIDDEN" | "UNAUTHORIZED" | "NOT_FOUND", message: string) => new APIError(status, { message });
 
 export const auth = betterAuth({
   appName: "Coral Fanatics",
@@ -38,11 +48,11 @@ export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 12, maxPasswordLength: 128 },
-  // 12 hours idle (refreshed at most hourly). The 7-day absolute limit is enforced in session.ts.
+  // 12 hours idle (refreshed at most hourly). The 7-day absolute limit is enforced below and in session.ts.
   session: { expiresIn: 60 * 60 * 12, updateAge: 60 * 60 },
   user: {
     additionalFields: {
-      // input: false — never settable through Better Auth's own endpoints (e.g. /update-user).
+      // input: false — never settable through Better Auth's own endpoints.
       role: { type: "string", input: false, defaultValue: "STAFF" },
       status: { type: "string", input: false, defaultValue: "ACTIVE" },
       twoFactorRequired: { type: "boolean", input: false, defaultValue: false },
@@ -50,41 +60,64 @@ export const auth = betterAuth({
       lastLoginAt: { type: "date", input: false, required: false },
     },
   },
-  // Built-in limiter as a second layer; password and code endpoints use our limiter (rate-limit.ts) instead.
-  rateLimit: { enabled: true, storage: "database", customRules: { [SIGN_IN]: false, "/two-factor/*": false } },
-  advanced: { ipAddress: { ipAddressHeaders: ["x-forwarded-for", "x-real-ip"] } },
+  // Built-in limiter as a second layer; the password and code endpoints use our limiter (rate-limit.ts) instead.
+  rateLimit: {
+    enabled: true,
+    storage: "database",
+    customRules: Object.fromEntries([SIGN_IN, ENABLE_TWO_FACTOR, ...SECOND_FACTOR].map((p) => [p, false])),
+  },
+  advanced: { ipAddress: { ipAddressHeaders: env.TRUSTED_IP_HEADER ? [env.TRUSTED_IP_HEADER] : ["x-forwarded-for"] } },
   plugins: [twoFactor({ issuer: "Coral Fanatics", backupCodeOptions: { amount: 10 } }), nextCookies()],
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
-      if (!isLoginPath(ctx.path)) return;
-      const ip = clientIp(ctx.headers);
-      const email = await loginEmail(ctx);
-      resolvedEmail.set(ctx.context, email);
-      if ((await checkLogin(ip, email)).blocked) throw new APIError("TOO_MANY_REQUESTS", { message: "Too many attempts. Try again in 15 minutes." });
-      if (email) {
-        const found = await ctx.context.internalAdapter.findUserByEmail(email);
-        if ((found?.user as { status?: string } | undefined)?.status === "DISABLED") throw new APIError("FORBIDDEN", { message: "This account is disabled." });
+      if (!OPEN_PATHS.has(ctx.path ?? "")) throw refuse("NOT_FOUND", "Not found");
+      if (!isPasswordOrCodePath(ctx.path)) return;
+
+      // A signed-in request (two-factor setup) must be from an active user with a session under 7 days old.
+      const session = ctx.path === SIGN_IN ? null : await getSessionFromCtx(ctx);
+      if (session) {
+        const u = session.user as SessionUser;
+        if (u.status !== "ACTIVE" || Date.now() - new Date(session.session.createdAt).getTime() > MAX_SESSION_AGE_MS)
+          throw refuse("UNAUTHORIZED", "Your session has ended. Sign in again.");
       }
+      if (ctx.path === ENABLE_TWO_FACTOR && !session) throw refuse("UNAUTHORIZED", "Sign in first.");
+
+      const email =
+        ctx.path === SIGN_IN
+          ? normaliseEmail((ctx.body as { email?: string } | undefined)?.email)
+          : normaliseEmail((session?.user as SessionUser | undefined)?.email ?? (await pendingTwoFactorUser(ctx))?.email);
+      const ip = clientIp(ctx.headers);
+      const started = await beginAttempt(ip, email, ctx.headers?.get("user-agent") ?? undefined);
+      if (started.blocked) throw refuse("TOO_MANY_REQUESTS", "Too many attempts. Try again in 15 minutes.");
+
+      if (email && ctx.path === SIGN_IN) {
+        const found = await ctx.context.internalAdapter.findUserByEmail(email);
+        if ((found?.user as SessionUser | undefined)?.status === "DISABLED") {
+          await settleAttempt(started.attempt, "void");
+          throw refuse("FORBIDDEN", "This account is disabled.");
+        }
+      }
+      attempts.set(ctx.context, started.attempt);
       const body = (ctx.body ?? {}) as Record<string, unknown>;
       // Normalised email; and no "trust this device", so two-factor is asked at every sign-in.
       return { context: { body: ctx.path === SIGN_IN ? { ...body, email } : { ...body, trustDevice: false } } };
     }),
     after: createAuthMiddleware(async (ctx) => {
-      if (!isLoginPath(ctx.path)) return;
-      const ip = clientIp(ctx.headers);
+      const attempt = attempts.get(ctx.context);
+      if (!attempt) return;
       const returned = ctx.context.returned;
       if (isAPIError(returned)) {
-        const email = resolvedEmail.has(ctx.context) ? resolvedEmail.get(ctx.context) : await loginEmail(ctx);
-        if (returned.statusCode === 401) await recordFailure(ip, email, ctx.headers?.get("user-agent") ?? undefined);
+        const wrongSecret = returned.statusCode === 401 || (returned.body as { code?: string } | undefined)?.code === "INVALID_PASSWORD";
+        await settleAttempt(attempt, wrongSecret ? "failed" : "void");
         return;
       }
-      const user = ctx.context.newSession?.user as { id: string; email: string; twoFactorEnabled?: boolean } | undefined;
-      if (!user) return;
+      if (ctx.path === ENABLE_TWO_FACTOR) return settleAttempt(attempt, "succeeded");
+      const user = ctx.context.newSession?.user as SessionUser | undefined;
       // With two-factor on, the password step is not a completed sign-in: the code step is.
       // (This hook runs before the two-factor plugin swaps the response for its challenge.)
-      if (ctx.path === SIGN_IN && user.twoFactorEnabled) return;
+      if (!user || (ctx.path === SIGN_IN && user.twoFactorEnabled)) return settleAttempt(attempt, "void");
       await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-      await clearFailures(ip, user.email);
+      await settleAttempt(attempt, "succeeded");
     }),
   },
 });

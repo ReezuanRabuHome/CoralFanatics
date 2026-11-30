@@ -2,10 +2,8 @@ import "server-only";
 import { headers as requestHeaders } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { auth } from "./auth";
+import { auth, MAX_SESSION_AGE_MS } from "./auth";
 import { can, DEFAULT_STAFF_TOGGLES, type Permission, type Role, type StaffToggles, type Subject } from "./permissions";
-
-export const MAX_SESSION_AGE_MS = 7 * 86_400_000;
 
 export type Actor = Subject & {
   email: string;

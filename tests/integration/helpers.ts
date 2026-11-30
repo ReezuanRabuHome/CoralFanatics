@@ -86,11 +86,13 @@ export function totp(secretBase32: string, at = Date.now()): string {
 }
 
 /** Signs in, enables two-factor through the real endpoints and returns the TOTP secret. */
-export async function enableTwoFactor(email: string): Promise<string> {
+export async function enableTwoFactorWithCodes(email: string): Promise<{ secret: string; backupCodes: string[] }> {
   const { cookie } = await signIn(email);
   const enabled = await call("/two-factor/enable", { body: { password: PASSWORD }, cookie });
   const secret = new URL(String(enabled.json?.totpURI)).searchParams.get("secret")!;
   const verified = await call("/two-factor/verify-totp", { body: { code: totp(secret) }, cookie: enabled.cookie });
   if (verified.status !== 200) throw new Error(`could not enable two-factor: ${JSON.stringify(verified.json)}`);
-  return secret;
+  return { secret, backupCodes: enabled.json?.backupCodes as string[] };
 }
+
+export const enableTwoFactor = async (email: string): Promise<string> => (await enableTwoFactorWithCodes(email)).secret;

@@ -2,11 +2,17 @@ import "server-only";
 import { prisma } from "@/lib/db";
 import { writeAudit } from "@/modules/audit/audit";
 
+export { clientIp } from "./client-ip";
+
 /**
  * Login limiter (Deliverable 9 §3), Postgres-backed so it survives restarts:
- * - 5 failures in 15 minutes for one IP + email pair blocks that pair;
- * - 20 failures in 15 minutes from one IP blocks that IP.
+ * - 5 attempts in 15 minutes for one IP + email pair;
+ * - 20 attempts in 15 minutes from one IP.
  * There is deliberately no account-wide lock, so nobody can lock the Owner out from elsewhere.
+ *
+ * Each attempt is recorded *before* the password or code is checked, then counted, so parallel
+ * requests can't all slip under the limit. Attempts that turn out not to count (success, a pending
+ * second factor, a refusal for another reason) are removed again; wrong passwords and codes stay.
  */
 export const WINDOW_MS = 15 * 60_000;
 export const PAIR_LIMIT = 5;
@@ -19,43 +25,53 @@ export function loginKeys(ip: string, email?: string | null): { pair?: string; i
   return { pair: e ? `pair:${ip}|${e}` : undefined, ip: `ip:${ip}` };
 }
 
-const recent = (key: string) => prisma.loginFailure.count({ where: { key, createdAt: { gte: new Date(Date.now() - WINDOW_MS) } } });
+const since = () => new Date(Date.now() - WINDOW_MS);
+const recent = (key: string) => prisma.loginFailure.count({ where: { key, createdAt: { gte: since() } } });
 
-export async function checkLogin(ip: string, email?: string | null): Promise<{ blocked: false } | { blocked: true; scope: "pair" | "ip" }> {
-  const k = loginKeys(ip, email);
-  if (k.pair && (await recent(k.pair)) >= PAIR_LIMIT) return { blocked: true, scope: "pair" };
-  if ((await recent(k.ip)) >= IP_LIMIT) return { blocked: true, scope: "ip" };
-  return { blocked: false };
+export type Attempt = { ip: string; email?: string; ids: string[] };
+
+/** One audit row per block and window, however many requests are refused. */
+async function auditBlock(scope: "pair" | "ip", ip: string, email: string | undefined, userAgent?: string) {
+  const entityId = scope === "pair" ? email! : ip;
+  const already = await prisma.auditLog.count({ where: { action: "auth.login_blocked", entityId, createdAt: { gte: since() } } });
+  if (already) return;
+  await writeAudit({
+    actorType: "SYSTEM",
+    action: "auth.login_blocked",
+    entityType: "login",
+    entityId,
+    after: { scope, minutes: WINDOW_MS / 60_000 },
+    ip,
+    userAgent,
+  });
 }
 
-export async function recordFailure(ip: string, email?: string | null, userAgent?: string): Promise<void> {
+export async function beginAttempt(
+  ip: string,
+  rawEmail?: string | null,
+  userAgent?: string,
+): Promise<{ blocked: true; scope: "pair" | "ip" } | { blocked: false; attempt: Attempt }> {
+  const email = normaliseEmail(rawEmail);
   const k = loginKeys(ip, email);
-  await prisma.loginFailure.createMany({ data: [k.ip, k.pair].filter(Boolean).map((key) => ({ key: key! })) });
-  const blocks: { scope: "pair" | "ip"; reached: boolean }[] = [
-    { scope: "pair", reached: !!k.pair && (await recent(k.pair)) === PAIR_LIMIT },
-    { scope: "ip", reached: (await recent(k.ip)) === IP_LIMIT },
-  ];
-  for (const b of blocks.filter((b) => b.reached)) {
-    await writeAudit({
-      actorType: "SYSTEM",
-      action: "auth.login_blocked",
-      entityType: "login",
-      entityId: b.scope === "pair" ? normaliseEmail(email)! : ip,
-      after: { scope: b.scope, minutes: WINDOW_MS / 60_000 },
-      ip,
-      userAgent,
-    });
+  const rows = await prisma.$transaction([k.ip, k.pair].filter((x): x is string => !!x).map((key) => prisma.loginFailure.create({ data: { key } })));
+  const ids = rows.map((r) => r.id);
+  const scope = k.pair && (await recent(k.pair)) > PAIR_LIMIT ? "pair" : (await recent(k.ip)) > IP_LIMIT ? "ip" : null;
+  if (scope) {
+    await prisma.loginFailure.deleteMany({ where: { id: { in: ids } } });
+    await auditBlock(scope, ip, email, userAgent);
+    return { blocked: true, scope };
   }
+  return { blocked: false, attempt: { ip, email, ids } };
 }
 
-/** After a successful sign-in: forget that pair's failures (the IP's count stays). */
-export async function clearFailures(ip: string, email?: string | null): Promise<void> {
-  const k = loginKeys(ip, email);
-  if (k.pair) await prisma.loginFailure.deleteMany({ where: { key: k.pair } });
-}
-
-/** Client IP as set by the reverse proxy (Caddy in production). */
-export function clientIp(headers?: Headers | null): string {
-  const forwarded = headers?.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || headers?.get("x-real-ip")?.trim() || "unknown";
+/**
+ * failed: a wrong password or code, stays counted.
+ * succeeded: a completed sign-in, clears that pair's attempts.
+ * void: doesn't count (second factor still to come, or refused for another reason).
+ */
+export async function settleAttempt(attempt: Attempt, outcome: "failed" | "succeeded" | "void"): Promise<void> {
+  if (outcome === "failed") return;
+  await prisma.loginFailure.deleteMany({ where: { id: { in: attempt.ids } } });
+  const pair = loginKeys(attempt.ip, attempt.email).pair;
+  if (outcome === "succeeded" && pair) await prisma.loginFailure.deleteMany({ where: { key: pair } });
 }

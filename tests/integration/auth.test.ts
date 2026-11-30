@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { getActor } from "@/modules/auth/session";
-import { call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp } from "./helpers";
+import { call, createUser, db, enableTwoFactor, headersFor, PASSWORD, resetData, signIn, totp } from "./helpers";
 
 beforeEach(() => resetData());
 afterAll(() => db.$disconnect());
@@ -78,19 +78,13 @@ describe("two-factor sign-in", () => {
 });
 
 describe("no self-promotion", () => {
-  test("a user can still change their own name (control)", async () => {
-    const u = await createUser({ email: "staff@example.test" });
-    const { cookie } = await signIn("staff@example.test");
-    expect((await call("/update-user", { body: { name: "New Name" }, cookie })).status).toBe(200);
-    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).name).toBe("New Name");
-  });
-
   const attempts: [string, unknown][] = [
     ["role", "OWNER"],
     ["status", "ACTIVE"],
     ["grantedPermissions", ["users.manage"]],
     ["twoFactorRequired", false],
     ["lastLoginAt", "2020-01-01T00:00:00Z"],
+    ["name", "Test Owner"],
   ];
   for (const [field, value] of attempts) {
     test(`user cannot set their own ${field} via update-user`, async () => {
@@ -98,10 +92,63 @@ describe("no self-promotion", () => {
       const { cookie } = await signIn("staff@example.test");
       const before = await db.user.findUniqueOrThrow({ where: { id: u.id } });
       const r = await call("/update-user", { body: { [field]: value }, cookie });
-      expect(r.status).toBe(400);
+      expect(r.status).not.toBe(200);
       expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toEqual(before);
     });
   }
+});
+
+describe("only the endpoints the admin uses are open", () => {
+  const closed = [
+    "/update-user",
+    "/change-password",
+    "/change-email",
+    "/delete-user",
+    "/verify-password",
+    "/request-password-reset",
+    "/reset-password",
+    "/two-factor/get-totp-uri",
+    "/two-factor/generate-backup-codes",
+    "/two-factor/disable",
+    "/two-factor/send-otp",
+    "/list-sessions",
+    "/revoke-sessions",
+  ];
+  test("unused Better Auth endpoints answer 404 even when signed in", async () => {
+    await createUser({ email: "staff@example.test" });
+    const { cookie } = await signIn("staff@example.test");
+    for (const path of closed) {
+      const r = await call(path, { body: { password: PASSWORD, currentPassword: PASSWORD, newPassword: "another-long-password-1" }, cookie });
+      expect([path, r.status]).toEqual([path, 404]);
+    }
+  });
+
+  test("the endpoints the admin uses still work", async () => {
+    await createUser({ email: "staff@example.test" });
+    const { cookie } = await signIn("staff@example.test");
+    expect((await call("/get-session", { cookie })).status).toBe(200);
+    expect((await call("/sign-out", { body: {}, cookie })).status).toBe(200);
+  });
+});
+
+describe("Better Auth endpoints honour our session rules", () => {
+  test("a disabled user's live session can't start two-factor setup", async () => {
+    const u = await createUser({ email: "staff@example.test" });
+    const { cookie } = await signIn("staff@example.test");
+    await db.user.update({ where: { id: u.id }, data: { status: "DISABLED" } });
+    const r = await call("/two-factor/enable", { body: { password: PASSWORD }, cookie });
+    expect(r.status).toBe(401);
+    expect(await db.twoFactor.count()).toBe(0);
+  });
+
+  test("a session older than 7 days can't start two-factor setup", async () => {
+    await createUser({ email: "staff@example.test" });
+    const { cookie } = await signIn("staff@example.test");
+    await db.session.updateMany({ data: { createdAt: new Date(Date.now() - 8 * 86_400_000), expiresAt: new Date(Date.now() + 3_600_000) } });
+    const r = await call("/two-factor/enable", { body: { password: PASSWORD }, cookie });
+    expect(r.status).toBe(401);
+    expect(await db.twoFactor.count()).toBe(0);
+  });
 });
 
 describe("sessions", () => {

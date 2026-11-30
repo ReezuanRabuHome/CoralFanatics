@@ -21,6 +21,7 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **Admin:** restyled to Deep sea (owner approved the screenshots in `docs/design/admin-rev4/`). Users & roles works; the other sections are prototype screens marked with the phase that builds them. Staff don't get revenue on the Overview at all.
    - **Checks:** unit tests (permission matrix, env, guards, motion helpers), integration tests on PostgreSQL, shopper journeys (41) and admin journeys, all in CI on every push (`.github/workflows/ci.yml`). The static export is retired on the work branch.
    - **To start locally:** `docker compose up -d`, `cp .env.example .env` (set the secret), `npm install`, `npm run db:migrate`, `npm run db:seed`, `npm run admin:create-owner -- --email …`, `npm run dev`.
+   - **Phase 7 checklist (before the site is public):** set `TRUSTED_IP_HEADER=cf-connecting-ip` and make the server accept traffic only from Cloudflare (or have Caddy set one header from `{client_ip}` with `trusted_proxies`), otherwise the login limits see the wrong IP; set a fresh 48-character `BETTER_AUTH_SECRET` (never the `.env.example` value); run `npm run admin:create-owner` once; confirm the security headers on the live site.
    - **Known:** `npm audit` reports a dev-only issue in the Prisma CLI's `effect` dependency (no fix without downgrading to Prisma 6); recheck on the next Prisma update.
 
 ## Domain, DNS and hosting state (check these first)

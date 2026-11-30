@@ -54,6 +54,17 @@ async function activeOwnerCount(tx: Tx): Promise<number> {
   return rows.length;
 }
 
+/**
+ * Open links must not outlive a change of role or access: revokes the person's own reset links and
+ * every invite or reset link they created (they may no longer be allowed to issue them).
+ */
+async function revokeLinksTouching(tx: Tx, userId: string, opts: { ownResets: boolean }) {
+  await tx.userToken.updateMany({
+    where: { usedAt: null, revokedAt: null, OR: [{ createdById: userId }, ...(opts.ownResets ? [{ userId, kind: "PASSWORD_RESET" as const }] : [])] },
+    data: { revokedAt: new Date() },
+  });
+}
+
 async function loadTarget(tx: Tx, userId: string) {
   return (await tx.user.findUnique({ where: { id: userId } })) ?? refuse("That user no longer exists.");
 }
@@ -98,6 +109,7 @@ export function changeRole(actor: Actor, input: unknown): Promise<Result> {
       if (target.role === role) return {};
       // Grants belong to the Developer role only, so any role change clears them.
       await tx.user.update({ where: { id: userId }, data: { role, grantedPermissions: [] } });
+      await revokeLinksTouching(tx, userId, { ownResets: true });
       await audit(tx, actor, "user.role_changed", "user", userId, { role: target.role }, { role });
       return {};
     });
@@ -113,7 +125,10 @@ export function setUserStatus(actor: Actor, input: unknown): Promise<Result> {
       allow(actor, status === "DISABLED" ? "disable" : "enable", target, { activeOwnerCount: owners });
       if (target.status === status) return {};
       await tx.user.update({ where: { id: userId }, data: { status } });
-      if (status === "DISABLED") await tx.session.deleteMany({ where: { userId } });
+      if (status === "DISABLED") {
+        await tx.session.deleteMany({ where: { userId } });
+        await revokeLinksTouching(tx, userId, { ownResets: true });
+      }
       await audit(tx, actor, status === "DISABLED" ? "user.disabled" : "user.enabled", "user", userId, { status: target.status }, { status });
       return {};
     });
@@ -180,6 +195,7 @@ export function setUsersGrant(actor: Actor, input: unknown): Promise<Result> {
       if (target.role !== "DEVELOPER") refuse("Only a Developer can be given user management.");
       const next = granted ? ["users.manage"] : [];
       await tx.user.update({ where: { id: userId }, data: { grantedPermissions: next } });
+      if (!granted) await revokeLinksTouching(tx, userId, { ownResets: false });
       await audit(tx, actor, "user.grant_changed", "user", userId, { grantedPermissions: target.grantedPermissions }, { grantedPermissions: next });
       return {};
     });

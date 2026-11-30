@@ -10,6 +10,11 @@ const schema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32, "must be at least 32 characters"),
   BETTER_AUTH_URL: z.url("must be a full URL such as http://localhost:3000"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  // The one header holding the visitor's IP, set by the proxy in front (e.g. cf-connecting-ip behind Cloudflare).
+  TRUSTED_IP_HEADER: z
+    .string()
+    .regex(/^[a-z0-9-]+$/, "must be a lower-case header name such as cf-connecting-ip")
+    .optional(),
 });
 
 export type Env = z.infer<typeof schema>;

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
-import { call, createUser, db, enableTwoFactor, resetData, signIn } from "./helpers";
+import { call, createUser, db, enableTwoFactor, enableTwoFactorWithCodes, PASSWORD, resetData, signIn } from "./helpers";
 
 const WRONG = "wrong-password-123";
 
@@ -74,5 +74,44 @@ describe("login limiter", () => {
     }
     expect(blocked).toBeGreaterThan(0);
     expect(await db.loginFailure.count({ where: { key: { contains: "owner@example.test" } } })).toBeGreaterThanOrEqual(5);
+  });
+
+  test("ten simultaneous wrong passwords: at most five reach the password check", async () => {
+    await createUser({ email: "a@example.test" });
+    const results = await Promise.all(Array.from({ length: 10 }, () => signIn("a@example.test", WRONG, "6.6.6.6")));
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(5);
+    expect(statuses.filter((s) => s === 429).length).toBeGreaterThanOrEqual(5);
+    // Across the burst and any later tries, no more than 5 wrong passwords are ever checked in the window.
+    let checked = statuses.filter((s) => s === 401).length;
+    for (let i = 0; i < 6; i++) if ((await signIn("a@example.test", WRONG, "6.6.6.6")).status === 401) checked++;
+    expect(checked).toBe(5);
+    expect((await signIn("a@example.test", undefined, "6.6.6.6")).status).toBe(429);
+  });
+
+  test("wrong passwords at two-factor setup are limited too", async () => {
+    await createUser({ email: "a@example.test" });
+    const { cookie } = await signIn("a@example.test", undefined, "7.7.7.7");
+    for (let i = 0; i < 5; i++) expect((await call("/two-factor/enable", { body: { password: WRONG }, cookie, ip: "7.7.7.7" })).status).not.toBe(200);
+    expect((await call("/two-factor/enable", { body: { password: PASSWORD }, cookie, ip: "7.7.7.7" })).status).toBe(429);
+  });
+
+  test("a backup code works once", async () => {
+    await createUser({ email: "owner@example.test", role: "OWNER" });
+    const { backupCodes } = await enableTwoFactorWithCodes("owner@example.test");
+    expect(backupCodes).toHaveLength(10);
+    const first = await signIn("owner@example.test", undefined, "8.8.8.8");
+    expect((await call("/two-factor/verify-backup-code", { body: { code: backupCodes[0] }, cookie: first.cookie, ip: "8.8.8.8" })).status).toBe(200);
+    const again = await signIn("owner@example.test", undefined, "8.8.8.8");
+    expect((await call("/two-factor/verify-backup-code", { body: { code: backupCodes[0] }, cookie: again.cookie, ip: "8.8.8.8" })).status).toBe(401);
+  });
+
+  test("a wrong backup code counts as a failed attempt", async () => {
+    await createUser({ email: "owner@example.test", role: "OWNER" });
+    await enableTwoFactor("owner@example.test");
+    await db.loginFailure.deleteMany();
+    const first = await signIn("owner@example.test", undefined, "9.9.9.9");
+    expect((await call("/two-factor/verify-backup-code", { body: { code: "XXXXX-XXXXX" }, cookie: first.cookie, ip: "9.9.9.9" })).status).toBe(401);
+    expect(await db.loginFailure.count({ where: { key: "pair:9.9.9.9|owner@example.test" } })).toBe(1);
   });
 });

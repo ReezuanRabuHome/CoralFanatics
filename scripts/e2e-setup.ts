@@ -1,6 +1,6 @@
 /**
  * Prepares the TEST database for the admin journeys: empties it, loads the TEST seed and creates
- * known test users. Refuses unless DATABASE_URL names a *_test database or E2E=1 is set (CI).
+ * known test users. Refuses unless DATABASE_URL names a database ending in _test, and in production.
  *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup
  *   npm run e2e:setup -- --print-audit   (latest 10 audit rows as JSON)
  *
@@ -12,6 +12,7 @@ import { auth } from "@/modules/auth/auth";
 import type { Role } from "@/modules/auth/permissions";
 import { seed } from "../prisma/seed";
 import { isMain } from "./cli-args";
+import { isTestDatabaseUrl } from "./test-db-guard";
 
 export const E2E_PASSWORD = "correct-horse-battery-1";
 const BASE = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
@@ -29,8 +30,8 @@ const USERS: { email: string; name: string; role: Role; twoFactor: boolean }[] =
 ];
 
 function assertTestDatabase() {
-  const url = process.env.DATABASE_URL ?? "";
-  if (!/_test(\?|$)/.test(url) && process.env.E2E !== "1") throw new Error("Refusing: DATABASE_URL must name a *_test database (or set E2E=1 in CI).");
+  if (process.env.NODE_ENV === "production") throw new Error("Refusing: never run e2e:setup with NODE_ENV=production.");
+  if (!isTestDatabaseUrl(process.env.DATABASE_URL)) throw new Error("Refusing: DATABASE_URL must name a database ending in _test.");
 }
 
 async function api(path: string, body: unknown, cookie = "") {

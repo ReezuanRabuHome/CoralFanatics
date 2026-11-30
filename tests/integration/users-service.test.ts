@@ -13,6 +13,7 @@ import {
   setUserStatus,
 } from "@/modules/users/service";
 import { createUser, db, enableTwoFactor, headersFor, resetData, signIn } from "./helpers";
+import { consumeResetLink } from "@/modules/users/tokens";
 
 type U = Awaited<ReturnType<typeof createUser>>;
 const actorOf = (u: U, extra: Partial<Actor> = {}): Actor => ({
@@ -168,6 +169,41 @@ describe("two-factor and resets", () => {
     expect(r.ok && r.url).toContain("/admin/reset/");
     const [row] = await audits("user.reset_link_created");
     expect(JSON.stringify(row)).not.toContain(r.ok ? r.url.split("/").pop()! : "x");
+  });
+});
+
+describe("open links don't outlive a change of role or access", () => {
+  const tokenOf = (url: string) => url.split("/").pop()!;
+
+  test("a reset link made before the target was promoted to Owner no longer works", async () => {
+    const r = await generateResetLink(grantedDev(), { userId: staff.id });
+    if (!r.ok) throw new Error(r.error);
+    expect((await changeRole(actorOf(owner), { userId: staff.id, role: "OWNER" })).ok).toBe(true);
+    await expect(consumeResetLink({ token: tokenOf(r.url), password: "a-takeover-password-1" })).rejects.toThrow("This link was revoked.");
+  });
+
+  test("disabling a user revokes their open reset links", async () => {
+    const r = await generateResetLink(actorOf(owner), { userId: staff.id });
+    if (!r.ok) throw new Error(r.error);
+    await setUserStatus(actorOf(owner), { userId: staff.id, status: "DISABLED" });
+    await expect(consumeResetLink({ token: tokenOf(r.url), password: "a-takeover-password-1" })).rejects.toThrow("This link was revoked.");
+  });
+
+  test("removing a developer's grant revokes the links and invites they made", async () => {
+    await db.user.update({ where: { id: dev.id }, data: { grantedPermissions: ["users.manage"] } });
+    const reset = await generateResetLink(grantedDev(), { userId: staff.id });
+    const invite = await inviteUser(grantedDev(), { email: "new@example.test", role: "STAFF" });
+    if (!reset.ok || !invite.ok) throw new Error("setup failed");
+    expect((await setUsersGrant(actorOf(owner), { userId: dev.id, granted: false })).ok).toBe(true);
+    await expect(consumeResetLink({ token: tokenOf(reset.url), password: "a-takeover-password-1" })).rejects.toThrow("This link was revoked.");
+    expect((await db.userToken.findFirstOrThrow({ where: { kind: "INVITE" } })).revokedAt).not.toBeNull();
+  });
+
+  test("demoting an owner revokes the invites they created", async () => {
+    const second = await createUser({ email: "owner2@example.test", role: "OWNER" });
+    expect((await inviteUser(actorOf(second), { email: "boss3@example.test", role: "OWNER" })).ok).toBe(true);
+    expect((await changeRole(actorOf(owner), { userId: second.id, role: "STAFF" })).ok).toBe(true);
+    expect((await db.userToken.findFirstOrThrow({ where: { email: "boss3@example.test" } })).revokedAt).not.toBeNull();
   });
 });
 
