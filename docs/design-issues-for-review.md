@@ -7,6 +7,23 @@ Collected while the developer was asleep (night of 30 Nov – 1 Dec 2026). Nothi
 1. **Taller filter headers.** The column headers on the Livestock table are a little taller now that their menu buttons meet the 44 px tap size (better on iPad, slightly less compact on desktop).
 2. **Category control.** The Livestock page has a "Category" button beside the search, plus a Category column filter in the table. Both do the same thing, and the button works in board view too.
 
+3. **Product editor: sizes are stacked blocks, not a table,** so they read the same on phone and iPad. The owner may prefer a compact table on desktop.
+4. **Representative photo on a new product.** It can only be ticked after the first save, when the photos get their IDs. The hint reads: "You can mark photos as representative after saving."
+5. **Price note for Staff.** On a published product, Staff without the price permission see "Ask the Owner to change prices." in place of "Add size", shown once.
+6. **Prototype pill on phones.** The global "Prototype · sample data" pill (bottom right) overlaps the end of the sticky bulk bar on the Products list on a phone. It ignores taps but hides part of "Clear selection". Should it move, or be hidden on admin pages that use real data?
+7. **Coral species in Products.** They appear in the Products list with type "Unique", and bulk publish and archive skip them with a note. Should corals be hidden from Products by default?
+8. **Overview low-stock line.** It says "N low-stock sizes" (counting Low and Out sizes) and links to the stock table filtered to Low and Out. The plan said "products"; the owner may prefer product counts.
+9. **Stock words.** Stock states read "In stock", "Low" and "Out", matching the filter chips, rather than "OK".
+10. **Phone history filters.** On a phone, the history's Filters panel has a Sort select with only "Newest first".
+11. **History on iPad portrait.** The table folds "By" under the type and the note under the reference to fit. The Excel file has every column.
+12. **Dialog close button.** Every dialog's close button grew from 32 px to 44 px, to meet the tap size.
+13. **Livestock category filter.** It now has "Corals" and "Marine life" as group rows, so everything moved one indent level. The owner may prefer the old flat list with a Marine life heading.
+14. **Species form categories.** Fish and Invertebrates options without an ID code show as disabled "(give it an ID code first)". The owner may prefer them hidden.
+15. **iPad stock table.** SKUs wrap mid-word ("ocellaris-clow / nfish-oc-m") and Adjust/History stack on two lines. Would a card layout on iPad portrait be better, or a sideways-scrolling table with a fixed first column?
+16. **Phone products list.** The table scrolls sideways inside its box, and the status tabs (Archived, All) run off the edge. It works, but should the phone list be cards like the stock table?
+17. **Phone Categories.** Sub-category counts wrap onto three lines ("1 / product") because the arrows and Rename sit beside them. Should the buttons go on their own row?
+18. **"New piece" heading.** The new-coral screen says "New piece" when the chosen species is a fish or invert. The page title and the header button still say "New coral".
+
 ## Storefront (Phase 4)
 
 1. **"Mushrooms" page becomes "Soft corals".** This follows the owner's 30 Nov decision that Mushrooms are a sub-category of Soft corals. The third coral page is now Soft corals at `/corals/soft-corals`, with a Mushrooms type filter. The old `/corals/mushrooms` address redirects there. Menu labels change accordingly.

@@ -51,7 +51,7 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **Overview** shows a low-stock line that links to the Low filter.
    - **Unique fish and inverts:** Fish and Invertebrates can take an ID code (FSH, INV) on the Categories page; a Marine life species then gets "New piece" like a coral, and a counted product can be switched to unique pieces.
    - **Checks:** `tests/e2e/products-journeys.cjs` (iPad and phone sizes) alongside the livestock, admin and consumer journeys.
-   - **Owner checkpoint:** screenshots and an iPad recording (receive a delivery, count a size) in `docs/design/phase3-part2/`; regenerate with `tests/e2e/phase3-part2-screenshots.cjs`. Open look-and-wording questions for the owner are in `.superpowers/sdd/2026-11-30-phase3-part2-counted-products/design-issues.md`.
+   - **Owner checkpoint:** screenshots and an iPad recording (receive a delivery, count a size) in `docs/design/phase3-part2/`; regenerate with `tests/e2e/phase3-part2-screenshots.cjs`. Open look-and-wording questions for the owner are in `docs/design-issues-for-review.md`.
 
 ## Domain, DNS and hosting state (check these first)
 Details: `docs/planning/domain-and-dns.md`.
