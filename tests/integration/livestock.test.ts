@@ -258,7 +258,7 @@ describe("statuses", () => {
 
   test("every status change writes one movement and one audit row", async () => {
     await db.auditLog.deleteMany();
-    await db.inventoryMovement.deleteMany();
+    await db.inventoryMovement.deleteMany({ where: { specimenId: { not: null } } });
     ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "unpublish" }));
     ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markUnavailable", reason: "HOLD" }));
     ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "makeAvailable" }));

@@ -57,7 +57,7 @@ export async function coralCategoryPath(tx: Tx, categoryId: string): Promise<str
   return cur && cur.slug === "corals" && names.length ? names.join(" › ") : null;
 }
 
-async function uniqueProductSlug(tx: Tx, base: string, exceptId?: string): Promise<string> {
+export async function uniqueProductSlug(tx: Tx, base: string, exceptId?: string): Promise<string> {
   for (let n = 1; ; n++) {
     const slug = n === 1 ? base : `${base}-${n}`;
     const clash = await tx.product.findFirst({ where: { slug, ...(exceptId ? { id: { not: exceptId } } : {}) } });
@@ -87,7 +87,7 @@ const canonical = (v: unknown): unknown =>
             .map(([k, x]) => [k, canonical(x)]),
         )
       : v;
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 const audit = (tx: Tx, actor: Actor, action: string, entityId: string, before?: unknown, after?: unknown) =>
   writeAudit({ actorUserId: actor.id, actorType: "USER", action, entityType: "species", entityId, before, after }, tx);

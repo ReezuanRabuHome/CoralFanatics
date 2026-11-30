@@ -5,7 +5,7 @@ import { Prisma, type MovementType } from "@/generated/prisma/client";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { mediaStorage } from "@/modules/media/storage";
-import { takeReadyUploads } from "@/modules/media/uploads";
+import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { takeSpecimenCode } from "./codes";
 import type { CoralQuery, CoralSortKey } from "./list-query";
@@ -16,7 +16,7 @@ import { nextStatus, type CoralAction, type SpecimenStatus, type UnavailableReas
  * people acting at once can't both succeed, and writes one InventoryMovement and one AuditLog row.
  */
 type Tx = Prisma.TransactionClient;
-export const MAX_PHOTOS = 8;
+export { MAX_PHOTOS };
 const TX = { maxWait: 15_000, timeout: 30_000 };
 const CHANGED = "This coral changed while you were working. Refresh and try again.";
 const NO_EDIT = "You don't have permission to edit the catalogue.";
@@ -63,26 +63,6 @@ async function codeForSpecies(tx: Tx, speciesId: string): Promise<{ species: { i
   const locked = (await tx.category.findUnique({ where: { id: cat.id } }))?.specimenCode;
   if (!locked) refuse("This species' category has no ID code yet.");
   return { species, code: locked! };
-}
-
-async function attachPhotos(tx: Tx, actor: Actor, specimenId: string, coralCode: string, speciesName: string, ids: string[], existing: number) {
-  if (existing + ids.length > MAX_PHOTOS) refuse("A coral can have at most 8 photos.");
-  const uploads = await takeReadyUploads(tx, actor.id, ids);
-  for (const [i, u] of uploads.entries()) {
-    await tx.productImage.create({
-      data: {
-        specimenId,
-        r2KeyBase: u.keyBase!,
-        width: u.width!,
-        height: u.height!,
-        dominantColour: u.dominantColour,
-        blurDataUrl: u.blurDataUrl,
-        altText: `${speciesName} ${coralCode}`,
-        sortOrder: existing + i,
-        isPrimary: existing === 0 && i === 0,
-      },
-    });
-  }
 }
 
 /** Takes the coral's row lock, so changes to one coral (its photos, status, details) happen one at a time. */
@@ -135,7 +115,7 @@ async function create(actor: Actor, input: unknown, auditAction: string, auditEx
         ...(d.publish ? { publishedAt: now, firstPublishedAt: now } : {}),
       },
     });
-    await attachPhotos(tx, actor, s.id, coralCode, species.name, d.uploadIds, 0);
+    await attachUploads(tx, actor, { specimenId: s.id }, d.uploadIds, 0, `${species.name} ${coralCode}`);
     await movement(tx, actor, s.id, "STATUS_CHANGE", null, status, { reason: "Created" });
     await audit(tx, actor, auditAction, coralCode, undefined, {
       species: species.name,
@@ -316,7 +296,7 @@ export function addCoralPhotos(actor: Actor, input: unknown): Promise<Result> {
     return prisma.$transaction(async (tx) => {
       const s = await loadCoralLocked(tx, d.code);
       if (!EDITABLE.includes(s.status)) refuse("This coral is sold or in a checkout and can't be edited.");
-      await attachPhotos(tx, actor, s.id, s.code, s.product.name, d.uploadIds, s._count.images);
+      await attachUploads(tx, actor, { specimenId: s.id }, d.uploadIds, s._count.images, `${s.product.name} ${s.code}`);
       await audit(tx, actor, "coral.photos_added", s.code, undefined, { added: d.uploadIds.length });
       return {};
     }, TX);
