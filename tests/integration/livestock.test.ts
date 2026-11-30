@@ -328,7 +328,7 @@ describe("drafts, duplicates and photos", () => {
 
 describe("reading", () => {
   test("the board lists corals by status with species, price and days listed", async () => {
-    const r = ok(await svc.listCorals(actorOf(staff), { status: "RESERVED" }));
+    const r = ok(await svc.listCorals(actorOf(staff), { status: ["RESERVED"] }));
     expect(r.corals.map((c) => [c.code, c.reservedBy]).sort()).toEqual([
       ["CF-LPS-0084", "CF-10044"],
       ["CF-SPS-0139", "CF-10043"],

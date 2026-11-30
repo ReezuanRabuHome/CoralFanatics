@@ -8,6 +8,7 @@ import { mediaStorage } from "@/modules/media/storage";
 import { takeReadyUploads } from "@/modules/media/uploads";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { takeSpecimenCode } from "./codes";
+import type { CoralQuery, CoralSortKey } from "./list-query";
 import { nextStatus, type CoralAction, type SpecimenStatus, type UnavailableReason } from "./transitions";
 
 /**
@@ -365,6 +366,11 @@ export type CoralListItem = {
   code: string;
   species: string;
   scientificName: string | null;
+  categoryId: string;
+  /** The coral category under Corals, e.g. "SPS". */
+  topCategory: string;
+  /** The path below the top category, e.g. "Acropora", or null when the species sits in the top category. */
+  subCategory: string | null;
   priceCents: number;
   status: SpecimenStatus;
   primaryImageKey: string | null;
@@ -372,45 +378,145 @@ export type CoralListItem = {
   daysListed: number | null;
   reservedBy: string | null;
   reservedUntil: Date | null;
+  soldAt: Date | null;
+  soldPriceCents: number | null;
+  soldChannel: "ONLINE" | "IN_STORE" | null;
 };
+
+export type CoralCategoryOption = { id: string; name: string; depth: 1 | 2 | 3; parentId: string | null };
+export type CoralFacets = { species: { id: string; name: string; count: number }[]; categories: CoralCategoryOption[] };
+type ListQuery = Omit<CoralQuery, "view">;
 
 const DAY = 86_400_000;
 
+/** The coral category tree (depth 1 = SPS, LPS, Soft corals), in tree order, with each category's path. */
+async function coralTree(): Promise<{ options: CoralCategoryOption[]; path: Map<string, string[]> }> {
+  const all = await prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
+  const root = all.find((c) => c.parentId === null && c.slug === "corals");
+  const options: CoralCategoryOption[] = [];
+  const path = new Map<string, string[]>();
+  const walk = (parentId: string, depth: number, trail: string[]) => {
+    for (const c of all.filter((k) => k.parentId === parentId)) {
+      const here = [...trail, c.name];
+      options.push({ id: c.id, name: c.name, depth: depth as 1 | 2 | 3, parentId: depth === 1 ? null : parentId });
+      path.set(c.id, here);
+      if (depth < 3) walk(c.id, depth + 1, here);
+    }
+  };
+  if (root) walk(root.id, 1, []);
+  return { options, path };
+}
+
+/** The ticked categories plus everything under them. Unknown ids simply match nothing. */
+async function withDescendants(ids: string[]): Promise<string[]> {
+  const out = new Set(ids);
+  let frontier = ids;
+  for (let level = 0; level < 3 && frontier.length; level++) {
+    frontier = (await prisma.category.findMany({ where: { parentId: { in: frontier } }, select: { id: true } })).map((c) => c.id).filter((id) => !out.has(id));
+    frontier.forEach((id) => out.add(id));
+  }
+  return [...out];
+}
+
+const between = <T>(r: { from?: T; to?: T } | undefined) =>
+  r ? { ...(r.from !== undefined ? { gte: r.from } : {}), ...(r.to !== undefined ? { lte: r.to } : {}) } : undefined;
+
+/** One Prisma filter for the list's query. `except` leaves one filter out (for tab counts and the species list). */
+export async function coralWhere(q: ListQuery, except?: "status" | "species"): Promise<Prisma.SpecimenWhereInput> {
+  const and: Prisma.SpecimenWhereInput[] = [];
+  const text = q.q?.trim();
+  if (text) and.push({ OR: [{ code: { contains: text, mode: "insensitive" } }, { product: { name: { contains: text, mode: "insensitive" } } }] });
+  if (q.status?.length && except !== "status") and.push({ status: { in: q.status } });
+  if (q.id) and.push({ code: { contains: q.id, mode: "insensitive" } });
+  if (q.categoryIds?.length) and.push({ product: { categoryId: { in: await withDescendants(q.categoryIds) } } });
+  if (q.speciesIds?.length && except !== "species") and.push({ productId: { in: q.speciesIds } });
+  if (q.price) and.push({ priceCents: between(q.price) });
+  if (q.paid) and.push({ soldPriceCents: between(q.paid) });
+  if (q.listed) and.push({ publishedAt: between(q.listed) });
+  if (q.sold) and.push({ soldAt: between(q.sold) });
+  if (q.days) {
+    // "Listed at least N days" means published on or before N days ago. Drafts have no days listed.
+    const now = Date.now();
+    const range = {
+      ...(q.days.from !== undefined ? { lte: new Date(now - q.days.from * DAY) } : {}),
+      ...(q.days.to !== undefined ? { gt: new Date(now - (q.days.to + 1) * DAY) } : {}),
+    };
+    and.push({ status: { not: "DRAFT" }, publishedAt: { not: null, ...range } });
+  }
+  return and.length ? { AND: and } : {};
+}
+
+/** The list's order: one sorted column (nulls last), ties broken by ID. Default: newest listed first. */
+export function coralOrderBy(sort: ListQuery["sort"]): Prisma.SpecimenOrderByWithRelationInput[] {
+  if (!sort) return [{ publishedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }, { code: "asc" }];
+  const d = sort.dir;
+  const flip = d === "asc" ? "desc" : "asc";
+  const by: Record<CoralSortKey, Prisma.SpecimenOrderByWithRelationInput> = {
+    id: { code: d },
+    category: { code: d },
+    species: { product: { name: d } },
+    price: { priceCents: d },
+    status: { status: d },
+    listed: { publishedAt: { sort: d, nulls: "last" } },
+    days: { publishedAt: { sort: flip, nulls: "last" } },
+    sold: { soldAt: { sort: d, nulls: "last" } },
+    paid: { soldPriceCents: { sort: d, nulls: "last" } },
+  };
+  return sort.key === "id" ? [by.id] : [by[sort.key], { code: "asc" }];
+}
+
 export function listCorals(
   actor: Actor,
-  input: { status?: SpecimenStatus; q?: string } = {},
-): Promise<Result<{ corals: CoralListItem[]; counts: Record<SpecimenStatus, number> }>> {
+  query: ListQuery = {},
+): Promise<Result<{ corals: CoralListItem[]; counts: Record<SpecimenStatus, number>; facets: CoralFacets }>> {
   return run(async () => {
     await requireCan(actor, "livestock.status", "You don't have permission to see livestock.");
-    const q = input.q?.trim();
-    const where: Prisma.SpecimenWhereInput = {
-      ...(input.status ? { status: input.status } : {}),
-      ...(q ? { OR: [{ code: { contains: q, mode: "insensitive" } }, { product: { name: { contains: q, mode: "insensitive" } } }] } : {}),
-    };
-    const [rows, grouped] = await Promise.all([
+    const [where, countWhere, speciesWhere, tree] = await Promise.all([
+      coralWhere(query),
+      coralWhere(query, "status"),
+      coralWhere(query, "species"),
+      coralTree(),
+    ]);
+    const [rows, grouped, bySpecies] = await Promise.all([
       prisma.specimen.findMany({
         where,
-        orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+        orderBy: coralOrderBy(query.sort),
         include: { product: true, reservedOrder: { select: { number: true } }, images: { where: { isPrimary: true }, take: 1 } },
       }),
-      prisma.specimen.groupBy({ by: ["status"], _count: true }),
+      prisma.specimen.groupBy({ by: ["status"], where: countWhere, _count: true }),
+      prisma.specimen.groupBy({ by: ["productId"], where: speciesWhere, _count: true }),
     ]);
     const counts = { DRAFT: 0, AVAILABLE: 0, RESERVED: 0, SOLD: 0, UNAVAILABLE: 0 } as Record<SpecimenStatus, number>;
     for (const g of grouped) counts[g.status] = g._count;
+    const species = await prisma.product.findMany({ where: { id: { in: bySpecies.map((g) => g.productId) } }, select: { id: true, name: true } });
+    const speciesCount = new Map(bySpecies.map((g) => [g.productId, g._count]));
     return {
       counts,
-      corals: rows.map((s) => ({
-        code: s.code,
-        species: s.product.name,
-        scientificName: s.product.scientificName,
-        priceCents: s.priceCents,
-        status: s.status,
-        primaryImageKey: s.images[0]?.r2KeyBase ?? null,
-        publishedAt: s.publishedAt,
-        daysListed: s.publishedAt && s.status !== "DRAFT" ? Math.floor((Date.now() - s.publishedAt.getTime()) / DAY) : null,
-        reservedBy: s.reservedOrder?.number ?? null,
-        reservedUntil: s.reservedUntil,
-      })),
+      facets: {
+        species: species.map((p) => ({ ...p, count: speciesCount.get(p.id) ?? 0 })).sort((a, b) => a.name.localeCompare(b.name)),
+        categories: tree.options,
+      },
+      corals: rows.map((s) => {
+        const path = tree.path.get(s.product.categoryId) ?? [];
+        return {
+          code: s.code,
+          species: s.product.name,
+          scientificName: s.product.scientificName,
+          categoryId: s.product.categoryId,
+          topCategory: path[0] ?? "",
+          subCategory: path.length > 1 ? path.slice(1).join(" › ") : null,
+          priceCents: s.priceCents,
+          status: s.status,
+          primaryImageKey: s.images[0]?.r2KeyBase ?? null,
+          publishedAt: s.publishedAt,
+          daysListed: s.publishedAt && s.status !== "DRAFT" ? Math.floor((Date.now() - s.publishedAt.getTime()) / DAY) : null,
+          reservedBy: s.reservedOrder?.number ?? null,
+          reservedUntil: s.reservedUntil,
+          soldAt: s.soldAt,
+          soldPriceCents: s.soldPriceCents,
+          soldChannel: s.soldChannel,
+        };
+      }),
     };
   });
 }

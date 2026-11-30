@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
+import { parseCoralQuery } from "@/modules/livestock/list-query";
 import { listCorals } from "@/modules/livestock/service";
 import type { SpecimenStatus } from "@/modules/livestock/transitions";
 
@@ -28,7 +29,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const status = TABS.find((t) => t.status === sp.status)?.status ?? (sp.status === "ALL" ? undefined : sp.status ? undefined : "AVAILABLE");
   const view = sp.view === "table" ? "table" : "board";
-  const r = await listCorals(actor, { status, q: sp.q });
+  const r = await listCorals(actor, { ...parseCoralQuery(sp), status: status ? [status] : undefined });
   if (!r.ok) throw new Error(r.error);
   const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
   const link = (p: { status?: SpecimenStatus | "ALL"; view?: string }) => {
