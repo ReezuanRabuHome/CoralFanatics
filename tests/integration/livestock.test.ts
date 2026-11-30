@@ -262,7 +262,7 @@ describe("statuses", () => {
     ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "unpublish" }));
     ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markUnavailable", reason: "HOLD" }));
     ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "makeAvailable" }));
-    expect(await db.inventoryMovement.count()).toBe(3);
+    expect(await db.inventoryMovement.count({ where: { specimenId: { not: null } } })).toBe(3);
     expect((await db.auditLog.findMany({ orderBy: { createdAt: "asc" } })).map((a) => a.action)).toEqual([
       "coral.unpublished",
       "coral.marked_unavailable",

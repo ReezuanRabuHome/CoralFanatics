@@ -132,6 +132,11 @@ const dataOf = (d: Fields, livestock: boolean) => ({
   specs: d.specs,
 });
 type Data = ReturnType<typeof dataOf>;
+/** Details are stored as {label, value}; the first seed stored [label, value] pairs. */
+const readSpecs = (v: unknown): { label: string; value: string }[] =>
+  (Array.isArray(v) ? v : []).map((x) =>
+    Array.isArray(x) ? { label: String(x[0] ?? ""), value: String(x[1] ?? "") } : (x as { label: string; value: string }),
+  );
 const toJson = (v: unknown) => (v === null ? Prisma.DbNull : (v as Prisma.InputJsonValue));
 
 async function takenSkus(tx: Tx): Promise<Set<string>> {
@@ -271,7 +276,8 @@ async function syncVariants(
   for (const { v, cur, index } of kept) {
     const item = cur.inventoryItem;
     const status = v.archived ? "ARCHIVED" : "ACTIVE";
-    const sku = v.sku ? normSku(v.sku) : cur.sku;
+    // Unchanged means exactly as stored: seeded or older SKUs may not be upper case.
+    const sku = v.sku && v.sku.trim() !== cur.sku ? normSku(v.sku) : cur.sku;
     const data = {
       ...(v.name !== cur.name ? { name: v.name } : {}),
       ...(sku !== cur.sku ? { sku } : {}),
@@ -332,13 +338,15 @@ export function updateProduct(actor: Actor, input: unknown): Promise<Result<{ no
         careProfile: (before.careProfile ?? null) as Data["careProfile"],
         descriptionJson: (before.descriptionJson ?? null) as Data["descriptionJson"],
         highlights: before.highlights,
-        specs: (before.specs ?? []) as Data["specs"],
+        specs: readSpecs(before.specs),
       };
       const changedKeys = (Object.keys(next) as (keyof Data)[]).filter((k) => !sameJson(prev[k], next[k]));
 
       // Find what would change first, so a price change can be refused before anything is written.
       const preview = await syncVariants(tx, actor, before, d.variants, true);
-      if (preview.priceChanged && before.firstPublishedAt) await requireCan(actor, "catalog.price", "Ask the Owner to change prices.");
+      // A new size carries a price too: once published, only someone who may change prices can add one.
+      if ((preview.priceChanged || preview.added.length) && before.firstPublishedAt)
+        await requireCan(actor, "catalog.price", "Ask the Owner to change prices.");
       const photosAdded = d.uploadIds.length;
       if (!changedKeys.length && !preview.added.length && !preview.changed.length && !preview.archived.length && !preview.deleted.length && !photosAdded) {
         return { notes: [] };
@@ -383,6 +391,13 @@ export function setInventoryModel(actor: Actor, input: unknown): Promise<Result>
       await lockProduct(tx, d.id);
       const p = (await tx.product.findUnique({ where: { id: d.id } })) ?? refuse("That product no longer exists.");
       if (p.inventoryModel === d.model) return {};
+      if (d.model === "SPECIMEN") {
+        // TODO(Task 9): also check the coded category once unique fish and inverts exist.
+        if (p.status === "PUBLISHED") refuse("Unpublish this product before changing its type.");
+        if (p.firstPublishedAt) await requireCan(actor, "catalog.publish", "You don't have permission to publish.");
+      } else if (p.firstPublishedAt) {
+        await requireCan(actor, "catalog.price", "Ask the Owner to change prices.");
+      }
       const stock = await tx.inventoryItem.aggregate({ where: { variant: { productId: p.id } }, _sum: { onHand: true } });
       const locked =
         (await tx.orderItem.count({ where: { productId: p.id } })) > 0 ||
@@ -530,7 +545,7 @@ export function getProduct(actor: Actor, id: string) {
         careProfile: (p.careProfile ?? null) as Data["careProfile"],
         description: ((p.descriptionJson as { text?: string } | null)?.text ?? "") as string,
         highlights: p.highlights,
-        specs: (p.specs ?? []) as { label: string; value: string }[],
+        specs: readSpecs(p.specs),
         publishedAt: p.publishedAt,
         firstPublishedAt: p.firstPublishedAt,
         updatedAt: p.updatedAt,

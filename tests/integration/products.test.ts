@@ -320,4 +320,79 @@ describe("products", () => {
     ok(await svc.setRepresentative(actorOf(owner), { imageId: fimg.id, on: false }));
     expect((await db.productImage.findUniqueOrThrow({ where: { id: fimg.id } })).isRepresentative).toBe(false);
   });
+
+  test("staff can't add a size to a published product", async () => {
+    const { id } = ok(await svc.createProduct(actorOf(owner), { ...base(), uploadIds: [await upload(owner)] }));
+    ok(await svc.publishProduct(actorOf(owner), { id }));
+    const input = await inputOf(staff, id);
+    expect(
+      fail(await svc.updateProduct(actorOf(staff), { ...input, variants: [...input.variants, { name: "Huge", priceCents: 9900, lowStockThreshold: 0 }] })),
+    ).toBe("Ask the Owner to change prices.");
+    ok(await svc.updateProduct(actorOf(owner), { ...input, variants: [...input.variants, { name: "Huge", priceCents: 9900, lowStockThreshold: 0 }] }));
+  });
+
+  test("staff can't replace a size to change its price", async () => {
+    const { id } = ok(
+      await svc.createProduct(actorOf(owner), {
+        ...base(),
+        uploadIds: [await upload(owner)],
+        variants: [...base().variants, { name: "Plain", priceCents: 500, lowStockThreshold: 0 }],
+      }),
+    );
+    ok(await svc.publishProduct(actorOf(owner), { id }));
+    const input = await inputOf(staff, id);
+    const [small, large, plain] = input.variants;
+    void plain;
+    expect(
+      fail(await svc.updateProduct(actorOf(staff), { ...input, variants: [small!, large!, { name: "Plain", priceCents: 1, lowStockThreshold: 0 }] })),
+    ).toBe("Ask the Owner to change prices.");
+    expect(await db.productVariant.count({ where: { productId: id } })).toBe(3);
+  });
+
+  test("staff can't switch a published product back to counted with new prices", async () => {
+    const { id } = ok(
+      await svc.createProduct(actorOf(owner), {
+        ...base(),
+        uploadIds: [await upload(owner)],
+        variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }],
+      }),
+    );
+    ok(await svc.publishProduct(actorOf(owner), { id }));
+    ok(await svc.unpublishProduct(actorOf(owner), { id }));
+    ok(await svc.setInventoryModel(actorOf(owner), { id, model: "SPECIMEN" }));
+    expect(fail(await svc.setInventoryModel(actorOf(staff), { id, model: "QUANTITY", variants: [{ name: "Two", priceCents: 1, lowStockThreshold: 0 }] }))).toBe(
+      "Ask the Owner to change prices.",
+    );
+    expect((await db.product.findUniqueOrThrow({ where: { id } })).inventoryModel).toBe("SPECIMEN");
+  });
+
+  test("a published product can't switch to unique until unpublished", async () => {
+    const { id } = ok(
+      await svc.createProduct(actorOf(owner), {
+        ...base(),
+        uploadIds: [await upload(owner)],
+        variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }],
+      }),
+    );
+    ok(await svc.publishProduct(actorOf(owner), { id }));
+    expect(fail(await svc.setInventoryModel(actorOf(owner), { id, model: "SPECIMEN" }))).toBe("Unpublish this product before changing its type.");
+    ok(await svc.unpublishProduct(actorOf(owner), { id }));
+    // Was published once, so changing the type also needs publishing rights.
+    await db.setting.upsert({
+      where: { key: "staffPermissions" },
+      update: { value: { publish: false } },
+      create: { key: "staffPermissions", value: { publish: false } },
+    });
+    expect(fail(await svc.setInventoryModel(actorOf(staff), { id, model: "SPECIMEN" }))).toBe("You don't have permission to publish.");
+    ok(await svc.setInventoryModel(actorOf(owner), { id, model: "SPECIMEN" }));
+  });
+
+  test("saving a seeded product unchanged writes nothing", async () => {
+    const line = await db.orderItem.findFirstOrThrow({ where: { variantId: { not: null } } });
+    const audit0 = await db.auditLog.count();
+    const skus = (await db.productVariant.findMany({ where: { productId: line.productId }, orderBy: { sku: "asc" } })).map((v) => v.sku);
+    ok(await svc.updateProduct(actorOf(staff), await inputOf(staff, line.productId)));
+    expect(await db.auditLog.count()).toBe(audit0);
+    expect((await db.productVariant.findMany({ where: { productId: line.productId }, orderBy: { sku: "asc" } })).map((v) => v.sku)).toEqual(skus);
+  });
 });
