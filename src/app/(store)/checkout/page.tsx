@@ -6,7 +6,7 @@
  * request and webhook confirmation (Deliverables 7–9).
  */
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Lock, Store, Truck } from "lucide-react";
 import { HoldPanel } from "@/components/store/HoldPanel";
@@ -47,9 +47,12 @@ export default function CheckoutPage() {
   const [agreed, setAgreed] = useState(false);
   const [pending, setPending] = useState<{ order: SavedOrder; speed: number } | null>(null);
   useEffect(() => setDays(nextDays(6)), []);
+  const payButton = useRef<HTMLButtonElement>(null);
   const cancelHold = useCallback(() => {
     setPending(null);
     setPaying(false);
+    // Return keyboard focus to where the shopper was: the Pay button.
+    requestAnimationFrame(() => payButton.current?.focus());
   }, []);
 
   const deliveryCents = method === "DELIVERY" ? fulfilment.deliveryFeeCents : 0;
@@ -284,7 +287,7 @@ export default function CheckoutPage() {
                 </div>
               </dl>
               <p className="t-small mt-2 text-fg-2">{policies.priceNote}</p>
-              <button type="submit" className="btn btn-primary btn-lg mt-8 w-full" disabled={paying} aria-live="polite">
+              <button ref={payButton} type="submit" className="btn btn-primary btn-lg mt-8 w-full" disabled={paying} aria-live="polite">
                 {paying ? (
                   <>
                     <Loader2 className="size-4 animate-spin" /> Opening HitPay…

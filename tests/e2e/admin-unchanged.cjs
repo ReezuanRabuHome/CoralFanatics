@@ -8,7 +8,7 @@
 const { chromium } = require("playwright");
 const REF = process.env.REF_URL || "http://localhost:3001";
 const CUR = process.env.BASE_URL || "http://localhost:3000";
-const pages = ["/admin", "/admin/livestock", "/admin/orders"];
+const pages = ["/admin", "/admin/livestock", "/admin/orders", "/admin/orders/CF-10042", "/admin/products"];
 (async () => {
   const browser = await chromium.launch();
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" })).newPage();
@@ -19,7 +19,7 @@ const pages = ["/admin", "/admin/livestock", "/admin/orders"];
       await page.goto(base + p, { waitUntil: "load" });
       await page.addStyleTag({ content: "[data-prototype-marker], body > div.pointer-events-none.fixed { visibility: hidden !important; }" });
       await page.waitForTimeout(800);
-      shots.push(await page.screenshot({ fullPage: false }));
+      shots.push(await page.screenshot({ fullPage: true }));
     }
     const diff = await page.evaluate(async ([a, b]) => {
       const load = (b64) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = "data:image/png;base64," + b64; });

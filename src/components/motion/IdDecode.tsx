@@ -8,15 +8,18 @@ const DURATION_MS = 520;
 /**
  * A specimen ID that "decodes" into place when its card is pointed at or focused
  * (part of motion 3). Mono type keeps the width fixed, so nothing shifts.
+ * Only the visible copy scrambles; screen readers always get the real code.
  * Under reduced motion it never scrambles.
  */
 export function IdDecode({ code, className = "" }: { code: string; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const visible = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const el = ref.current;
+    const text = visible.current;
     const trigger = el?.closest("a") ?? el;
-    if (!el || !trigger) return;
+    if (!el || !text || !trigger) return;
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
 
@@ -27,7 +30,7 @@ export function IdDecode({ code, className = "" }: { code: string; className?: s
       el.dataset.decoding = "true";
       const tick = (now: number) => {
         const progress = (now - start) / DURATION_MS;
-        el.textContent = scrambleFrame(code, progress, Math.random);
+        text.textContent = scrambleFrame(code, progress, Math.random);
         if (progress < 1) {
           frame = requestAnimationFrame(tick);
         } else {
@@ -43,14 +46,17 @@ export function IdDecode({ code, className = "" }: { code: string; className?: s
       trigger.removeEventListener("mouseenter", run);
       trigger.removeEventListener("focus", run);
       cancelAnimationFrame(frame);
-      el.textContent = code;
+      text.textContent = code;
       delete el.dataset.decoding;
     };
   }, [code]);
 
   return (
     <span ref={ref} className={`t-id ${className}`} data-specimen-id data-code={code}>
-      {code}
+      <span ref={visible} aria-hidden="true">
+        {code}
+      </span>
+      <span className="sr-only">{code}</span>
     </span>
   );
 }

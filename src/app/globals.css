@@ -950,9 +950,6 @@ html {
 .torch[data-live="true"] .torch-ring {
   display: block;
 }
-.torch .t-section {
-  text-shadow: 0 2px 24px rgb(5 4 15 / 0.9);
-}
 
 /* Current rail (motion 7, CurrentRail.tsx). */
 .rail-viewport {
@@ -966,15 +963,25 @@ html {
     animation: rail-drift 50s linear infinite;
   }
   [data-rail]:hover .rail-track,
-  [data-rail]:focus-within .rail-track,
   [data-rail][data-paused="true"] .rail-track {
     animation-play-state: paused;
   }
+  /* Drift by exactly one set (the track holds --copies equal sets, 16px apart). */
   @keyframes rail-drift {
     to {
-      transform: translateX(calc(-50% - 8px));
+      transform: translateX(calc((-100% - 16px) / var(--copies, 2)));
     }
   }
+}
+/* Keyboard focus inside: a plain scrollable row, so the focused card is always on screen. */
+[data-rail]:focus-within .rail-viewport {
+  overflow-x: auto;
+}
+[data-rail]:focus-within .rail-track {
+  animation: none;
+}
+[data-rail]:focus-within .rail-dup {
+  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .rail-viewport {

@@ -30,6 +30,8 @@ export function HoldPanel({
 }) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const startAgain = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLSpanElement>(null);
   const warnBar = useRef<HTMLSpanElement>(null);
   const [label, setLabel] = useState("15:00");
@@ -58,17 +60,44 @@ export function HoldPanel({
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancel.current();
+    // Modal behaviour: Escape cancels, Tab stays inside the dialog, the page behind does not scroll.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        cancel.current();
+        return;
+      }
+      if (e.key !== "Tab" || !dialog.current) return;
+      const focusable = Array.from(dialog.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])"));
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === heading.current || !dialog.current.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !dialog.current.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
+    const overflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onKey);
+      document.documentElement.style.overflow = overflow;
     };
   }, [speed]);
 
+  // When the hold ends, the focused pay button disappears: move focus to "Start again".
+  useEffect(() => {
+    if (expired) startAgain.current?.focus();
+  }, [expired]);
+
   return (
     <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="surface-reading max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-2xl bg-surface-2 p-6 text-fg shadow-2xl sm:rounded-2xl md:p-8" data-surface="reading">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} className="surface-reading max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-2xl bg-surface-2 p-6 text-fg shadow-2xl sm:rounded-2xl md:p-8" data-surface="reading">
         <p className="eyebrow">Prototype: stands in for the HitPay payment page</p>
         <h2 id={titleId} ref={heading} tabIndex={-1} className="t-title mt-3 text-[26px] outline-none">
           Held for you while you pay
@@ -119,7 +148,7 @@ export function HoldPanel({
 
         <div className="mt-6 flex flex-col gap-3">
           {expired ? (
-            <button type="button" className="btn btn-primary btn-lg w-full" onClick={onCancel}>
+            <button ref={startAgain} type="button" className="btn btn-primary btn-lg w-full" onClick={onCancel}>
               Start again
             </button>
           ) : (

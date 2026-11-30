@@ -310,7 +310,18 @@ function expect(cond, msg) {
     await d.waitForTimeout(120);
     expect((await id.getAttribute("data-decoding")) === "true", "decode did not start");
     await d.waitForTimeout(800);
-    expect((await id.innerText()).trim() === code && !(await id.getAttribute("data-decoding")), "did not settle on the code");
+    expect((await id.locator("[aria-hidden=true]").innerText()).trim() === code && !(await id.getAttribute("data-decoding")), "did not settle on the code");
+  });
+
+  await check("Card's accessible name keeps the real specimen ID while it decodes", async () => {
+    await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    const card = d.locator("main a.card").filter({ has: d.locator("[data-specimen-id]") }).first();
+    const code = await card.locator("[data-specimen-id]").getAttribute("data-code");
+    await card.focus();
+    await d.waitForTimeout(80);
+    // Read the ID element's own accessible text (the photo's alt text also contains the code).
+    const snap = await card.locator("[data-specimen-id]").ariaSnapshot();
+    expect(snap.includes(code), `accessible text of the ID changed during decode: ${snap}`);
   });
 
   await check("Our Story torch follows the pointer", async () => {
@@ -322,6 +333,65 @@ function expect(cond, msg) {
     await d.waitForTimeout(700);
     const x = parseFloat(await t.evaluate((el) => el.style.getPropertyValue("--x")));
     expect(x < 35, `torch did not follow (x=${x}%)`);
+  });
+
+  await check("Keyboard focus in the rail stays on screen (desktop)", async () => {
+    await d.goto(BASE + "/", { waitUntil: "load" });
+    await d.locator("[data-rail]").scrollIntoViewIfNeeded();
+    await d.waitForTimeout(3000); // let the rail drift so the first cards are off to the left
+    await d.locator("[data-rail] a.link").focus(); // "All new arrivals", just before the cards
+    for (let i = 0; i < 3; i++) {
+      await d.keyboard.press("Tab");
+      await d.waitForTimeout(150);
+      const r = await d.evaluate(() => document.activeElement.getBoundingClientRect().toJSON());
+      expect(r.left >= 0 && r.right <= 1280, `focused card ${i + 1} is off screen (x=${Math.round(r.left)})`);
+    }
+  });
+
+  await check("Rail never shows an empty strip on a wide screen", async () => {
+    const w = await (await browser.newContext({ viewport: { width: 2560, height: 1000 } })).newPage();
+    await w.goto(BASE + "/", { waitUntil: "load" });
+    await w.locator("[data-rail]").scrollIntoViewIfNeeded();
+    await w.waitForTimeout(500);
+    // Jump to the end of the loop, where the track is furthest left.
+    const right = await w.locator("[data-rail-track]").evaluate((el) => {
+      el.style.animationDelay = "-49.5s";
+      return el.getBoundingClientRect().right;
+    });
+    expect(right >= 2560, `rail track ends at x=${Math.round(right)} on a 2560 px screen`);
+    await w.close();
+  });
+
+  await check("Hold dialog keeps keyboard focus and returns it to Pay on cancel", async () => {
+    await d.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await d.getByRole("button", { name: "Add to bag" }).first().click();
+    await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
+    await d.waitForURL(/\/checkout\/?$/);
+    await d.fill("#email", "focus@example.com");
+    await d.fill("#name", "Kim Tan");
+    await d.fill("#phone", "91234567");
+    const agree = d.locator("input[type=checkbox][required]");
+    if (await agree.count()) await agree.check();
+    await d.getByRole("button", { name: /^Pay/ }).click();
+    const dialog = d.getByRole("dialog", { name: "Held for you while you pay" });
+    for (let i = 0; i < 8; i++) {
+      await d.keyboard.press("Tab");
+      expect(await dialog.evaluate((el) => el.contains(document.activeElement)), `focus left the dialog after ${i + 1} Tabs`);
+    }
+    await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await d.waitForTimeout(200);
+    expect(/^Pay/.test(await d.evaluate(() => document.activeElement?.textContent?.trim() ?? "")), "focus did not return to Pay");
+  });
+
+  await check("Dive torch text sits on a solid panel", async () => {
+    await d.goto(BASE + "/our-story", { waitUntil: "load" });
+    const bg = await d.locator("[data-torch] [data-torch-text]").evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(!/rgba\(.*, 0\)|transparent/.test(bg) && !/\/ 0\)/.test(bg), `torch text has no backing (${bg})`);
+  });
+
+  await check("Footer logo is a link home", async () => {
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    expect((await d.locator("footer a[href='/'][data-logo-bubbles]").count()) === 1, "footer logo is not a link to /");
   });
 
   await check("No JavaScript errors during the journeys", async () => {

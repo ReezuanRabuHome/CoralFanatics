@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/brand/Badge";
 import { useReducedMotion } from "@/lib/motion";
@@ -7,8 +8,8 @@ import { useReducedMotion } from "@/lib/motion";
 const PLAY_MS = 2400;
 
 /**
- * The circular logo, releasing a few bubbles when pointed at, focused or tapped
- * (motion 8, "Logo bubbles"). Used in the footer and on the 404 page.
+ * The circular logo, linking home and releasing a few bubbles when pointed at,
+ * focused or tapped (motion 8, "Logo bubbles"). Used in the footer and on the 404 page.
  * Under reduced motion nothing plays.
  */
 export function LogoBubbles({ size }: { size: number }) {
@@ -30,14 +31,14 @@ export function LogoBubbles({ size }: { size: number }) {
   };
 
   return (
-    <button
-      type="button"
+    <Link
+      href="/"
       data-logo-bubbles
       data-playing={playing ? "true" : "false"}
-      aria-label="Coral Fanatics logo"
+      aria-label="Coral Fanatics home"
       onMouseEnter={play}
       onFocus={play}
-      onClick={play}
+      onTouchStart={play}
       className="logo-bubbles relative inline-block shrink-0 rounded-full"
       style={{ width: size, "--rise": `${size}px` } as React.CSSProperties}
     >
@@ -48,6 +49,6 @@ export function LogoBubbles({ size }: { size: number }) {
         <i />
         <i />
       </span>
-    </button>
+    </Link>
   );
 }

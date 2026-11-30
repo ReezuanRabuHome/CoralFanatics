@@ -75,7 +75,8 @@ export function DiveTorch({ src, alt, title, caption }: { src: string; alt: stri
       </div>
       <span aria-hidden className="torch-ring" />
       <div className="container-wide pointer-events-none relative flex min-h-[70dvh] items-end py-12 md:min-h-[78dvh]">
-        <div className="max-w-[640px]">
+        {/* A solid panel, not a tint over the photo: the text stays readable wherever the torch is. */}
+        <div data-torch-text className="max-w-[640px] rounded-[10px] border border-line bg-surface p-6 md:p-8">
           <h2 className="t-section">{title}</h2>
           <p className="eyebrow mt-4">{caption}</p>
         </div>
