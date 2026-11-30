@@ -71,3 +71,19 @@ export function useScrollProgress(ref: RefObject<HTMLElement | null>, mode: "pin
     };
   }, [ref, mode, enabled]);
 }
+
+/** True while the element is on screen (used to pause loops that run off screen). */
+export function useInView(ref: RefObject<HTMLElement | null>, threshold = 0.1): boolean {
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !("IntersectionObserver" in window)) {
+      setInView(true);
+      return;
+    }
+    const io = new IntersectionObserver(([e]) => setInView(!!e?.isIntersecting), { threshold });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [ref, threshold]);
+  return inView;
+}

@@ -26,11 +26,11 @@ function NewLabel() {
 
 const titleClass = "font-heading font-wide text-[16px] leading-snug font-bold tracking-[-0.005em]";
 
-export function SpecimenCard({ s, className = "" }: { s: Specimen; className?: string }) {
+export function SpecimenCard({ s, className = "", tabIndex }: { s: Specimen; className?: string; tabIndex?: number }) {
   const sold = s.status === "SOLD";
   const note = s.status === "RESERVED" ? "Reserved in checkout" : sold ? "Sold" : null;
   return (
-    <Link href={specimenHref(s)} className={`card fluoro group block ${className}`}>
+    <Link href={specimenHref(s)} tabIndex={tabIndex} className={`card fluoro group block ${className}`}>
       <span aria-hidden className="fluoro-glow" />
       <div className="fluoro-body">
         <div className={`overflow-hidden ${sold ? "opacity-50" : ""}`}>

@@ -36,7 +36,7 @@ function expect(cond, msg) {
 
   await check("Homepage loads with hero headline", async () => {
     await m.goto(BASE + "/", { waitUntil: "load" });
-    expect(await m.getByRole("heading", { name: "A world beneath the surface." }).isVisible(), "hero headline missing");
+    expect(await m.getByRole("heading", { level: 1, name: "Lime Acropora" }).isVisible(), "hero headline missing");
   });
 
   await check("Mobile menu opens, shows links and closes on navigation", async () => {
@@ -138,16 +138,38 @@ function expect(cond, msg) {
     expect(await d.getByText("Lime Acropora").first().isVisible(), "specimen ID search failed");
   });
 
-  await check("Homepage gallery slides sideways as you scroll (desktop)", async () => {
+  await check("Just landed rail drifts, and pauses on hover (desktop)", async () => {
     await d.goto(BASE + "/", { waitUntil: "load" });
-    const gallery = d.locator("section.gallery");
-    await gallery.scrollIntoViewIfNeeded();
-    const box = await gallery.boundingBox();
-    const startX = await d.locator(".gallery-track").evaluate((el) => el.getBoundingClientRect().left);
-    await d.mouse.wheel(0, Math.min(1200, box.height / 2));
-    await d.waitForTimeout(600);
-    const endX = await d.locator(".gallery-track").evaluate((el) => el.getBoundingClientRect().left);
-    expect(endX < startX - 50, `track did not move (${startX} → ${endX})`);
+    const track = d.locator("[data-rail-track]");
+    await d.locator("[data-rail]").scrollIntoViewIfNeeded();
+    const x = () => track.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
+    const a = await x();
+    await d.waitForTimeout(1200);
+    const b = await x();
+    expect(b < a, `rail did not drift (${a} → ${b})`);
+    await d.locator("[data-rail]").hover();
+    const c = await x();
+    await d.waitForTimeout(800);
+    expect(Math.abs((await x()) - c) < 1, "rail did not pause on hover");
+    expect((await d.locator("[data-rail-track] [aria-hidden=true] a, [data-rail-track] a[tabindex='-1']").count()) > 0, "duplicates not hidden");
+  });
+
+  await check("Reduced motion: hero is shown at once and the rail is a plain row", async () => {
+    const r = await (await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } })).newPage();
+    watch(r);
+    await r.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+    const h1 = r.getByRole("heading", { level: 1 });
+    expect((await h1.evaluate((el) => getComputedStyle(el.querySelector(".line > span")).transform)) === "none", "hero still animating");
+    expect((await r.locator("[data-rail-track]").evaluate((el) => getComputedStyle(el).animationName)) === "none", "rail animates");
+    await r.close();
+  });
+
+  await check("Without JavaScript the hero text is visible", async () => {
+    const n = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
+    await n.goto(BASE + "/", { waitUntil: "load" });
+    await n.waitForTimeout(2600);
+    expect(await n.getByRole("heading", { level: 1, name: "Lime Acropora" }).isVisible(), "hero hidden without JS");
+    await n.close();
   });
 
   await check("Shelf arrows scroll on product pages", async () => {
