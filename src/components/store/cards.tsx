@@ -1,37 +1,50 @@
 import Link from "next/link";
-import { PhotoPlaceholder } from "@/components/PhotoPlaceholder";
 import { Photo } from "@/components/Photo";
+import { IdDecode } from "@/components/motion/IdDecode";
 import { fromPrice, productHref, specimenHref, totalStock, type Product, type Specimen } from "@/data/sample";
 import { formatPriceShort } from "@/lib/money";
 
 /**
  * Store cards: photo first, three lines of text, nothing else.
  * Availability is only mentioned when it changes what the customer can do.
+ * The "fluoro" treatment (motion 3) adds a glow behind the card on hover/focus;
+ * the glow is a sibling of the card body so it can sit outside the card's edges.
  */
 
 function Availability({ text }: { text: string | null }) {
-  return text ? <p className="t-small mt-1 text-ink-2">{text}</p> : null;
+  return text ? <p className="t-small mt-1 text-fg-2">{text}</p> : null;
 }
+
+function NewLabel() {
+  return (
+    <p className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-fg">
+      <span aria-hidden className="size-1.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
+      New
+    </p>
+  );
+}
+
+const titleClass = "font-heading font-wide text-[16px] leading-snug font-bold tracking-[-0.005em]";
 
 export function SpecimenCard({ s, className = "" }: { s: Specimen; className?: string }) {
   const sold = s.status === "SOLD";
   const note = s.status === "RESERVED" ? "Reserved in checkout" : sold ? "Sold" : null;
   return (
-    <Link href={specimenHref(s)} className={`card group block overflow-hidden ${className}`}>
-      <div className={`overflow-hidden ${sold ? "opacity-50" : ""}`}>
-        <Photo
-          src={s.photo}
-          alt={`${s.species}, specimen ${s.code}`}
-          sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
-          imgClassName="transition-transform duration-700 ease-[var(--ease-reef-slow)] group-hover:scale-[1.03]"
-        />
-      </div>
-      <div className="px-5 pt-4 pb-5">
-        {s.listedDaysAgo <= 1 && !sold && <p className="mb-1 text-[12px] font-medium text-coral-ink">New</p>}
-        <h3 className="text-[17px] leading-snug font-semibold tracking-[-0.02em]">{s.species}</h3>
-        <p className="t-id mt-0.5 text-ink-2">{s.code}</p>
-        <p className="tabular mt-3 text-[17px]">{formatPriceShort(s.priceCents)}</p>
-        <Availability text={note} />
+    <Link href={specimenHref(s)} className={`card fluoro group block ${className}`}>
+      <span aria-hidden className="fluoro-glow" />
+      <div className="fluoro-body">
+        <div className={`overflow-hidden ${sold ? "opacity-50" : ""}`}>
+          <Photo src={s.photo} alt={`${s.species}, specimen ${s.code}`} sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw" imgClassName="fluoro-photo" />
+        </div>
+        <div className="px-4 pt-4 pb-5">
+          {s.listedDaysAgo <= 1 && !sold && <NewLabel />}
+          <h3 className={titleClass}>{s.species}</h3>
+          <p className="mt-1 text-fg-2">
+            <IdDecode code={s.code} />
+          </p>
+          <p className="tabular mt-3 text-[17px]">{formatPriceShort(s.priceCents)}</p>
+          <Availability text={note} />
+        </div>
       </div>
     </Link>
   );
@@ -42,22 +55,30 @@ export function ProductCard({ p, className = "" }: { p: Product; className?: str
   const multi = p.variants.length > 1;
   const note = stock <= 0 ? "Sold out" : stock <= p.lowStockThreshold ? `Only ${stock} left` : null;
   return (
-    <Link href={productHref(p)} className={`card group block overflow-hidden ${className}`}>
-      <div className="overflow-hidden">
-        <Photo
-          src={p.photo}
-          alt={p.isLivestock ? `${p.name}, representative photo` : `${p.brand ? p.brand + " " : ""}${p.name}`}
-          tone={p.isLivestock ? "specimen" : "white"}
-          sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
-          imgClassName={`transition-transform duration-700 ease-[var(--ease-reef-slow)] group-hover:scale-[1.03] ${p.isLivestock ? "" : "!object-contain bg-white"}`}
-        />
-      </div>
-      <div className="px-5 pt-4 pb-5">
-        {p.brand && <p className="mb-1 text-[12px] text-ink-2">{p.brand}</p>}
-        <h3 className="text-[17px] leading-snug font-semibold tracking-[-0.02em]">{p.name}</h3>
-        {p.scientificName && <p className="t-small mt-0.5 text-ink-2 italic">{p.scientificName}</p>}
-        <p className="tabular mt-3 text-[17px]">{multi ? "From " : ""}{formatPriceShort(fromPrice(p))}</p>
-        <Availability text={note} />
+    <Link href={productHref(p)} className={`card fluoro group block ${className}`}>
+      <span aria-hidden className="fluoro-glow" />
+      <div className="fluoro-body">
+        {/* Dry-goods photos are white-background product shots: they sit on a white panel, untouched. */}
+        <div className={`overflow-hidden ${p.isLivestock ? "" : "bg-white p-4"}`}>
+          <Photo
+            src={p.photo}
+            alt={p.isLivestock ? `${p.name}, representative photo` : `${p.brand ? p.brand + " " : ""}${p.name}`}
+            tone={p.isLivestock ? "specimen" : "white"}
+            sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
+            className={p.isLivestock ? "" : "!bg-white"}
+            imgClassName={`fluoro-photo ${p.isLivestock ? "" : "!object-contain bg-white"}`}
+          />
+        </div>
+        <div className="px-4 pt-4 pb-5">
+          {p.brand && <p className="eyebrow mb-1">{p.brand}</p>}
+          <h3 className={titleClass}>{p.name}</h3>
+          {p.scientificName && <p className="t-small mt-0.5 text-fg-2 italic">{p.scientificName}</p>}
+          <p className="tabular mt-3 text-[17px]">
+            {multi ? "From " : ""}
+            {formatPriceShort(fromPrice(p))}
+          </p>
+          <Availability text={note} />
+        </div>
       </div>
     </Link>
   );

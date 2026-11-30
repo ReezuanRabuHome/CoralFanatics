@@ -10,7 +10,7 @@ import { ProductCard } from "@/components/store/cards";
 import type { Product } from "@/data/sample";
 
 const chip = (on: boolean) =>
-  `inline-flex h-9 items-center rounded-full px-4 text-[14px] whitespace-nowrap transition-colors ${on ? "bg-ink text-white" : "bg-white text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)] hover:bg-mist-2"}`;
+  `inline-flex h-9 items-center rounded-md px-4 text-[14px] whitespace-nowrap transition-colors ${on ? "bg-fg text-surface" : "bg-surface-3 text-fg hover:bg-line"}`;
 
 export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
   const params = useSearchParams();
@@ -34,7 +34,7 @@ export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
         </nav>
       )}
       {items.length === 0 ? (
-        <p className="py-20 text-center text-ink-2">Nothing here at the moment. <Link href={base} className="link">See everything</Link></p>
+        <p className="py-20 text-center text-fg-2">Nothing here at the moment. <Link href={base} className="link">See everything</Link></p>
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
           {items.map((p, i) => <li key={p.slug} className="card-in" style={{ "--i": i } as React.CSSProperties}><ProductCard p={p} className="h-full" /></li>)}

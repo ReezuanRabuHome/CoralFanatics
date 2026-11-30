@@ -10,7 +10,7 @@ export function SubNav({ items, current }: { items: { label: string; href: strin
             <Link
               href={i.href}
               aria-current={i.href === current ? "page" : undefined}
-              className={`block border-b pb-2 text-[15px] whitespace-nowrap ${i.href === current ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink"}`}
+              className={`block border-b pb-2 text-[15px] whitespace-nowrap ${i.href === current ? "border-fg font-medium text-fg" : "border-transparent text-fg-2 hover:text-fg"}`}
             >
               {i.label}
             </Link>

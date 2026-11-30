@@ -225,6 +225,18 @@ function expect(cond, msg) {
     expect(light > 600, `header not light on a reading page: ${lightBg}`);
   });
 
+  await check("Specimen card ID decodes on hover and settles on the real code", async () => {
+    await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    const card = d.locator("main a.card").filter({ has: d.locator("[data-specimen-id]") }).first();
+    const id = card.locator("[data-specimen-id]");
+    const code = await id.getAttribute("data-code");
+    await card.hover();
+    await d.waitForTimeout(120);
+    expect((await id.getAttribute("data-decoding")) === "true", "decode did not start");
+    await d.waitForTimeout(800);
+    expect((await id.innerText()).trim() === code && !(await id.getAttribute("data-decoding")), "did not settle on the code");
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));

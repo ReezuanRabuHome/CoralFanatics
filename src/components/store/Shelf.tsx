@@ -38,14 +38,14 @@ export function Shelf({ title, tagline, children, action }: { title: string; tag
     el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: "smooth" });
   };
 
-  const arrow = "grid size-9 place-items-center rounded-full bg-mist-2/80 text-ink transition-opacity hover:bg-hairline disabled:cursor-default disabled:opacity-30";
+  const arrow = "grid size-9 place-items-center rounded-full bg-line/80 text-fg transition-opacity hover:bg-line disabled:cursor-default disabled:opacity-30";
 
   return (
     <section className="py-14 lg:py-20">
       <div className="container-wide mb-6 flex items-end justify-between gap-6">
         <h2 className="t-title reveal max-w-3xl">
           {title}
-          {tagline && <span className="text-ink-2"> {tagline}</span>}
+          {tagline && <span className="text-fg-2"> {tagline}</span>}
         </h2>
         {action && <div className="hidden shrink-0 pb-1 md:block">{action}</div>}
       </div>

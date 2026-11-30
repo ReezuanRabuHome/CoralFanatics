@@ -80,11 +80,11 @@ export function CoralListing({ items }: { items: Specimen[] }) {
   return (
     <>
       <div className="mb-8 flex flex-wrap items-center gap-x-3 gap-y-3">
-        <button onClick={() => setOpen(true)} className="btn btn-sm btn-light shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        <button onClick={() => setOpen(true)} className="btn btn-sm btn-quiet">
           Filter{active.length ? ` (${active.length})` : ""}
         </button>
         {active.map((a) => (
-          <button key={`${a.key}-${a.id}`} onClick={() => toggle(a.key, a.id)} className="btn btn-sm btn-quiet gap-1 bg-white ring-1 ring-hairline">
+          <button key={`${a.key}-${a.id}`} onClick={() => toggle(a.key, a.id)} className="btn btn-sm btn-quiet gap-1 ring-1 ring-line">
             {a.label} <X className="size-3.5" aria-label="Remove filter" />
           </button>
         ))}
@@ -92,10 +92,10 @@ export function CoralListing({ items }: { items: Specimen[] }) {
           <button onClick={() => setF(empty)} className="link t-small">Clear all</button>
         )}
         <div className="ml-auto flex items-center gap-5">
-          <span className="tabular t-small hidden text-ink-2 sm:inline">{results.length} pieces</span>
-          <label className="t-small flex items-center gap-1.5 text-ink-2">
+          <span className="tabular t-small hidden text-fg-2 sm:inline">{results.length} pieces</span>
+          <label className="t-small flex items-center gap-1.5 text-fg-2">
             Sort by
-            <select className="cursor-pointer bg-transparent font-medium text-ink" value={sort} onChange={(e) => setSort(e.target.value as keyof typeof sorts)}>
+            <select className="cursor-pointer bg-transparent font-medium text-fg" value={sort} onChange={(e) => setSort(e.target.value as keyof typeof sorts)}>
               {Object.entries(sorts).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
           </label>
@@ -115,22 +115,22 @@ export function CoralListing({ items }: { items: Specimen[] }) {
 
       {/* Filter panel: side sheet on desktop, bottom sheet on mobile */}
       <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open}>
-        <div className={`absolute inset-0 bg-black/30 transition-opacity duration-300 ${open ? "opacity-100" : "opacity-0"}`} onClick={() => setOpen(false)} />
+        <div className={`absolute inset-0 bg-black/50 transition-opacity duration-300 ${open ? "opacity-100" : "opacity-0"}`} onClick={() => setOpen(false)} />
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Filter corals"
-          className={`absolute flex flex-col bg-white transition-transform duration-300 ease-[var(--ease-reef-slow)] max-md:inset-x-0 max-md:bottom-0 max-md:h-[88dvh] max-md:rounded-t-3xl md:inset-y-0 md:right-0 md:w-[400px] ${
+          className={`absolute flex flex-col bg-surface-2 text-fg transition-transform duration-300 ease-[var(--ease-reef-slow)] max-md:inset-x-0 max-md:bottom-0 max-md:h-[88dvh] max-md:rounded-t-3xl md:inset-y-0 md:right-0 md:w-[400px] ${
             open ? "translate-x-0 translate-y-0" : "max-md:translate-y-full md:translate-x-full"
           }`}
         >
           <div className="flex items-center justify-between px-6 pt-6 pb-2">
             <h2 className="t-h3">Filter</h2>
-            <button onClick={() => setOpen(false)} className="grid size-9 place-items-center rounded-full bg-mist" aria-label="Close"><X className="size-4" /></button>
+            <button onClick={() => setOpen(false)} className="grid size-9 place-items-center rounded-md bg-surface-3" aria-label="Close"><X className="size-4" /></button>
           </div>
           <div className="flex-1 overflow-y-auto px-6">
             {groups.map((g) => (
-              <fieldset key={g.key} className="border-b border-hairline py-5 last:border-0">
+              <fieldset key={g.key} className="border-b border-line py-5 last:border-0">
                 <legend className="mb-3 text-[15px] font-semibold">{g.label}</legend>
                 <div className="flex flex-wrap gap-2">
                   {g.options.map((o) => {
@@ -143,9 +143,9 @@ export function CoralListing({ items }: { items: Specimen[] }) {
                         type="button"
                         aria-pressed={on}
                         onClick={() => toggle(g.key, o.id)}
-                        className={`h-9 rounded-full px-4 text-[14px] transition-colors ${on ? "bg-ink text-white" : "bg-mist text-ink hover:bg-mist-2"}`}
+                        className={`h-9 rounded-md px-4 text-[14px] transition-colors ${on ? "bg-fg text-surface" : "bg-surface-3 text-fg hover:bg-line"}`}
                       >
-                        {o.label} <span className={`tabular ${on ? "text-white/60" : "text-ink-3"}`}>{n}</span>
+                        {o.label} <span className={`tabular ${on ? "text-surface/60" : "text-fg-3"}`}>{n}</span>
                       </button>
                     );
                   })}
@@ -154,10 +154,10 @@ export function CoralListing({ items }: { items: Specimen[] }) {
             ))}
             <label className="flex items-center justify-between py-5 text-[15px]">
               Show sold pieces
-              <input type="checkbox" className="size-5 accent-[var(--color-reef)]" checked={showSold} onChange={(e) => setShowSold(e.target.checked)} />
+              <input type="checkbox" className="size-5 accent-[var(--color-accent)]" checked={showSold} onChange={(e) => setShowSold(e.target.checked)} />
             </label>
           </div>
-          <div className="flex gap-3 border-t border-hairline p-5">
+          <div className="flex gap-3 border-t border-line p-5">
             <button className="btn btn-quiet flex-1" onClick={() => setF(empty)}>Clear</button>
             <button className="btn btn-primary flex-[2]" onClick={() => setOpen(false)}>Show {results.length} results</button>
           </div>
