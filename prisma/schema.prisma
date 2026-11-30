@@ -1,0 +1,700 @@
+// Coral Fanatics schema v1 (Deliverable 8). Money is integer cents (SGD); timestamps are UTC.
+// Integrity rules Prisma cannot express (CHECK constraints) live in the "integrity" migration.
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [pg_trgm]
+}
+
+// ───────────── Identity and access (Better Auth core tables, extended) ─────────────
+
+enum Role {
+  DEVELOPER
+  OWNER
+  STAFF
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+model User {
+  id                 String     @id @default(cuid(2))
+  name               String
+  email              String     @unique
+  emailVerified      Boolean    @default(false)
+  image              String?
+  twoFactorEnabled   Boolean    @default(false)
+  role               Role       @default(STAFF)
+  status             UserStatus @default(ACTIVE)
+  twoFactorRequired  Boolean    @default(false)
+  grantedPermissions String[]   @default([])
+  lastLoginAt        DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  sessions   Session[]
+  accounts   Account[]
+  twoFactors TwoFactor[]
+}
+
+model Session {
+  id        String   @id @default(cuid(2))
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(cuid(2))
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(cuid(2))
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model TwoFactor {
+  id          String @id @default(cuid(2))
+  secret      String
+  backupCodes String
+  userId      String
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Failed sign-in or two-factor attempts, counted over a rolling 15-minute window (src/modules/auth/rate-limit.ts).
+model LoginFailure {
+  id        String   @id @default(cuid(2))
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+}
+
+enum UserTokenKind {
+  INVITE
+  PASSWORD_RESET
+}
+
+/// One-time invite and password-reset links. Only the SHA-256 of the token is stored.
+model UserToken {
+  id          String        @id @default(cuid(2))
+  kind        UserTokenKind
+  tokenHash   String        @unique
+  email       String
+  role        Role?
+  userId      String?
+  createdById String?
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@index([email, kind])
+}
+
+// ───────────── Catalogue ─────────────
+
+enum InventoryModel {
+  QUANTITY
+  SPECIMEN
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CategoryStatus {
+  ACTIVE
+  HIDDEN
+}
+
+enum VariantStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+model Category {
+  id             String         @id @default(cuid(2))
+  parentId       String?
+  parent         Category?      @relation("CategoryTree", fields: [parentId], references: [id])
+  children       Category[]     @relation("CategoryTree")
+  name           String
+  slug           String
+  description    String?
+  bannerImageId  String?
+  sortOrder      Int            @default(0)
+  enabledFilters Json?
+  isLivestock    Boolean        @default(false)
+  status         CategoryStatus @default(ACTIVE)
+  products       Product[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([parentId, slug])
+}
+
+model Brand {
+  id       String    @id @default(cuid(2))
+  name     String
+  slug     String    @unique
+  products Product[]
+}
+
+model Product {
+  id              String                   @id @default(cuid(2))
+  categoryId      String
+  category        Category                 @relation(fields: [categoryId], references: [id])
+  brandId         String?
+  brand           Brand?                   @relation(fields: [brandId], references: [id])
+  name            String
+  slug            String                   @unique
+  scientificName  String?
+  inventoryModel  InventoryModel
+  isLivestock     Boolean                  @default(false)
+  status          ProductStatus            @default(DRAFT)
+  descriptionJson Json?
+  highlights      String[]                 @default([])
+  specs           Json?
+  careProfile     Json?
+  colourTags      String[]                 @default([])
+  maxPerOrder     Int?
+  collectionOnly  Boolean                  @default(false)
+  featured        Boolean                  @default(false)
+  seoTitle        String?
+  seoDescription  String?
+  searchVector    Unsupported("tsvector")?
+  publishedAt     DateTime?
+  variants        ProductVariant[]
+  specimens       Specimen[]
+  images          ProductImage[]
+  orderItems      OrderItem[]
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  @@index([categoryId, status, publishedAt(sort: Desc)])
+  @@index([searchVector], type: Gin)
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_name_trgm_idx")
+  @@index([scientificName(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_scientificName_trgm_idx")
+}
+
+model ProductVariant {
+  id                  String         @id @default(cuid(2))
+  productId           String
+  product             Product        @relation(fields: [productId], references: [id])
+  name                String
+  optionValues        Json?
+  sku                 String         @unique
+  priceCents          Int
+  compareAtPriceCents Int?
+  costCents           Int?
+  sortOrder           Int            @default(0)
+  status              VariantStatus  @default(ACTIVE)
+  inventoryItem       InventoryItem?
+  cartItems           CartItem[]
+  orderItems          OrderItem[]
+
+  @@index([productId])
+}
+
+model ProductImage {
+  id               String    @id @default(cuid(2))
+  productId        String?
+  product          Product?  @relation(fields: [productId], references: [id])
+  specimenId       String?
+  specimen         Specimen? @relation(fields: [specimenId], references: [id])
+  r2KeyBase        String
+  width            Int
+  height           Int
+  dominantColour   String?
+  blurDataUrl      String?
+  altText          String
+  sortOrder        Int       @default(0)
+  isPrimary        Boolean   @default(false)
+  isRepresentative Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+
+  @@index([productId])
+  @@index([specimenId])
+}
+
+// ───────────── Unique livestock ─────────────
+
+enum SpecimenStatus {
+  DRAFT
+  AVAILABLE
+  RESERVED
+  SOLD
+  UNAVAILABLE
+}
+
+enum UnavailableReason {
+  HOLD
+  QUARANTINE
+  LOST
+  NOT_FOR_SALE
+}
+
+enum SaleChannel {
+  ONLINE
+  IN_STORE
+}
+
+model Specimen {
+  id                String              @id @default(cuid(2))
+  code              String              @unique // CF-SPS-0142
+  productId         String
+  product           Product             @relation(fields: [productId], references: [id])
+  priceCents        Int
+  costCents         Int?
+  status            SpecimenStatus      @default(DRAFT)
+  unavailableReason UnavailableReason?
+  sizeNote          String?
+  specimenNotes     String?
+  tankLocation      String?
+  careOverrides     Json?
+  reservedOrderId   String?
+  reservedOrder     Order?              @relation("SpecimenReservations", fields: [reservedOrderId], references: [id])
+  reservedUntil     DateTime?
+  /// Unique, so a specimen can be attached to at most one sold order item (Postgres allows many NULLs).
+  soldOrderItemId   String?             @unique
+  soldChannel       SaleChannel?
+  soldAt            DateTime?
+  publishedAt       DateTime?
+  images            ProductImage[]
+  movements         InventoryMovement[]
+  cartItems         CartItem[]
+  orderItems        OrderItem[]
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  @@index([status, publishedAt(sort: Desc)])
+  @@index([productId, status])
+  @@index([reservedUntil])
+  @@index([code(ops: raw("gin_trgm_ops"))], type: Gin, map: "Specimen_code_trgm_idx")
+}
+
+model SpecimenSequence {
+  prefix    String @id // SPS, LPS, MUS, FSH, INV
+  nextValue Int
+}
+
+// ───────────── Inventory (quantity products) ─────────────
+
+enum ReservationStatus {
+  ACTIVE
+  CONSUMED
+  RELEASED
+}
+
+enum MovementType {
+  RECEIVED
+  SALE_ONLINE
+  SALE_IN_STORE
+  ADJUSTMENT
+  DAMAGE
+  LIVESTOCK_LOSS
+  RETURN
+  STATUS_CHANGE
+}
+
+model InventoryItem {
+  id                String              @id @default(cuid(2))
+  variantId         String              @unique
+  variant           ProductVariant      @relation(fields: [variantId], references: [id])
+  onHand            Int                 @default(0)
+  reserved          Int                 @default(0)
+  lowStockThreshold Int                 @default(0)
+  trackInventory    Boolean             @default(true)
+  reservations      StockReservation[]
+  movements         InventoryMovement[]
+  updatedAt         DateTime            @updatedAt
+}
+
+model StockReservation {
+  id              String            @id @default(cuid(2))
+  orderId         String
+  order           Order             @relation(fields: [orderId], references: [id])
+  inventoryItemId String
+  inventoryItem   InventoryItem     @relation(fields: [inventoryItemId], references: [id])
+  quantity        Int
+  status          ReservationStatus @default(ACTIVE)
+  expiresAt       DateTime
+  createdAt       DateTime          @default(now())
+  resolvedAt      DateTime?
+
+  @@index([orderId, status])
+}
+
+model InventoryMovement {
+  id              String          @id @default(cuid(2))
+  inventoryItemId String?
+  inventoryItem   InventoryItem?  @relation(fields: [inventoryItemId], references: [id])
+  specimenId      String?
+  specimen        Specimen?       @relation(fields: [specimenId], references: [id])
+  type            MovementType
+  quantityDelta   Int
+  onHandAfter     Int?
+  fromStatus      SpecimenStatus?
+  toStatus        SpecimenStatus?
+  reason          String?
+  reference       String?
+  orderId         String?
+  userId          String?
+  createdAt       DateTime        @default(now())
+
+  @@index([inventoryItemId, createdAt(sort: Desc)])
+  @@index([specimenId, createdAt(sort: Desc)])
+}
+
+// ───────────── Customers and carts ─────────────
+
+model Customer {
+  id               String    @id @default(cuid(2))
+  email            String    @unique // stored lower-cased
+  name             String
+  phone            String?
+  marketingConsent Boolean   @default(false)
+  consentAt        DateTime?
+  notes            String?
+  anonymisedAt     DateTime?
+  addresses        Address[]
+  orders           Order[]
+  carts            Cart[]
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model Address {
+  id            String   @id @default(cuid(2))
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id])
+  label         String?
+  recipientName String
+  phone         String
+  postalCode    String // 6 digits
+  block         String
+  street        String
+  building      String?
+  unit          String?
+  isDefault     Boolean  @default(false)
+
+  @@index([customerId])
+}
+
+model Cart {
+  id         String     @id @default(cuid(2))
+  token      String     @unique
+  customerId String?
+  customer   Customer?  @relation(fields: [customerId], references: [id])
+  expiresAt  DateTime
+  items      CartItem[]
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+}
+
+/// No prices stored: prices are always read live.
+model CartItem {
+  id         String          @id @default(cuid(2))
+  cartId     String
+  cart       Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variantId  String?
+  variant    ProductVariant? @relation(fields: [variantId], references: [id])
+  specimenId String?
+  specimen   Specimen?       @relation(fields: [specimenId], references: [id])
+  quantity   Int             @default(1)
+  addedAt    DateTime        @default(now())
+
+  @@unique([cartId, variantId])
+  @@unique([cartId, specimenId])
+}
+
+// ───────────── Orders and payments ─────────────
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum FulfilmentStatus {
+  UNFULFILLED
+  PREPARING
+  READY_FOR_COLLECTION
+  OUT_FOR_DELIVERY
+  COLLECTED
+  DELIVERED
+  CANCELLED
+}
+
+enum FulfilmentMethod {
+  COLLECTION
+  DELIVERY
+}
+
+enum PaymentProvider {
+  HITPAY
+}
+
+enum PaymentRecordStatus {
+  CREATED
+  PENDING
+  COMPLETED
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+
+enum HistoryField {
+  ORDER
+  PAYMENT
+  FULFILMENT
+}
+
+enum ActorType {
+  SYSTEM
+  WEBHOOK
+  USER
+  CUSTOMER
+}
+
+model Order {
+  id                    String               @id @default(cuid(2))
+  number                String               @unique // CF-10042
+  customerId            String
+  customer              Customer             @relation(fields: [customerId], references: [id])
+  contactEmail          String
+  contactName           String
+  contactPhone          String?
+  status                OrderStatus          @default(PENDING_PAYMENT)
+  paymentStatus         PaymentStatus        @default(UNPAID)
+  fulfilmentStatus      FulfilmentStatus     @default(UNFULFILLED)
+  fulfilmentMethod      FulfilmentMethod
+  scheduledDate         DateTime?            @db.Date
+  scheduledWindow       String?
+  deliveryRecipient     String?
+  deliveryPhone         String?
+  deliveryPostalCode    String?
+  deliveryBlock         String?
+  deliveryStreet        String?
+  deliveryBuilding      String?
+  deliveryUnit          String?
+  subtotalCents         Int
+  deliveryFeeCents      Int                  @default(0)
+  discountCents         Int                  @default(0)
+  gstCents              Int                  @default(0)
+  totalCents            Int
+  currency              String               @default("SGD")
+  containsLivestock     Boolean              @default(false)
+  livestockTermsVersion String?
+  termsAcceptedAt       DateTime?
+  reservationExpiresAt  DateTime?
+  needsReview           Boolean              @default(false)
+  reviewReason          String?
+  customerNote          String?
+  idempotencyKey        String?              @unique
+  items                 OrderItem[]
+  reservations          StockReservation[]
+  reservedSpecimens     Specimen[]           @relation("SpecimenReservations")
+  payments              Payment[]
+  history               OrderStatusHistory[]
+  notes                 OrderNote[]
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  @@index([paymentStatus, fulfilmentStatus, scheduledDate])
+  @@index([customerId])
+  @@index([createdAt(sort: Desc)])
+}
+
+/// Immutable snapshot taken at checkout.
+model OrderItem {
+  id             String          @id @default(cuid(2))
+  orderId        String
+  order          Order           @relation(fields: [orderId], references: [id])
+  productId      String
+  product        Product         @relation(fields: [productId], references: [id])
+  variantId      String?
+  variant        ProductVariant? @relation(fields: [variantId], references: [id])
+  specimenId     String?
+  specimen       Specimen?       @relation(fields: [specimenId], references: [id])
+  productName    String
+  variantName    String?
+  specimenCode   String?
+  sku            String?
+  imageKey       String?
+  isLivestock    Boolean         @default(false)
+  unitPriceCents Int
+  quantity       Int
+  lineTotalCents Int
+
+  @@index([orderId])
+}
+
+model Payment {
+  id                       String              @id @default(cuid(2))
+  orderId                  String
+  order                    Order               @relation(fields: [orderId], references: [id])
+  provider                 PaymentProvider     @default(HITPAY)
+  providerPaymentRequestId String              @unique
+  providerPaymentId        String?
+  amountCents              Int
+  currency                 String              @default("SGD")
+  status                   PaymentRecordStatus @default(CREATED)
+  method                   String?
+  checkoutUrl              String?
+  expiresAt                DateTime?
+  paidAt                   DateTime?
+  refundedCents            Int                 @default(0)
+  events                   PaymentEvent[]
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+
+  @@index([orderId])
+}
+
+model PaymentEvent {
+  id              String          @id @default(cuid(2))
+  paymentId       String?
+  payment         Payment?        @relation(fields: [paymentId], references: [id])
+  provider        PaymentProvider @default(HITPAY)
+  dedupeKey       String          @unique
+  eventType       String
+  signatureValid  Boolean
+  payload         Json
+  receivedAt      DateTime        @default(now())
+  processedAt     DateTime?
+  processingError String?
+  attempts        Int             @default(0)
+}
+
+model OrderStatusHistory {
+  id        String       @id @default(cuid(2))
+  orderId   String
+  order     Order        @relation(fields: [orderId], references: [id])
+  field     HistoryField
+  fromValue String?
+  toValue   String
+  actorType ActorType
+  userId    String?
+  note      String?
+  createdAt DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model OrderNote {
+  id        String   @id @default(cuid(2))
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id])
+  userId    String
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+}
+
+/// Single row (id = 1) holding the next order number (CF-10001…).
+model OrderSequence {
+  id        Int @id @default(1)
+  nextValue Int
+}
+
+// ───────────── Platform ─────────────
+
+enum EmailStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model AuditLog {
+  id          String    @id @default(cuid(2))
+  actorUserId String?
+  actorType   ActorType
+  action      String // product.update, user.role_changed…
+  entityType  String
+  entityId    String
+  before      Json?
+  after       Json?
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+/// Written in the same transaction as the event that causes the email; sent by the worker (Phase 6).
+model EmailOutbox {
+  id        String      @id @default(cuid(2))
+  to        String
+  template  String
+  payload   Json
+  status    EmailStatus @default(PENDING)
+  attempts  Int         @default(0)
+  lastError String?
+  sendAfter DateTime    @default(now())
+  sentAt    DateTime?
+  createdAt DateTime    @default(now())
+
+  @@index([status, sendAfter])
+}

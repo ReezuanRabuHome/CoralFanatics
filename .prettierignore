@@ -8,3 +8,4 @@ package-lock.json
 assets
 prisma/migrations
 *.md
+src/generated

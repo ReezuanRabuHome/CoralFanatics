@@ -10,3 +10,4 @@ next-env.d.ts
 npm-debug.log*
 
 .superpowers/
+src/generated/
