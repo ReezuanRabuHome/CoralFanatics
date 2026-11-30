@@ -23,7 +23,7 @@ Without one fixed order, two of these can deadlock, or one can act on a state th
    - the coded category is taken `FOR SHARE` while an ID is created; the code change itself takes it `FOR UPDATE`;
    - status changes are single conditional updates on the piece (`WHERE status = <expected>`).
 4. **Staff-only refusals** apply to staff actions only:
-   - no adding stock to archived sizes;
+   - no receiving or returns onto archived sizes. A count still records what is on the shelf, even above the system figure, because a stocktake must be able to correct the record;
    - no stock on unique products;
    - prices after first publish.
 
