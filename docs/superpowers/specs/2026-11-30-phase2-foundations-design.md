@@ -1,6 +1,6 @@
 # Phase 2: Foundations
 
-**Status:** draft for developer approval, 30 Nov 2026
+**Status:** ready for developer approval, 30 Nov 2026 (reviewed by a builder check)
 **Roadmap:** Deliverable 10, Phase 2 (`docs/planning/10-roadmap.md`). Data model: Deliverable 8. Architecture, auth and security: Deliverable 9. Admin and roles: Deliverable 6.
 
 ## Why
@@ -102,6 +102,9 @@ Phases 3 to 6 then add features on top of this without reworking it.
    - **Users & roles** is a working page. It lists users, and lets the Owner invite, revoke invites, change roles, disable or re-enable users, require two-factor login, and generate a password-reset link.
    - The other admin sections (Overview, Livestock, Orders, Products and the rest) stay as today's Phase 1 prototype screens with sample data, behind the login. Each carries a visible "Prototype screen: built in Phase N" marker until its phase replaces it.
    - **Look:** the admin uses the storefront's Deep sea colours and fonts, built with shadcn/ui components themed to the same tokens: Hanken Grotesk for the interface, Newsreader for page titles, gold buttons, visible field borders. It's denser than the storefront and works on a shop phone. This replaces the rev 2 admin look, so the admin pixel test (`tests/e2e/admin-unchanged.cjs`) is retired.
+   - **Scope (chosen by the developer, option A):** every admin screen is restyled in Phase 2, including the existing prototype screens (Overview, Livestock board, Orders list and detail, and the generic section pages). They keep their sample data and their "Prototype screen" markers. Option B, restyling only the new pages, was rejected because it looks broken in screenshots.
+   - **Owner checkpoint** *(my recommendation)*: once the shell and the sign-in pages are built, send the owner desktop and phone screenshots. Wait for their approval of the look before restyling the remaining screens and building Users & roles.
+   - The admin rules in `CLAUDE.md` ("the admin keeps its rev 2 look until Phase 2") are updated to describe the new look.
 10. **CI (GitHub Actions, free tier).**
     - A workflow on every push and pull request: install, typecheck, lint, unit tests, and integration tests against a PostgreSQL service container (migrate, then test).
     - Then build, start the app with a seeded database, and run the shopper journeys and the admin journeys.
@@ -164,6 +167,7 @@ Phases 3 to 6 then add features on top of this without reworking it.
 | Question | Options | Decision |
 |---|---|---|
 | How the owner sees progress | (1) Cloudflare keeps the approved design, admin shown locally; (2) start the DigitalOcean staging server now (~S$20–25/month earlier) | **(1)**, chosen by the developer |
+| How far the admin restyle goes | (A) restyle every admin screen, prototype screens included; (B) restyle only the new shell, auth and Users pages | **(A)**, chosen by the developer: a consistent admin for the owner's screenshots |
 | Preview vs server app | (A) freeze the preview at the approved design and retire the static export; (B) keep a stripped static preview building alongside the server app | **(A)**, chosen by the developer: simpler, keeps exactly what was approved, nothing to undo at Phase 7 |
 
 ## What's left to the builder
