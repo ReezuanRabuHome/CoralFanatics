@@ -23,7 +23,7 @@ Details: `docs/planning/domain-and-dns.md`.
 - **Cloudflare account** created by the owner; developer has access. All 28 DNS records were copied and verified (all "DNS only"; `localhost` dropped).
 - **Nameservers switched** at Vodien to `hope.ns.cloudflare.com` / `tadeo.ns.cloudflare.com` (29 Nov). Rollback: `ns1.vodien.com` / `ns2.vodien.com`. On 29 Nov the .sg registry still showed Vodien's nameservers and the zone was **not yet Active**. If it's still pending, ask Vodien to confirm the update reached SGNIC.
 - DNSSEC is off (verified). DMARC `v=DMARC1; p=none; adkim=r; aspf=r` was added (no `rua` yet).
-- **Preview hosting:** a Cloudflare **Worker** named `coralfanatics` (`coralfanatics.sam-b01.workers.dev`) builds from this repo. Custom domain `coralfanatics.com.sg` was attached; `www` still to add. If the Worker doesn't serve the static site correctly, add a `wrangler.jsonc` with `assets.directory: "./out"` and `not_found_handling: "404-page"`, with build command `npm run build:preview`.
+- **Preview hosting:** a Cloudflare **Worker** named `coralfanatics` (`coralfanatics.sam-b01.workers.dev`) builds from this repo. Custom domain `coralfanatics.com.sg` was attached; `www` still to add. It builds the frozen preview branch only; the static export it used (`npm run build:preview`) no longer exists on the work branch.
 
 ## Open items (in order)
 1. **Lock the preview (urgent, the owner is doing this):** Cloudflare **Zero Trust Access** (Free) for `coralfanatics.com.sg` and `www`, and either enable Access on or turn off the two `workers.dev` URLs, which are public until then. Steps: `docs/planning/preview-deploy.md`. Confirm with the owner that it is done.

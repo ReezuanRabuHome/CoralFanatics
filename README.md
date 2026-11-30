@@ -24,15 +24,17 @@ npm run typecheck
 
 ## Private preview
 
-`npm run build:preview` builds a static version of the prototype into `out/` for the private
-preview on Cloudflare Pages (behind Cloudflare Access). Setup steps: [`docs/planning/preview-deploy.md`](docs/planning/preview-deploy.md).
+The Cloudflare preview shows the owner-approved Phase 1 design and is frozen at that commit
+(`6220c0c`, tag `phase1-approved`) until the Phase 7 staging server. The static export that built it
+is retired on the work branch, because the app now needs a server. Setup notes:
+[`docs/planning/preview-deploy.md`](docs/planning/preview-deploy.md).
 
 ## Checking the shopper journeys
 
 `tests/e2e/consumer-journeys.cjs` walks the site as a shopper would (browse, filter, add to bag,
 stock limits, checkout validation, the HitPay hand-off with its 15-minute hold, confirmation, order
 lookup, search, 404s, each rev 4 motion and its reduced-motion version) on phone and desktop, and
-fails on any JavaScript error. Pure timing helpers have unit tests: `npm run test:unit`.
+fails on any JavaScript error. Pure helpers have unit tests: `npm test`.
 
 ```bash
 npm run build && npm start                                      # terminal 1

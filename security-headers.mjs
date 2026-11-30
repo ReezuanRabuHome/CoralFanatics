@@ -1,11 +1,11 @@
 /**
  * Security headers for every response, defined once.
- * - Server builds (next start, later production on the VPS): applied by next.config.ts.
- * - Static preview on Cloudflare: written to public/_headers by scripts/write-headers.mjs.
+ * Applied by next.config.ts on production builds (next start, later the VPS).
+ * The frozen Cloudflare preview (tag phase1-approved) wrote them to _headers.
  *
- * CSP notes: the static export needs 'unsafe-inline' for Next's inline bootstrap
- * scripts and React style attributes. Phase 2 (server) moves scripts to nonces
- * (Deliverable 9 §10). Everything else loads from our own origin only.
+ * CSP notes: 'unsafe-inline' is still needed for Next's inline bootstrap scripts
+ * and React style attributes; moving scripts to nonces is planned with the
+ * production server (Deliverable 9 §10). Everything else loads from our own origin only.
  * HSTS deliberately omits includeSubDomains: the shop's email subdomains on Vodien
  * must not be forced onto HTTPS by the website.
  */

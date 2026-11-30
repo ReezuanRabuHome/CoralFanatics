@@ -13,16 +13,15 @@ The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **froze
 npm run dev              # local dev, http://localhost:3000
 npm run build && npm start
 npm run typecheck
-npm run build:preview    # static export to out/ (Cloudflare preview); pre-generates WebP photo sizes
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 41 shopper checks, needs Playwright
-npm run test:unit        # pure motion/timing helpers (node --test)
+npm test                 # unit tests (Vitest)
+npm run lint && npm run format:check
 node scripts/check-contrast.mjs   # WCAG contrast of the storefront colour tokens
-npm run check:security   # after build:preview: no source maps, no secrets, security headers in out/_headers
+npm run check:security   # after npm run build: no source maps or secrets in .next/static, no tracked .env
 REF_URL=http://localhost:3001 BASE_URL=http://localhost:3000 node tests/e2e/admin-unchanged.cjs   # admin pixel diff vs a reference build
-node scripts/serve-static.mjs out 4000   # serve out/ like Cloudflare (404.html with status 404)
 BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.cjs   # key pages, desktop + phone
 ```
-Run the journey checks after any storefront change, against both `npm start` and a static server on `out/`.
+Run the journey checks after any storefront change, against `npm start`.
 
 ## Where things live
 - `docs/planning/`: the 10 approved planning deliverables, plus `placeholders.md` (open business questions), `domain-and-dns.md`, `preview-deploy.md`, `photography-spec.md`
@@ -39,7 +38,7 @@ Run the journey checks after any storefront change, against both `npm start` and
 - **Money is integer cents (SGD).** Prices are server-authoritative in production.
 - **Unique specimens** (`CF-SPS-0142` etc.) must never be sold twice. See Deliverable 8 for the reservation/transaction design.
 - **Payments:** HitPay hosted checkout. Only the verified webhook marks an order paid.
-- **Security:** security headers (CSP, no framing, HSTS, nosniff, Referrer/Permissions-Policy, noindex) are defined once in `security-headers.mjs`: `next.config.ts` sends them on server builds and `build:preview` writes them to Cloudflare's `_headers`. Never put secrets, keys or private data in client code (anything sent to the browser is readable via Inspect); no source maps in production; no anti-inspect tricks (they don't protect anything and hurt accessibility). Server-side protections for Phase 2 are in Deliverable 9 §10.
+- **Security:** security headers (CSP, no framing, HSTS, nosniff, Referrer/Permissions-Policy, noindex) are defined once in `security-headers.mjs`: `next.config.ts` sends them on production builds; the journeys check them on live responses. Never put secrets, keys or private data in client code (anything sent to the browser is readable via Inspect); no source maps in production; no anti-inspect tricks (they don't protect anything and hurt accessibility). Server-side protections for Phase 2 are in Deliverable 9 §10.
 - **Design (rev 4, "Actinic", colours rev 4.3 "Deep sea"):** the shop looks like a reef tank under blue LEDs, and must not read as Apple. Per the client (30 Nov): dark navy background (`#0A1733`) on **every** page, checkout included (`.surface-reading` now carries the same dark values), gold buttons (`#EBC455`, navy text), and form fields with a visible `field` border (3:1+). Type (rev 4.1, "field guide"): Newsreader (`font-heading`) for headlines in sentence case and for Latin species names in italic (`.latin`); Hanken Grotesk (`--font-store`) for body text, labels and prices; IBM Plex Mono for specimen IDs only. No uppercase section headings, no mono labels. No lime. Gold is used for: the logo, the buttons, the dot next to "New", and the five top-menu words (`text-gold-text`). All other text, including page titles and the footer, stays white. Left-aligned layouts, square-cornered buttons, no centred-headline-over-black-tile pattern, no two-word headlines with full stops. No badges or decoration for its own sake, plain concrete copy (avoid AI-sounding triplets). Text contrast must pass `scripts/check-contrast.mjs`. The admin keeps its rev 2 look until Phase 2.
 - **Motion:** eight named motions, each in one place: Lights on (homepage hero), Depth dive (homepage scroll), Fluorescent hover + ID decode (product cards), Held for you (checkout hold panel), Status flip (specimen status), Dive torch (Our Story only, never on product photos), Current rail ("Just landed"), Logo bubbles (footer, 404). Animate only transform/opacity/clip-path, pause loops off screen, and give every motion its reduced-motion fallback. Never add filters, blends or overlays that change a product photo's colours.
 - **Placeholders** must stay identifiable (prototype badge, "to be confirmed" copy, `placeholders.md`).
