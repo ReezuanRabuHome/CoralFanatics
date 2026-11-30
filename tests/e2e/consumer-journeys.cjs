@@ -480,6 +480,22 @@ function expect(cond, msg) {
     expect(foot !== "235,196,85", "footer link is still gold");
   });
 
+  await check("Security headers are sent on pages (CSP, no framing, no sniffing, HSTS, no index)", async () => {
+    for (const path of ["/", "/checkout/", "/admin/"]) {
+      const res = await d.goto(BASE + path, { waitUntil: "load" });
+      const h = res.headers();
+      expect(/frame-ancestors 'none'/.test(h["content-security-policy"] || ""), `${path}: CSP missing or allows framing`);
+      expect(/object-src 'none'/.test(h["content-security-policy"] || ""), `${path}: CSP allows plugins`);
+      expect(h["x-frame-options"] === "DENY", `${path}: X-Frame-Options is ${h["x-frame-options"]}`);
+      expect(h["x-content-type-options"] === "nosniff", `${path}: X-Content-Type-Options missing`);
+      expect(/max-age=\d{7,}/.test(h["strict-transport-security"] || ""), `${path}: HSTS missing`);
+      expect(h["referrer-policy"] === "strict-origin-when-cross-origin", `${path}: Referrer-Policy missing`);
+      expect(/camera=\(\)/.test(h["permissions-policy"] || ""), `${path}: Permissions-Policy missing`);
+      expect(/noindex/.test(h["x-robots-tag"] || ""), `${path}: X-Robots-Tag missing`);
+      expect(!h["x-powered-by"], `${path}: X-Powered-By reveals the server`);
+    }
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
