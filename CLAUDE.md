@@ -4,7 +4,7 @@ Premium custom e-commerce site for **Coral Fanatics**, a marine reef aquarium sh
 The developer works with Claude Code; the shop owner is the client. **Read `docs/HANDOVER.md` first** for current status, open items and next steps.
 
 ## Current stage
-**Phase 3 Part 1 (corals) built, awaiting the owner's sign-off** (categories with coral ID codes, species, the livestock board, the new-coral flow, photos, statuses with Owner-only undo). Part 2 (counted products: fish, inverts, equipment, additives, stock) starts after the owner's answer. Design: `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
+**Phase 3 Parts 1 and 2 built, awaiting the owner's sign-off.** Part 1: corals (categories with coral ID codes, species, the livestock board, the new-coral flow, photos, statuses with Owner-only undo). Part 2: counted products (products list with bulk actions, product editor with sizes, brands, stock with adjust/count/receive/history, low-stock line on Overview, unique fish and inverts with FSH/INV codes). Phase 4 (storefront reads the database) is planned in `docs/superpowers/plans/2026-12-01-phase4-storefront.md`. Design: `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
 Design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
 The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. The storefront keeps sample data until Phase 4.
 
@@ -24,7 +24,9 @@ npm run check:security   # after npm run build: no source maps or secrets in .ne
 DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup   # test DB + test users for the admin journeys (re-run before each run)
 BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs   # admin checks (server started with DATABASE_URL=$DATABASE_URL_TEST)
 BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs   # coral checks on iPad + phone (BROWSER=webkit for Safari's engine)
-BASE_URL=http://localhost:3000 OUT=docs/design/phase3 node tests/e2e/phase3-screenshots.cjs   # Phase 3 screens (desktop, iPad, phone) + iPad recording
+BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs   # product editor, brands, products list, stock, receive, history on iPad + phone (BROWSER=webkit for Safari's engine)
+BASE_URL=http://localhost:3000 OUT=docs/design/phase3 node tests/e2e/phase3-screenshots.cjs   # Phase 3 Part 1 screens (desktop, iPad, phone) + iPad recording
+BASE_URL=http://localhost:3000 OUT=docs/design/phase3-part2 node tests/e2e/phase3-part2-screenshots.cjs   # Part 2 screens + iPad recording (receive a delivery, count a size); re-run e2e:setup first
 BASE_URL=http://localhost:3000 OUT=docs/design/admin-rev4 node tests/e2e/admin-screenshots.cjs   # admin screens, desktop + phone
 BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.cjs   # key pages, desktop + phone
 npm run admin:create-owner -- --email <email>   # one-time first Owner invite link
@@ -38,7 +40,7 @@ Prisma refuses `migrate reset` from an AI agent without the user's explicit cons
 - `src/app/(store)/`: storefront. `src/app/admin/(auth)/`: sign-in, two-factor, invite, reset. `src/app/admin/(app)/`: signed-in admin (every page calls `requirePermission`; prototype screens show their build phase)
 - `src/modules/auth/`: Better Auth config, `permissions.ts` (role matrix, ownership rules), `rate-limit.ts`, `session.ts` (`getActor`/`requireActor`/`requirePermission`). `src/modules/users/`: tokens (invites, resets), service (rules + audit), actions. `src/modules/audit/`
 - `prisma/`: schema v1, migrations (the `*_integrity` one is hand-written SQL), TEST seed. `src/lib/db.ts`: Prisma client (server-only). `src/env.ts`: validated env
-- `src/modules/catalog/` (categories, species, safe descriptions), `src/modules/livestock/` (coral IDs, status rules, service, list filters `list-query.ts`, Excel `export.ts`), `src/modules/media/` (storage, sharp processing, uploads); photos in `MEDIA_DIR` (`.media/`, gitignored) until R2 in Phase 7
+- `src/modules/catalog/` (categories, species, safe descriptions), `src/modules/livestock/` (coral IDs, status rules, service, list filters `list-query.ts`, Excel `export.ts`), `src/modules/media/` (storage, sharp processing, uploads); `src/modules/catalog/products*.ts`, `brands.ts`, `sku.ts` (counted products, brands, SKUs), `src/modules/inventory/` (stock service, adjust/count/receive, history, exports); pages in `src/app/admin/(app)/{products,brands,inventory}`; `tests/e2e/lib/noise.cjs` (browser-noise filters shared by the journeys); photos in `MEDIA_DIR` (`.media/`, gitignored) until R2 in Phase 7
 - Admin tables with Excel-style filters: address parsing `src/modules/shared/table-query.ts` (ranges `from~to`, lists `a,b`, Singapore days), components `src/components/admin/table/`, Excel writer `src/lib/xlsx.ts` (exceljs, server only; text is never written as a formula)
 - `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions, photo storage)
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (address, hours, fees, policies, siteUrl)

@@ -47,13 +47,16 @@ fails on any JavaScript error. Pure helpers have unit tests: `npm test`.
 
 `tests/e2e/admin-journeys.cjs` does the same for staff: sign-in, two-factor setup and backup codes,
 invites, reset links, the login limit, role changes in the audit log, disabling a user, and what each
-role can and can't open. It needs the TEST database prepared first.
+role can and can't open. `livestock-journeys.cjs` (corals) and `products-journeys.cjs` (counted
+products, brands, stock) run on iPad and phone sizes. They need the TEST database prepared first.
 
 ```bash
 DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup                     # re-run before each admin run
 npm run build && DATABASE_URL=$DATABASE_URL_TEST npm start            # terminal 1
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # terminal 2 (needs Playwright + Chromium)
 BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
+BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs
+BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
 ```
 
 ## Prototype pages
