@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { archiveSpeciesAction, createSpeciesAction, updateSpeciesAction } from "@/modules/catalog/actions";
 import type { CategoryOption } from "./coral-category-options";
 
-const CARE: { key: string; label: string; options: readonly string[] }[] = [
+export const CARE: { key: string; label: string; options: readonly string[] }[] = [
   { key: "lighting", label: "Lighting", options: ["Low", "Low–Medium", "Medium", "Medium–High", "High"] },
   { key: "flow", label: "Flow", options: ["Low", "Low–Medium", "Medium", "Medium–High", "High"] },
   { key: "placement", label: "Placement", options: ["Lower", "Middle", "Upper"] },

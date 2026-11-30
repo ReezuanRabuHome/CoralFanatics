@@ -185,7 +185,6 @@ async function signIn(page, email, { code } = {}) {
     ["/admin", 6],
     ["/admin/orders", 6],
     ["/admin/orders/CF-10042", 6],
-    ["/admin/products", 3],
     ["/admin/inventory", 3],
     ["/admin/customers", 6],
     ["/admin/reports", 6],
@@ -210,6 +209,9 @@ async function signIn(page, email, { code } = {}) {
       ["/admin/livestock/new"],
       ["/admin/species"],
       ["/admin/categories"],
+      ["/admin/products"],
+      ["/admin/products/new"],
+      ["/admin/brands"],
     ]) {
       await ownerPage.goto(BASE + path);
       const white = await ownerPage.evaluate(() =>

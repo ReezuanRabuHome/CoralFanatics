@@ -229,7 +229,7 @@ export function createProduct(actor: Actor, input: unknown): Promise<Result<{ id
 // ── Update ──
 
 /** How a size is used: history stops it being deleted (and, with movements or orders, its SKU changing). */
-async function usage(tx: Tx, variantId: string, itemId: string | undefined, onHand: number) {
+async function usage(tx: Tx | typeof prisma, variantId: string, itemId: string | undefined, onHand: number) {
   const movements = itemId ? await tx.inventoryMovement.count({ where: { inventoryItemId: itemId } }) : 0;
   const reservations = itemId ? await tx.stockReservation.count({ where: { inventoryItemId: itemId } }) : 0;
   const orders = await tx.orderItem.count({ where: { variantId } });
@@ -550,22 +550,29 @@ export function getProduct(actor: Actor, id: string) {
         firstPublishedAt: p.firstPublishedAt,
         updatedAt: p.updatedAt,
       },
-      variants: p.variants.map((v) => {
-        const onHand = v.inventoryItem?.onHand ?? 0;
-        const reserved = v.inventoryItem?.reserved ?? 0;
-        return {
-          id: v.id,
-          name: v.name,
-          sku: v.sku,
-          priceCents: v.priceCents,
-          compareAtPriceCents: v.compareAtPriceCents,
-          lowStockThreshold: v.inventoryItem?.lowStockThreshold ?? 0,
-          archived: v.status === "ARCHIVED",
-          onHand,
-          reserved,
-          available: onHand - reserved,
-        };
-      }),
+      variants: await Promise.all(
+        p.variants.map(async (v) => {
+          const onHand = v.inventoryItem?.onHand ?? 0;
+          const reserved = v.inventoryItem?.reserved ?? 0;
+          const u = await usage(prisma, v.id, v.inventoryItem?.id, onHand);
+          return {
+            id: v.id,
+            name: v.name,
+            sku: v.sku,
+            priceCents: v.priceCents,
+            compareAtPriceCents: v.compareAtPriceCents,
+            lowStockThreshold: v.inventoryItem?.lowStockThreshold ?? 0,
+            archived: v.status === "ARCHIVED",
+            onHand,
+            reserved,
+            available: onHand - reserved,
+            /** False once stock, an order or a cart has touched the size: it is then archived instead of removed. */
+            hasHistory: u.hasHistory,
+            /** True once a movement or order uses the SKU: it can't change. */
+            skuLocked: u.skuLocked,
+          };
+        }),
+      ),
       photos: p.images.map((i) => ({
         id: i.id,
         r2KeyBase: i.r2KeyBase,
@@ -585,5 +592,19 @@ export function getProduct(actor: Actor, id: string) {
         after: r.after,
       })),
     };
+  });
+}
+
+/** A plain list of counted products, until the products list screen with filters (Task 6) replaces it. */
+export function listProductsBasic(actor: Actor) {
+  return run(async () => {
+    await requireCan(actor, "catalog.edit", NO_EDIT);
+    const rows = await prisma.product.findMany({
+      where: { inventoryModel: "QUANTITY" },
+      orderBy: [{ updatedAt: "desc" }, { name: "asc" }],
+      take: 200,
+      select: { id: true, name: true, status: true, category: { select: { name: true } }, _count: { select: { variants: true } } },
+    });
+    return { products: rows.map((p) => ({ id: p.id, name: p.name, status: p.status, categoryName: p.category.name, sizes: p._count.variants })) };
   });
 }

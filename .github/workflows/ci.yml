@@ -61,10 +61,12 @@ jobs:
       - run: BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs
       - run: BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
       - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs
+      - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
       # Safari's engine (the developer and shop use iPad and iPhone).
       - run: npx playwright install --with-deps webkit
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs
+      - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
       - name: Keep the server log and failure screenshots when something fails
         if: failure()
         uses: actions/upload-artifact@v4

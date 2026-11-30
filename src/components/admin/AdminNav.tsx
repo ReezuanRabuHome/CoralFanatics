@@ -16,6 +16,7 @@ import {
   Receipt,
   Server,
   Settings,
+  Tag,
   UserCog,
   Users,
 } from "lucide-react";
@@ -33,6 +34,7 @@ const ICONS = {
   categories: FolderTree,
   Leaf,
   products: Package,
+  brands: Tag,
   inventory: Boxes,
   customers: Users,
   reports: BarChart3,

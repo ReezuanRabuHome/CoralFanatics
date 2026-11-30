@@ -70,6 +70,7 @@ export type CategoryNode = {
   slug: string;
   status: "ACTIVE" | "HIDDEN";
   specimenCode: string | null;
+  isLivestock: boolean;
   codeLocked: boolean;
   specimenCount: number;
   /** Products in this category and its sub-categories. */
@@ -100,6 +101,7 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
             slug: c.slug,
             status: c.status,
             specimenCode: c.specimenCode,
+            isLivestock: c.isLivestock,
             codeLocked: c.specimenCode !== null && issued.has(c.specimenCode),
             specimenCount,
             productCount,
