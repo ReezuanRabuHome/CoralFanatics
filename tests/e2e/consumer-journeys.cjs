@@ -177,16 +177,17 @@ function expect(cond, msg) {
     await n.close();
   });
 
-  await check("Depth gauge reads deeper as you scroll the homepage", async () => {
+  await check("Depth dive: no gauge, and the background darkens as you scroll", async () => {
     await d.goto(BASE + "/", { waitUntil: "load" });
-    const read = d.locator("[data-depth-readout]");
+    expect((await d.locator("[data-depth-dive] .depth-gauge, [data-depth-readout]").count()) === 0, "depth gauge is still shown");
+    const deep = d.locator("[data-depth-dive] .depth-l2");
     await d.locator("[data-depth-dive]").scrollIntoViewIfNeeded();
     await d.waitForTimeout(300);
-    const a = parseInt(await read.innerText());
-    await d.mouse.wheel(0, 1600);
+    const a = parseFloat(await deep.evaluate((el) => getComputedStyle(el).opacity));
+    await d.mouse.wheel(0, 2400);
     await d.waitForTimeout(500);
-    const b = parseInt(await read.innerText());
-    expect(b > a, `depth did not increase (${a} → ${b})`);
+    const b = parseFloat(await deep.evaluate((el) => getComputedStyle(el).opacity));
+    expect(b > a, `background did not darken (${a} → ${b})`);
   });
 
   await check("Shelf arrows scroll on product pages", async () => {

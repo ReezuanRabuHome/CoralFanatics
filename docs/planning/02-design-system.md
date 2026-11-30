@@ -33,7 +33,7 @@
 > | Motion | Where | Reduced motion |
 > |---|---|---|
 > | Lights on | Homepage hero, once per load: LED bar, glow, photo, name lines | Shown at once |
-> | Depth dive | Homepage: background darkens 0–30 m with scroll, depth gauge, marine snow; stops ordered by light (SPS, LPS, mushrooms, marine life) | Follows scroll, no drifting snow |
+> | Depth dive | Homepage: background darkens with scroll and marine snow drifts up; stops ordered by light (SPS, LPS, mushrooms, marine life). The 0–30 m gauge was removed at the client's request (30 Nov) | Follows scroll, no drifting snow |
 > | Fluorescent hover + ID decode | Product cards: glow, lift, photo ease; specimen ID decodes into place | Glow without movement, no scramble |
 > | Held for you | Checkout hand-off: 15-minute hold bar, orange for the last 2 minutes | Steps once a minute |
 > | Status flip | Specimen status (checkout hand-off, confirmation; product pages once status is live in Phase 2) | Instant swap |

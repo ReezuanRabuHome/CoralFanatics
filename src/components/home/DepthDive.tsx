@@ -31,19 +31,16 @@ const SNOW = Array.from({ length: 30 }, (_, i) => ({
 
 /**
  * Homepage "Depth dive" (motion 2). A tall section whose background darkens from
- * shallow blue to the abyss as you scroll, with a depth gauge (0–30 m) and marine
- * snow drifting upwards. Stops are ordered by the light corals need.
- * Only opacity and transform change. Under reduced motion the crossfade and gauge
- * still follow your own scrolling, but nothing drifts on its own.
+ * shallow blue to the abyss as you scroll, with marine snow drifting upwards.
+ * Stops are ordered by the light corals need. (The 0–30 m gauge was removed at
+ * the client's request.) Only opacity and transform change. Under reduced motion
+ * the crossfade still follows your own scrolling, but nothing drifts on its own.
  */
 export function DepthDive({ stops }: { stops: DepthStop[] }) {
   const section = useRef<HTMLElement>(null);
   const mid = useRef<HTMLDivElement>(null);
   const deep = useRef<HTMLDivElement>(null);
   const snow = useRef<HTMLDivElement>(null);
-  const track = useRef<HTMLDivElement>(null);
-  const mark = useRef<HTMLSpanElement>(null);
-  const readout = useRef<HTMLSpanElement>(null);
   const inView = useInView(section, 0);
 
   useEffect(() => {
@@ -58,11 +55,6 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
       if (mid.current) mid.current.style.opacity = d.mid.toFixed(3);
       if (deep.current) deep.current.style.opacity = d.deep.toFixed(3);
       if (snow.current) snow.current.style.opacity = d.snow.toFixed(3);
-      if (mark.current && track.current) {
-        const travel = track.current.clientHeight - mark.current.clientHeight;
-        mark.current.style.transform = `translateY(${((d.metres / 30) * travel).toFixed(1)}px)`;
-      }
-      if (readout.current) readout.current.textContent = `${d.metres} m`;
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -88,19 +80,11 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
             <i key={i} style={{ left: `${s.left}%`, top: `${s.top}%`, width: s.size, height: s.size, animationDuration: `${s.duration}s`, animationDelay: `${s.delay}s` }} />
           ))}
         </div>
-        <div className="depth-gauge">
-          <div ref={track} className="depth-track">
-            <span ref={mark} className="depth-mark" />
-          </div>
-          <span ref={readout} data-depth-readout className="depth-readout">
-            0 m
-          </span>
-        </div>
       </div>
 
       <div className="depth-stops relative z-10">
         {stops.map((s) => (
-          <div key={s.title} className="container-wide flex min-h-[88dvh] items-center py-16 pr-20 md:pr-28">
+          <div key={s.title} className="container-wide flex min-h-[88dvh] items-center py-16">
             <div className="grid w-full items-center gap-8 md:grid-cols-[1fr_minmax(0,420px)] md:gap-16">
               <div>
                 <p className="eyebrow !text-fg">

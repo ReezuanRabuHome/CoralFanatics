@@ -873,37 +873,6 @@ html {
   background: #cfd2ff;
   opacity: 0.55;
 }
-.depth-gauge {
-  position: absolute;
-  top: 18%;
-  bottom: 18%;
-  right: max(16px, 2.5vw);
-  display: flex;
-  gap: 10px;
-}
-.depth-track {
-  position: relative;
-  width: 3px;
-  border-radius: 2px;
-  background: rgb(233 235 255 / 0.25);
-}
-.depth-mark {
-  position: absolute;
-  top: 0;
-  left: -5px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--color-link);
-  box-shadow: 0 0 12px var(--color-link);
-}
-.depth-readout {
-  align-self: flex-start;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  white-space: nowrap;
-  color: var(--color-fg);
-}
 @media (prefers-reduced-motion: no-preference) {
   .depth-snow i {
     animation: snow-drift linear infinite;
