@@ -221,35 +221,37 @@ model Brand {
 }
 
 model Product {
-  id              String                   @id @default(cuid(2))
-  categoryId      String
-  category        Category                 @relation(fields: [categoryId], references: [id])
-  brandId         String?
-  brand           Brand?                   @relation(fields: [brandId], references: [id])
-  name            String
-  slug            String                   @unique
-  scientificName  String?
-  inventoryModel  InventoryModel
-  isLivestock     Boolean                  @default(false)
-  status          ProductStatus            @default(DRAFT)
-  descriptionJson Json?
-  highlights      String[]                 @default([])
-  specs           Json?
-  careProfile     Json?
-  colourTags      String[]                 @default([])
-  maxPerOrder     Int?
-  collectionOnly  Boolean                  @default(false)
-  featured        Boolean                  @default(false)
-  seoTitle        String?
-  seoDescription  String?
-  searchVector    Unsupported("tsvector")?
-  publishedAt     DateTime?
-  variants        ProductVariant[]
-  specimens       Specimen[]
-  images          ProductImage[]
-  orderItems      OrderItem[]
-  createdAt       DateTime                 @default(now())
-  updatedAt       DateTime                 @updatedAt
+  id               String                   @id @default(cuid(2))
+  categoryId       String
+  category         Category                 @relation(fields: [categoryId], references: [id])
+  brandId          String?
+  brand            Brand?                   @relation(fields: [brandId], references: [id])
+  name             String
+  slug             String                   @unique
+  scientificName   String?
+  inventoryModel   InventoryModel
+  isLivestock      Boolean                  @default(false)
+  status           ProductStatus            @default(DRAFT)
+  descriptionJson  Json?
+  highlights       String[]                 @default([])
+  specs            Json?
+  careProfile      Json?
+  colourTags       String[]                 @default([])
+  maxPerOrder      Int?
+  collectionOnly   Boolean                  @default(false)
+  featured         Boolean                  @default(false)
+  seoTitle         String?
+  seoDescription   String?
+  searchVector     Unsupported("tsvector")?
+  publishedAt      DateTime?
+  /// Set once, the first time the product is published; never cleared.
+  firstPublishedAt DateTime?
+  variants         ProductVariant[]
+  specimens        Specimen[]
+  images           ProductImage[]
+  orderItems       OrderItem[]
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
 
   @@index([categoryId, status, publishedAt(sort: Desc)])
   @@index([searchVector], type: Gin)

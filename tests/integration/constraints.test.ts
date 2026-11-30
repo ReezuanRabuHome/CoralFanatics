@@ -159,3 +159,31 @@ describe("orders and sequences", () => {
     ]);
   });
 });
+
+describe("stock history", () => {
+  const move = (extra: Record<string, unknown>) => db.inventoryMovement.create({ data: { type: "ADJUSTMENT", quantityDelta: 1, ...extra } });
+
+  test("stock history can't be edited", async () => {
+    const m = await move({ inventoryItemId: f.item.id });
+    await expect(db.inventoryMovement.update({ where: { id: m.id }, data: { reason: "changed" } })).rejects.toThrow(/append-only/);
+  });
+
+  test("counted-stock history can't be deleted", async () => {
+    const m = await move({ inventoryItemId: f.item.id });
+    await expect(db.inventoryMovement.delete({ where: { id: m.id } })).rejects.toThrow(/append-only/);
+  });
+
+  test("a never-published coral draft's own movements can still be removed", async () => {
+    const s = await specimen(f.species.id, "CF-SPS-0001");
+    await move({ specimenId: s.id });
+    await expect(db.inventoryMovement.deleteMany({ where: { specimenId: s.id, inventoryItemId: null } })).resolves.toBeTruthy();
+    expect(await db.inventoryMovement.count({ where: { specimenId: s.id } })).toBe(0);
+  });
+});
+
+describe("counted-product checks", () => {
+  test("thresholds and compare-at prices aren't negative", async () => {
+    await expect(db.inventoryItem.update({ where: { id: f.item.id }, data: { lowStockThreshold: -1 } })).rejects.toThrow(/InventoryItem_threshold/);
+    await expect(db.productVariant.update({ where: { id: f.variant.id }, data: { compareAtPriceCents: -1 } })).rejects.toThrow(/ProductVariant_compare_at/);
+  });
+});

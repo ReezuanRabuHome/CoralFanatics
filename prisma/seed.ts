@@ -94,6 +94,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       highlights: p.highlights ?? [],
       specs: p.specs ?? p.facts ?? undefined,
       publishedAt: new Date(Date.now() - 7 * DAY),
+      firstPublishedAt: new Date(Date.now() - 7 * DAY),
     };
     const product = await prisma.product.upsert({ where: { slug: p.slug }, update: data, create: { ...data, slug: p.slug } });
     for (const [i, v] of p.variants.entries()) {
@@ -189,6 +190,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       careProfile: { lighting: s.lighting, flow: s.flow, placement: s.placement, difficulty: s.care, growth: s.growth },
       colourTags: s.colours,
       publishedAt: new Date(Date.now() - 30 * DAY),
+      firstPublishedAt: new Date(Date.now() - 30 * DAY),
     };
     const species = await prisma.product.upsert({ where: { slug: s.speciesSlug }, update: data, create: { ...data, slug: s.speciesSlug } });
 
