@@ -8,8 +8,9 @@ import { Badge } from "@/components/brand/Badge";
 import { useBag } from "@/components/store/bag";
 import { store } from "@/config/placeholders";
 
+/** Top menu. The words are gold on every page (client request, 30 Nov). */
 export const navItems = [
-  { label: "New Arrivals", href: "/new-arrivals", gold: true }, // gold wording: client request
+  { label: "New Arrivals", href: "/new-arrivals" },
   { label: "Corals", href: "/corals/sps" },
   { label: "Marine Life", href: "/marine-life/fish" },
   { label: "Equipment", href: "/equipment" },
@@ -60,7 +61,7 @@ export function Header() {
           <Link href="/" aria-label="Coral Fanatics home" className="shrink-0"><Badge size={34} href={null} priority /></Link>
           <nav aria-label="Main" className="hidden items-center gap-9 md:flex">
             {navItems.map((n) => (
-              <Link key={n.href} href={n.href} className={`text-[14px] font-medium transition-opacity hover:opacity-100 ${"gold" in n ? "text-gold-text" : "opacity-85"}`}>
+              <Link key={n.href} href={n.href} className="text-[14px] font-medium text-gold-text transition-opacity hover:opacity-80">
                 {n.label}
               </Link>
             ))}
@@ -90,7 +91,7 @@ export function Header() {
         {/* Remounts on open so the items arrive in sequence */}
         <nav key={String(menuOpen)} aria-label="Mobile" className="container-wide flex flex-col pt-6">
           {navItems.map((n, i) => (
-            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className={`hero-line font-heading py-2 text-[32px] font-medium tracking-[-0.02em] ${"gold" in n ? "text-gold-text" : ""}`} style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
+            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className="hero-line font-heading py-2 text-[32px] font-medium tracking-[-0.02em] text-gold-text" style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
               {n.label}
             </Link>
           ))}

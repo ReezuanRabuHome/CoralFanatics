@@ -135,7 +135,7 @@ export default function CheckoutPage() {
                   return (
                     <label
                       key={o.id}
-                      className={`flex cursor-pointer flex-col rounded-[10px] border bg-surface-2 p-5 transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-line hover:border-fg-3"}`}
+                      className={`flex cursor-pointer flex-col rounded-[10px] border bg-surface-2 p-5 transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-field hover:border-fg-2"}`}
                     >
                       <input type="radio" name="method" className="sr-only" checked={on} onChange={() => setMethod(o.id)} />
                       <o.icon className="size-6" strokeWidth={1.4} aria-hidden />
@@ -297,7 +297,7 @@ export default function CheckoutPage() {
                 )}
               </button>
               {error && (
-                <p role="alert" className="t-small mt-3 text-center text-[#b4412f]">
+                <p role="alert" className="t-small mt-3 text-center text-[#f5a090]">
                   {error}
                 </p>
               )}

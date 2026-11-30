@@ -44,7 +44,7 @@ export default function ConfirmationPage() {
     <div data-surface="reading" className="surface-reading min-h-dvh bg-surface text-fg">
       <div className="container-content pt-28 pb-24 lg:pt-36">
         <div className="flex flex-col items-center text-center">
-          <span className="grid size-14 place-items-center rounded-full bg-[#e3f1ea] text-[#2f7d5b]">
+          <span className="grid size-14 place-items-center rounded-full bg-[rgb(47_125_91/0.28)] text-[#8fe0b4]">
             <Check className="size-7" strokeWidth={2.25} />
           </span>
           <h1 className="t-section mt-6">Thank you{order.name ? `, ${order.name.split(" ")[0]}` : ""}</h1>

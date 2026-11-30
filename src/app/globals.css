@@ -72,21 +72,22 @@
    * swap them per region. Storefront components use only these names; the literal
    * tokens above stay for the admin.
    */
-  --color-surface: #07070c;
-  --color-surface-2: #10111d;
-  --color-surface-3: #181a2b;
-  --color-line: #262a44;
-  --color-fg: #eceeff;
-  --color-fg-2: #a0a5cc;
-  --color-fg-3: #7a7fa6;
-  --color-accent: #4250f0;
-  --color-accent-fg: #ffffff;
-  --color-link: #a9b0ff;
-  --color-glow: #7a83ff;
-  --color-glow-2: #4250f0;
-  --color-warn: #e2762e;
-  --color-focus: #a9b0ff;
-  --color-gold-text: #ebc455; /* "New Arrivals" wording (client request) */
+  --color-surface: #0a1733;
+  --color-surface-2: #112352;
+  --color-surface-3: #18306a;
+  --color-line: #22386f;
+  --color-field: #6a82c0; /* form field and option borders: 3:1+ against surface-2 */
+  --color-fg: #eef2ff;
+  --color-fg-2: #a9b8dc;
+  --color-fg-3: #8193c0;
+  --color-accent: #ebc455;
+  --color-accent-fg: #0a1733;
+  --color-link: #9fc0ff;
+  --color-glow: #5b8cff;
+  --color-glow-2: #2f62f5;
+  --color-warn: #f0884a;
+  --color-focus: #9fc0ff;
+  --color-gold-text: #ebc455; /* top menu words (client request) */
 
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans); /* admin headings (unchanged) */
@@ -104,44 +105,48 @@
  * Values are checked by scripts/check-contrast.mjs.
  */
 .surface-actinic {
-  --color-surface: #07070c;
-  --color-surface-2: #10111d;
-  --color-surface-3: #181a2b;
-  --color-line: #262a44;
-  --color-fg: #eceeff;
-  --color-fg-2: #a0a5cc;
-  --color-fg-3: #7a7fa6;
-  --color-accent: #4250f0;
-  --color-accent-fg: #ffffff;
-  --color-link: #a9b0ff;
-  --color-glow: #7a83ff;
-  --color-glow-2: #4250f0;
-  --color-warn: #e2762e;
-  --color-focus: #a9b0ff;
-  --color-gold-text: #ebc455; /* "New Arrivals" wording (client request) */
+  --color-surface: #0a1733;
+  --color-surface-2: #112352;
+  --color-surface-3: #18306a;
+  --color-line: #22386f;
+  --color-field: #6a82c0; /* form field and option borders: 3:1+ against surface-2 */
+  --color-fg: #eef2ff;
+  --color-fg-2: #a9b8dc;
+  --color-fg-3: #8193c0;
+  --color-accent: #ebc455;
+  --color-accent-fg: #0a1733;
+  --color-link: #9fc0ff;
+  --color-glow: #5b8cff;
+  --color-glow-2: #2f62f5;
+  --color-warn: #f0884a;
+  --color-focus: #9fc0ff;
+  --color-gold-text: #ebc455; /* top menu words (client request) */
   color-scheme: dark;
 }
+/* Client request (30 Nov): every page is dark navy, checkout included. The reading
+   surface is kept as a hook for those pages but now carries the same values. */
 .surface-reading {
-  --color-surface: #f5f6fa;
-  --color-surface-2: #ffffff;
-  --color-surface-3: #eceef4;
-  --color-line: #dadde8;
-  --color-fg: #12142a;
-  --color-fg-2: #565a78;
-  --color-fg-3: #8a8da8;
-  --color-accent: #4250f0;
-  --color-accent-fg: #ffffff;
-  --color-link: #3441d6;
-  --color-glow: #7a83ff;
-  --color-glow-2: #4250f0;
-  --color-warn: #b5520e;
-  --color-focus: #4250f0;
-  --color-gold-text: #7a5c0c; /* darker gold so it stays readable on light pages */
-  color-scheme: light;
+  --color-surface: #0a1733;
+  --color-surface-2: #112352;
+  --color-surface-3: #18306a;
+  --color-line: #22386f;
+  --color-field: #6a82c0; /* form field and option borders: 3:1+ against surface-2 */
+  --color-fg: #eef2ff;
+  --color-fg-2: #a9b8dc;
+  --color-fg-3: #8193c0;
+  --color-accent: #ebc455;
+  --color-accent-fg: #0a1733;
+  --color-link: #9fc0ff;
+  --color-glow: #5b8cff;
+  --color-glow-2: #2f62f5;
+  --color-warn: #f0884a;
+  --color-focus: #9fc0ff;
+  --color-gold-text: #ebc455; /* top menu words (client request) */
+  color-scheme: dark;
 }
 /* Dark ground behind the page when the browser overscrolls on actinic pages. */
 html:has(body .surface-actinic[data-surface]) {
-  background-color: #07070c;
+  background-color: #0a1733;
 }
 
 @layer base {
@@ -381,7 +386,7 @@ html:has(body .surface-actinic[data-surface]) {
     background-color: var(--color-line);
   }
   :is(.surface-actinic, .surface-reading) :is(.btn-outline, .btn-secondary, .btn-outline-light) {
-    border: 1px solid var(--color-line);
+    border: 1px solid var(--color-field);
     background-color: transparent;
     color: var(--color-fg);
   }
@@ -409,7 +414,7 @@ html:has(body .surface-actinic[data-surface]) {
 
   :is(.surface-actinic, .surface-reading) .field {
     border-radius: 6px;
-    border-color: var(--color-line);
+    border-color: var(--color-field);
     background-color: var(--color-surface-2);
     color: var(--color-fg);
   }
@@ -628,23 +633,23 @@ html {
 }
 
 /* Status pills on the actinic surface: same text + shape coding, dark-friendly tints. */
-.surface-actinic [data-tone="success"] {
+:is(.surface-actinic, .surface-reading) [data-tone="success"] {
   background-color: rgb(47 125 91 / 0.24);
   color: #8fe0b4;
 }
-.surface-actinic [data-tone="warning"] {
+:is(.surface-actinic, .surface-reading) [data-tone="warning"] {
   background-color: rgb(168 106 12 / 0.28);
   color: #f4c26e;
 }
-.surface-actinic [data-tone="danger"] {
+:is(.surface-actinic, .surface-reading) [data-tone="danger"] {
   background-color: rgb(180 65 47 / 0.28);
   color: #f5a090;
 }
-.surface-actinic [data-tone="info"] {
+:is(.surface-actinic, .surface-reading) [data-tone="info"] {
   background-color: rgb(42 111 143 / 0.3);
   color: #9fd2ec;
 }
-.surface-actinic [data-tone="neutral"] {
+:is(.surface-actinic, .surface-reading) [data-tone="neutral"] {
   background-color: rgb(233 235 255 / 0.08);
   color: var(--color-fg-2);
 }
@@ -702,23 +707,6 @@ html {
   border: 1px solid currentColor;
   background: transparent;
 }
-.surface-reading .flip-face[data-tone="success"] {
-  background-color: #e3f1ea;
-  color: #2f7d5b;
-}
-.surface-reading .flip-face[data-tone="warning"] {
-  background-color: #fbefd9;
-  color: #8a5608;
-}
-.surface-reading .flip-face[data-tone="danger"] {
-  background-color: #f8e3df;
-  color: #b4412f;
-}
-.surface-reading .flip-face[data-tone="neutral"] {
-  background-color: #eceef4;
-  color: #565a78;
-}
-
 /* Logo bubbles (LogoBubbles.tsx): bubbles rise from where the logo's own bubbles sit. */
 .logo-bubbles i {
   position: absolute;
@@ -864,14 +852,14 @@ html {
   inset: 0;
 }
 .depth-l0 {
-  background: linear-gradient(180deg, #1d3f9a, #132a6b);
+  background: linear-gradient(180deg, #1c4fa3, #123a7a);
 }
 .depth-l1 {
-  background: linear-gradient(180deg, #141c55, #0e1236);
+  background: linear-gradient(180deg, #123068, #0d2050);
   opacity: 0;
 }
 .depth-l2 {
-  background: linear-gradient(180deg, #0b0b16, #07070c);
+  background: linear-gradient(180deg, #0c1a3d, #0a1733);
   opacity: 0;
 }
 .depth-snow {

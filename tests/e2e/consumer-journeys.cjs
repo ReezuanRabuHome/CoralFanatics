@@ -281,26 +281,6 @@ function expect(cond, msg) {
     expect((await logo.getAttribute("data-playing")) === "true", "bubbles did not play");
   });
 
-  await check("Header follows the surface: dark on shop pages, light on reading pages", async () => {
-    const headerSum = async (path) => {
-      await d.goto(BASE + path, { waitUntil: "load" });
-      await d.waitForTimeout(400);
-      return d.getByRole("banner").evaluate((el) => {
-        // Computed colours can be oklab(); paint onto a canvas to read plain RGB.
-        const bg = getComputedStyle(el).backgroundColor;
-        const c = document.createElement("canvas").getContext("2d");
-        c.fillStyle = bg;
-        c.fillRect(0, 0, 1, 1);
-        const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
-        return [bg, r + g + b];
-      });
-    };
-    const [darkBg, dark] = await headerSum("/new-arrivals");
-    expect(dark < 200, `header not dark on a shop page: ${darkBg}`);
-    const [lightBg, light] = await headerSum("/policies/delivery");
-    expect(light > 600, `header not light on a reading page: ${lightBg}`);
-  });
-
   await check("Specimen card ID decodes on hover and settles on the real code", async () => {
     await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
     const card = d.locator("main a.card").filter({ has: d.locator("[data-specimen-id]") }).first();
@@ -449,40 +429,52 @@ function expect(cond, msg) {
     expect(dot === "rgb(235, 196, 85)", `New dot colour is ${dot}`);
   });
 
-  await check("Black actinic colours: near-black page, royal-blue button with white text", async () => {
+  const paint = (loc, prop) => loc.evaluate((el, p) => {
+    // Computed colours can be oklab(); paint onto a canvas to read plain RGB.
+    const c = document.createElement("canvas").getContext("2d");
+    c.fillStyle = getComputedStyle(el)[p];
+    c.fillRect(0, 0, 1, 1);
+    return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
+  }, prop);
+
+  await check("Deep sea colours on every page: navy background, gold button with navy text", async () => {
+    for (const path of ["/corals/sps/lime-acropora/cf-sps-0146", "/policies/delivery"]) {
+      await d.goto(BASE + path, { waitUntil: "load" });
+      const bg = await paint(d.locator("main [data-surface], [data-surface='actinic']").last(), "backgroundColor");
+      expect(bg === "10,23,51", `${path} background is ${bg}`);
+    }
     await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
-    const rgb = (sel, prop) => d.locator(sel).first().evaluate((el, p) => {
-      const c = document.createElement("canvas").getContext("2d");
-      c.fillStyle = getComputedStyle(el)[p];
-      c.fillRect(0, 0, 1, 1);
-      return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
-    }, prop);
-    const bg = await rgb("[data-surface='actinic']", "backgroundColor");
-    expect(bg === "7,7,12", `page background is ${bg}`);
-    const btn = await rgb("main button.btn-primary", "backgroundColor");
-    expect(btn === "66,80,240", `button is ${btn}`);
-    const txt = await rgb("main button.btn-primary", "color");
-    expect(txt === "255,255,255", `button text is ${txt}`);
+    const btn = d.locator("main button.btn-primary").first();
+    expect((await paint(btn, "backgroundColor")) === "235,196,85", "button is not gold");
+    expect((await paint(btn, "color")) === "10,23,51", "button text is not navy");
   });
 
-  await check("New Arrivals wording is gold, and stays readable on light pages", async () => {
-    const rgb = (loc) => loc.evaluate((el) => {
-      const c = document.createElement("canvas").getContext("2d");
-      c.fillStyle = getComputedStyle(el).color;
-      c.fillRect(0, 0, 1, 1);
-      return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
-    });
-    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
-    const nav = await rgb(d.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "New Arrivals" }));
-    expect(nav === "235,196,85", `nav link on a dark page is ${nav}`);
-    const h1 = await rgb(d.locator("main h1"));
-    expect(h1 === "235,196,85", `page heading is ${h1}`);
-    const foot = await rgb(d.locator("footer").getByRole("link", { name: "New Arrivals" }));
-    expect(foot === "235,196,85", `footer link is ${foot}`);
-    await d.goto(BASE + "/policies/delivery", { waitUntil: "load" });
+  await check("Checkout is dark navy too, header included", async () => {
+    await d.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await d.getByRole("button", { name: "Add to bag" }).first().click();
+    await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
+    await d.waitForURL(/\/checkout\/?$/);
     await d.waitForTimeout(400);
-    const navLight = await rgb(d.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "New Arrivals" }));
-    expect(navLight === "122,92,12", `nav link on a light page is ${navLight}`);
+    const page = await paint(d.locator("main [data-surface]").first(), "backgroundColor");
+    expect(page === "10,23,51", `checkout background is ${page}`);
+    // The header is 80% opaque, so allow a little rounding in each channel.
+    const header = (await paint(d.getByRole("banner"), "backgroundColor")).split(",").map(Number);
+    expect([10, 23, 51].every((v, i) => Math.abs(v - header[i]) <= 2), `checkout header is ${header.join(",")}`);
+  });
+
+  await check("Top menu words are gold on every page; page titles and footer stay white", async () => {
+    for (const path of ["/new-arrivals", "/policies/delivery"]) {
+      await d.goto(BASE + path, { waitUntil: "load" });
+      await d.waitForTimeout(300);
+      for (const name of ["New Arrivals", "Corals", "Marine Life", "Equipment", "Our Story"]) {
+        const c = await paint(d.getByRole("navigation", { name: "Main" }).getByRole("link", { name }), "color");
+        expect(c === "235,196,85", `${name} on ${path} is ${c}`);
+      }
+    }
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    expect((await paint(d.locator("main h1"), "color")) === "238,242,255", "page title is not white");
+    const foot = await paint(d.locator("footer").getByRole("link", { name: "New Arrivals" }), "color");
+    expect(foot !== "235,196,85", "footer link is still gold");
   });
 
   await check("No JavaScript errors during the journeys", async () => {

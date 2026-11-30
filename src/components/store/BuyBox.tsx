@@ -32,7 +32,7 @@ export function BuyBox({ p }: { p: Product }) {
                   type="button"
                   aria-pressed={on}
                   onClick={() => { setVariantId(x.id); setQty(1); }}
-                  className={`flex items-center justify-between rounded-xl border px-5 py-4 text-left transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-line hover:border-fg-3"}`}
+                  className={`flex items-center justify-between rounded-xl border px-5 py-4 text-left transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-field hover:border-fg-2"}`}
                 >
                   <span className="text-[17px] font-medium">{x.name}</span>
                   <span className="tabular text-[15px] text-fg-2">{x.stock > 0 ? formatPrice(x.priceCents) : "Sold out"}</span>

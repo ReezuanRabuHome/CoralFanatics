@@ -84,7 +84,7 @@ export function CoralListing({ items }: { items: Specimen[] }) {
           Filter{active.length ? ` (${active.length})` : ""}
         </button>
         {active.map((a) => (
-          <button key={`${a.key}-${a.id}`} onClick={() => toggle(a.key, a.id)} className="btn btn-sm btn-quiet gap-1 ring-1 ring-line">
+          <button key={`${a.key}-${a.id}`} onClick={() => toggle(a.key, a.id)} className="btn btn-sm btn-quiet gap-1 ring-1 ring-field">
             {a.label} <X className="size-3.5" aria-label="Remove filter" />
           </button>
         ))}

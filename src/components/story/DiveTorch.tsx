@@ -69,7 +69,7 @@ export function DiveTorch({ src, alt, title, caption }: { src: string; alt: stri
   }, [inView, reduced]);
 
   return (
-    <section ref={ref} data-torch data-reduced={reduced ? "true" : "false"} className="torch relative overflow-hidden bg-[#05040f]">
+    <section ref={ref} data-torch data-reduced={reduced ? "true" : "false"} className="torch relative overflow-hidden bg-[#06102a]">
       <div className="torch-photo absolute inset-0">
         <Photo src={src} alt={alt} ratio="auto" className="h-full !bg-transparent" sizes="100vw" />
       </div>

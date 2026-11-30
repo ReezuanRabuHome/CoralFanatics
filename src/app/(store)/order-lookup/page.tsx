@@ -45,7 +45,7 @@ export default function OrderLookupPage() {
               <input id="email" name="email" type="email" required autoComplete="email" className="field" />
             </div>
             {miss && (
-              <p role="alert" className="t-small text-red-600">
+              <p role="alert" className="t-small text-[#f5a090]">
                 We couldn&rsquo;t find an order with those details. Check the number in your confirmation email.
               </p>
             )}
@@ -63,7 +63,7 @@ export default function OrderLookupPage() {
                 [found.method === "COLLECTION" ? "Collected" : "Delivered", false],
               ].map(([label, done], i) => (
                 <li key={String(label)} className="flex items-center gap-4">
-                  <span className={`grid size-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${done ? "bg-[#2f7d5b] text-white" : "bg-surface-2 text-fg-3 ring-1 ring-line"}`}>
+                  <span className={`grid size-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${done ? "bg-[#2f7d5b] text-white" : "bg-surface-2 text-fg-2 ring-1 ring-field"}`}>
                     {done ? <Check className="size-4" strokeWidth={2.5} /> : i + 1}
                   </span>
                   <span className={done ? "font-medium" : "text-fg-2"}>{label}</span>

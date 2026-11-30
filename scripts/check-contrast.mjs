@@ -10,7 +10,7 @@ const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "ut
 
 const pairs = [
   ["fg", "surface", 4.5], ["fg", "surface-2", 4.5], ["fg-2", "surface", 4.5], ["fg-2", "surface-2", 4.5],
-  ["link", "surface", 4.5], ["link", "surface-2", 4.5], ["accent-fg", "accent", 4.5], ["fg-3", "surface", 3], ["warn", "surface", 3], ["gold-text", "surface", 4.5], ["gold-text", "surface-2", 4.5],
+  ["link", "surface", 4.5], ["link", "surface-2", 4.5], ["accent-fg", "accent", 4.5], ["fg-3", "surface", 3], ["warn", "surface", 3], ["gold-text", "surface", 4.5], ["gold-text", "surface-2", 4.5], ["field", "surface-2", 3],
 ];
 
 function block(selector) {
