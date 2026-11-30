@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import type { Metadata } from "next";
 import { ChevronRight } from "lucide-react";
-import { coralTypes, getSpecimen, specimens } from "@/data/sample";
 import { formatPrice } from "@/lib/money";
 import { AddToBagButton } from "@/components/store/bag";
 import { CopyId, DetailTabs, Gallery } from "@/components/store/pdp";
@@ -11,15 +10,18 @@ import { Shelf, SpecimenCard } from "@/components/store/cards";
 import { WordsIn } from "@/components/motion/Text";
 import { StatusFlip } from "@/components/motion/StatusFlip";
 import { fulfilment, policies } from "@/config/placeholders";
+import { coralSiblings, getCoral, moreCorals } from "@/modules/storefront/corals";
+import { resolveCoralPage } from "@/modules/storefront/coral-page";
+import { coralNavLabel } from "@/modules/storefront/map";
+import { DescriptionBlocks } from "@/components/store/DescriptionBlocks";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
 
-export function generateStaticParams() {
-  return specimens.map((s) => ({ type: s.type, species: s.speciesSlug, code: s.code.toLowerCase() }));
-}
+/** Status changes the moment staff or a checkout change it: read from the database on every visit. */
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
-  const s = getSpecimen((await params).code);
+  const s = await getCoral((await params).code);
   return s ? { title: `${s.species} ${s.code}`, description: `${s.species} (${s.scientificName}). Unique specimen ${s.code}.` } : {};
 }
 
@@ -32,12 +34,36 @@ const statusCopy = {
 } as const;
 
 export default async function SpecimenPage({ params }: { params: Params }) {
-  const { code } = await params;
-  const s = getSpecimen(code);
-  if (!s) notFound();
-  const type = coralTypes[s.type];
-  const siblings = specimens.filter((x) => x.speciesSlug === s.speciesSlug && x.code !== s.code && x.status === "AVAILABLE");
-  const more = specimens.filter((x) => x.type === s.type && x.speciesSlug !== s.speciesSlug && x.status === "AVAILABLE").slice(0, 8);
+  const { type, species, code } = await params;
+  const page = await resolveCoralPage(type, species, code);
+  if (page.kind === "notFound") notFound();
+  if (page.kind === "redirect") permanentRedirect(page.href);
+  const s = page.coral;
+  const [siblings, more] = await Promise.all([coralSiblings(s.code), moreCorals(s.type, s.code)]);
+  // Rows the shop hasn't filled in are left out.
+  const facts = (
+    [
+      ["Size", s.sizeNote],
+      ["Lighting", s.lighting],
+      ["Flow", s.flow],
+      ["Placement", s.placement],
+      ["Care", s.care],
+      ["Growth", s.growth],
+    ] as [string, string | null | undefined][]
+  ).filter((f): f is [string, string] => Boolean(f[1]));
+  const careLine = [
+    [
+      s.lighting && `${s.lighting} lighting`,
+      s.flow && `${s.flow.toLowerCase()} flow`,
+      s.placement && `best placed in the ${s.placement.toLowerCase()} part of the reef`,
+    ]
+      .filter(Boolean)
+      .join(", "),
+    s.care && `Suited to ${s.care.toLowerCase()} reef keepers`,
+  ]
+    .filter(Boolean)
+    .map((part) => `${part}. `)
+    .join("");
   const canBuy = s.status === "AVAILABLE";
 
   return (
@@ -45,7 +71,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
       <div className="container-wide pt-20 pb-16 lg:pt-24">
         <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
           <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">
-            {s.type === "mushrooms" ? "Mushrooms" : `${type.label} Corals`}
+            {coralNavLabel(s.typeLabel)}
           </Link>
           <ChevronRight className="size-3.5" aria-hidden />
           <span>{s.subType}</span>
@@ -56,7 +82,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
             <Gallery
               tone="specimen"
               note="Actual specimen"
-              photos={s.photo ? [s.photo] : []}
+              photos={s.photos}
               labels={[`${s.code}, top-down at the photo station`, `${s.code}, angled side view`, `${s.code}, with scale reference`]}
             />
           </div>
@@ -103,17 +129,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
 
             <div className="mt-10">
               <h2 className="eyebrow mb-3">This specimen</h2>
-              <FactsGrid
-                facts={[
-                  ["Size", `${s.sizeCm} cm`],
-                  ["Lighting", s.lighting],
-                  ["Flow", s.flow],
-                  ["Placement", s.placement],
-                  ["Care", s.care],
-                  ["Growth", s.growth],
-                  ["Tank", s.tank],
-                ]}
-              />
+              <FactsGrid facts={facts} />
             </div>
             <p className="t-small mt-4 text-fg-2">Photographed under reef lighting. Colours vary with your lighting and display.</p>
           </div>
@@ -128,7 +144,13 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 content: (
                   <div className="space-y-4">
                     <p>{s.notes}</p>
-                    <p className="text-fg-2">The species description for {s.species} will be written by the shop and shared by every piece of this species.</p>
+                    {s.description?.length ? (
+                      <DescriptionBlocks blocks={s.description} />
+                    ) : (
+                      <p className="text-fg-2">
+                        The species description for {s.species} will be written by the shop and shared by every piece of this species.
+                      </p>
+                    )}
                   </div>
                 ),
               },
@@ -137,8 +159,8 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 label: "Care",
                 content: (
                   <p>
-                    {s.lighting} lighting, {s.flow.toLowerCase()} flow, best placed in the {s.placement.toLowerCase()} part of the reef. Suited to{" "}
-                    {s.care.toLowerCase()} reef keepers. <span className="text-fg-2">Water parameters will be added if provided by the shop.</span>
+                    {careLine}
+                    <span className="text-fg-2">Water parameters will be added if provided by the shop.</span>
                   </p>
                 ),
               },
@@ -170,7 +192,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
         </div>
       )}
       <div className="border-t border-line bg-surface">
-        <Shelf title={`More ${type.label}.`} tagline="You may also like.">
+        <Shelf title={`More ${s.typeLabel}.`} tagline="You may also like.">
           {more.map((x) => (
             <li key={x.code}>
               <SpecimenCard s={x} />

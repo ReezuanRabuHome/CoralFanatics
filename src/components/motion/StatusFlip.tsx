@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { SpecimenStatus } from "@/data/sample";
+import type { SpecimenStatus } from "@/modules/storefront/types";
 import { specimenStatusMeta } from "@/components/StatusBadge";
 
 const HALF_MS = 180;

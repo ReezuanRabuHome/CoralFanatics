@@ -1,4 +1,4 @@
-import type { SpecimenStatus } from "@/data/sample";
+import type { SpecimenStatus } from "@/modules/storefront/types";
 
 type Tone = "success" | "warning" | "danger" | "info" | "neutral";
 

@@ -205,6 +205,39 @@ function expect(cond, msg) {
     expect(!(await d.getByRole("button", { name: "Scroll back" }).first().isDisabled()), "did not scroll");
   });
 
+  await check("The coral page has no Tank row", async () => {
+    await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+    const rows = await d.locator("main dl dt").allInnerTexts();
+    expect(rows.includes("Size") && rows.includes("Lighting"), `fact rows missing: ${rows.join(", ")}`);
+    expect(!rows.some((r) => /tank/i.test(r)), `Tank row still shown: ${rows.join(", ")}`);
+    expect((await d.locator("main dl dd").first().innerText()).trim() === "6 cm", "size is not shown as typed");
+  });
+
+  await check("A coral page opens from a wrong-case address by redirecting to the canonical one", async () => {
+    const res = await d.goto(BASE + "/corals/sps/lime-acropora/CF-SPS-0146", { waitUntil: "load" });
+    expect(new URL(d.url()).pathname === "/corals/sps/lime-acropora/cf-sps-0146", `ended on ${d.url()}`);
+    expect(res.status() === 200, `status ${res.status()}`);
+    const gone = await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-9999", { waitUntil: "load" });
+    expect(gone.status() === 404, `unknown coral gave ${gone.status()}`);
+  });
+
+  await check("Soft corals page lists the soft corals; /corals/mushrooms redirects to its Mushrooms filter", async () => {
+    const res = await d.request.get(BASE + "/corals/mushrooms", { maxRedirects: 0 });
+    expect(res.status() === 308 && res.headers()["location"] === "/corals/soft-corals?type=Mushrooms", `got ${res.status()} ${res.headers()["location"]}`);
+    await d.goto(BASE + "/corals/mushrooms", { waitUntil: "load" });
+    expect(d.url() === BASE + "/corals/soft-corals?type=Mushrooms", `ended on ${d.url()}`);
+    await d.getByRole("heading", { level: 1, name: "Soft corals" }).waitFor();
+    await d.getByRole("button", { name: /^Filter \(1\)/ }).waitFor({ timeout: 5000 });
+    expect((await d.locator("main ul li a[href*='/corals/soft-corals/']").count()) > 0, "no soft corals listed");
+    expect(
+      (await d.getByRole("link", { name: "Soft corals" }).count()) > 0 && (await d.getByRole("link", { name: /^Mushrooms$/ }).count()) === 0,
+      "menus still say Mushrooms",
+    );
+    // An unknown ?type= shows the whole list, never an error.
+    const all = await d.goto(BASE + "/corals/soft-corals?type=Nonsense", { waitUntil: "load" });
+    expect(all.status() === 200 && (await d.getByRole("button", { name: /^Filter$/ }).count()) === 1, "unknown ?type= did not show the plain list");
+  });
+
   await check("Equipment category links filter the listing", async () => {
     await d.goto(BASE + "/equipment?sub=Filtration", { waitUntil: "load" });
     // The filter reads ?sub= in the browser after hydration; wait for the active chip.

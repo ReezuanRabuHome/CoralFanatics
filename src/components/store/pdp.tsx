@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { MediaPhoto } from "@/components/MediaPhoto";
 import { Photo } from "@/components/Photo";
+import type { PhotoRef } from "@/modules/storefront/types";
 
 /** Large single image with quiet dot pagination. */
 export function Gallery({
@@ -14,7 +16,8 @@ export function Gallery({
   labels: string[];
   tone: "specimen" | "light" | "white";
   note?: string;
-  photos?: string[];
+  /** File paths (sample photos) or photos from the photo store. */
+  photos?: (string | PhotoRef)[];
 }) {
   const [i, setI] = useState(0);
   // Real photos replace the placeholder slots; with photos we show only those.
@@ -22,14 +25,25 @@ export function Gallery({
   return (
     <div className="lg:sticky lg:top-20">
       <div className="relative overflow-hidden rounded-[28px]">
-        <Photo
-          src={photos[i]}
-          alt={labels[i] ?? ""}
-          tone={tone}
-          className={tone === "white" ? "!bg-white" : ""}
-          sizes="(min-width: 1024px) 55vw, 100vw"
-          priority
-        />
+        {typeof photos[i] === "object" ? (
+          <MediaPhoto
+            photo={photos[i] as PhotoRef}
+            alt={labels[i] ?? ""}
+            tone={tone}
+            className={tone === "white" ? "!bg-white" : ""}
+            sizes="(min-width: 1024px) 55vw, 100vw"
+            priority
+          />
+        ) : (
+          <Photo
+            src={photos[i] as string | undefined}
+            alt={labels[i] ?? ""}
+            tone={tone}
+            className={tone === "white" ? "!bg-white" : ""}
+            sizes="(min-width: 1024px) 55vw, 100vw"
+            priority
+          />
+        )}
         {note && <p className="absolute top-4 right-4 rounded-full bg-black/45 px-3 py-1 text-[12px] font-medium text-white/90 backdrop-blur-md">{note}</p>}
       </div>
       {labels.length > 1 && (

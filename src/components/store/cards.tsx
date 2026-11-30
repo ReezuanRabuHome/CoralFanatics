@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { MediaPhoto } from "@/components/MediaPhoto";
 import { Photo } from "@/components/Photo";
 import { IdDecode } from "@/components/motion/IdDecode";
-import { fromPrice, productHref, specimenHref, totalStock, type Product, type Specimen } from "@/data/sample";
+import { fromPrice, productHref, totalStock, type Product } from "@/data/sample";
+import { specimenHref } from "@/modules/storefront/map";
+import type { PhotoRef, SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
 
 /**
@@ -26,7 +29,15 @@ function NewLabel() {
 
 const titleClass = "font-heading text-[19px] leading-tight font-medium tracking-[-0.01em]";
 
-export function SpecimenCard({ s, className = "", tabIndex }: { s: Specimen; className?: string; tabIndex?: number }) {
+/**
+ * What a coral card needs. The database view fits; so does the sample coral the home page, search and new
+ * arrivals still read until they move to the database (its photo is a file path, not a photo reference).
+ */
+export type CardSpecimen = Pick<SpecimenView, "code" | "speciesSlug" | "species" | "type" | "priceCents" | "status" | "listedDaysAgo"> & {
+  photo?: PhotoRef | string;
+};
+
+export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen; className?: string; tabIndex?: number }) {
   const sold = s.status === "SOLD";
   const note = s.status === "RESERVED" ? "Reserved in checkout" : sold ? "Sold" : null;
   return (
@@ -34,12 +45,21 @@ export function SpecimenCard({ s, className = "", tabIndex }: { s: Specimen; cla
       <span aria-hidden className="fluoro-glow" />
       <div className="fluoro-body">
         <div className={`overflow-hidden ${sold ? "opacity-50" : ""}`}>
-          <Photo
-            src={s.photo}
-            alt={`${s.species}, specimen ${s.code}`}
-            sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
-            imgClassName="fluoro-photo"
-          />
+          {typeof s.photo === "object" ? (
+            <MediaPhoto
+              photo={s.photo}
+              alt={`${s.species}, specimen ${s.code}`}
+              sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
+              imgClassName="fluoro-photo"
+            />
+          ) : (
+            <Photo
+              src={s.photo}
+              alt={`${s.species}, specimen ${s.code}`}
+              sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
+              imgClassName="fluoro-photo"
+            />
+          )}
         </div>
         <div className="px-4 pt-4 pb-5">
           {s.listedDaysAgo <= 1 && !sold && <NewLabel />}

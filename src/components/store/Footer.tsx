@@ -9,7 +9,7 @@ const cols = [
       ["New Arrivals", "/new-arrivals"],
       ["SPS Corals", "/corals/sps"],
       ["LPS Corals", "/corals/lps"],
-      ["Mushrooms", "/corals/mushrooms"],
+      ["Soft corals", "/corals/soft-corals"],
     ],
   },
   {

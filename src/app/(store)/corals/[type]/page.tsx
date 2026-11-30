@@ -3,23 +3,29 @@ import type { Metadata } from "next";
 import { CoralListing } from "@/components/store/CoralListing";
 import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
-import { coralTypes, specimens, type CoralType } from "@/data/sample";
+import { coralNavLabel } from "@/modules/storefront/map";
+import { getCoralType, listCoralTypes, listCorals } from "@/modules/storefront/corals";
 
-export function generateStaticParams() {
-  return Object.keys(coralTypes).map((type) => ({ type }));
-}
+/** Shoppers see live status: this page is read from the database on every visit. */
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ type: string }> }): Promise<Metadata> {
-  const { type } = await params;
-  const t = coralTypes[type as CoralType];
-  return t ? { title: `${t.label} corals`, description: t.blurb } : {};
+  const t = await getCoralType((await params).type);
+  return t ? { title: t.title, description: t.blurb } : {};
 }
 
-export default async function CoralTypePage({ params }: { params: Promise<{ type: string }> }) {
+export default async function CoralTypePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ type: string }>;
+  searchParams: Promise<{ type?: string | string[] }>;
+}) {
   const { type } = await params;
-  const meta = coralTypes[type as CoralType];
+  const meta = await getCoralType(type);
   if (!meta) notFound();
-  const items = specimens.filter((s) => s.type === type);
+  const [types, items, query] = await Promise.all([listCoralTypes(), listCorals(type), searchParams]);
+  const initialType = typeof query.type === "string" ? query.type : undefined;
 
   return (
     <div className="bg-surface">
@@ -33,15 +39,9 @@ export default async function CoralTypePage({ params }: { params: Promise<{ type
           </p>
         </header>
         <div className="mb-8 border-b border-line">
-          <SubNav
-            current={`/corals/${type}`}
-            items={(Object.keys(coralTypes) as CoralType[]).map((t) => ({
-              label: `${coralTypes[t].label} Corals`.replace("Mushrooms Corals", "Mushrooms"),
-              href: `/corals/${t}`,
-            }))}
-          />
+          <SubNav current={`/corals/${type}`} items={types.map((t) => ({ label: coralNavLabel(t.label), href: `/corals/${t.slug}` }))} />
         </div>
-        <CoralListing items={items} />
+        <CoralListing items={items} initialType={initialType} />
       </div>
     </div>
   );

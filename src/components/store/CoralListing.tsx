@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { SpecimenCard } from "@/components/store/cards";
-import type { Specimen } from "@/data/sample";
+import type { SpecimenView as Specimen } from "@/modules/storefront/types";
 
 const priceBands = [
   { id: "u50", label: "Under S$50", test: (c: number) => c < 5000 },
@@ -38,14 +38,15 @@ function test(s: Specimen, key: Key, id: string) {
     case "lighting":
       return s.lighting === id;
     case "flow":
-      return s.flow.includes(id);
+      return s.flow?.includes(id) ?? false;
     case "care":
       return s.care === id;
   }
 }
 
-export function CoralListing({ items }: { items: Specimen[] }) {
-  const [f, setF] = useState<Filters>(empty);
+/** `initialType` preselects the Type filter (?type=Mushrooms); a name no coral here has is ignored. */
+export function CoralListing({ items, initialType }: { items: Specimen[]; initialType?: string }) {
+  const [f, setF] = useState<Filters>(() => ({ ...empty, sub: initialType && items.some((s) => s.subType === initialType) ? [initialType] : [] }));
   const [showSold, setShowSold] = useState(false);
   const [sort, setSort] = useState<keyof typeof sorts>("newest");
   const [open, setOpen] = useState(false);
