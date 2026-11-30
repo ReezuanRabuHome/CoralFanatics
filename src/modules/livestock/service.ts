@@ -56,8 +56,13 @@ async function codeForSpecies(tx: Tx, speciesId: string): Promise<{ species: { i
   if (species.status === "ARCHIVED") refuse("This species is archived.");
   let cat = await tx.category.findUnique({ where: { id: species.categoryId } });
   while (cat && !cat.specimenCode && cat.parentId) cat = await tx.category.findUnique({ where: { id: cat.parentId } });
-  if (!cat?.specimenCode) refuse("This species' category has no ID code yet.");
-  return { species, code: cat!.specimenCode! };
+  if (!cat?.specimenCode) return refuse("This species' category has no ID code yet.");
+  // Hold the category's code still until this coral is saved: a code change waits for us (and is then
+  // refused, as the code has issued an ID), or goes first and we read the new code.
+  await tx.$queryRaw`SELECT id FROM "Category" WHERE id = ${cat.id} FOR SHARE`;
+  const locked = (await tx.category.findUnique({ where: { id: cat.id } }))?.specimenCode;
+  if (!locked) refuse("This species' category has no ID code yet.");
+  return { species, code: locked! };
 }
 
 async function attachPhotos(tx: Tx, actor: Actor, specimenId: string, coralCode: string, speciesName: string, ids: string[], existing: number) {
@@ -80,13 +85,22 @@ async function attachPhotos(tx: Tx, actor: Actor, specimenId: string, coralCode:
   }
 }
 
-async function loadCoral(tx: Tx, c: string) {
+/** Takes the coral's row lock, so changes to one coral (its photos, status, details) happen one at a time. */
+const lockCoral = (tx: Tx, c: string) => tx.$queryRaw`SELECT id FROM "Specimen" WHERE code = ${c} FOR UPDATE`;
+
+async function loadCoral(tx: Tx | typeof prisma, c: string) {
   return (
     (await tx.specimen.findUnique({
       where: { code: c },
       include: { product: true, reservedOrder: { select: { number: true } }, _count: { select: { images: true } } },
     })) ?? refuse("That coral no longer exists.")
   );
+}
+
+/** loadCoral inside a transaction, after taking the coral's lock. */
+async function loadCoralLocked(tx: Tx, c: string) {
+  await lockCoral(tx, c);
+  return loadCoral(tx, c);
 }
 
 const createSchema = z.object({
@@ -153,15 +167,17 @@ export function updateCoral(actor: Actor, input: unknown): Promise<Result> {
     await requireCan(actor, "catalog.edit", NO_EDIT);
     const d = parse(z.object({ code, priceCents: cents.optional(), sizeNote, notes }), input);
     return prisma.$transaction(async (tx) => {
-      const s = await loadCoral(tx, d.code);
+      const s = await loadCoralLocked(tx, d.code);
       if (!EDITABLE.includes(s.status)) refuse("This coral is sold or in a checkout and can't be edited.");
       const priceChange = d.priceCents !== undefined && d.priceCents !== s.priceCents;
       // Staff may adjust a draft that was never published; after that, price changes need catalog.price.
       if (priceChange && s.firstPublishedAt) await requireCan(actor, "catalog.price", "Ask the Owner to change prices.");
+      const sizeChange = d.sizeNote !== undefined && (d.sizeNote || null) !== s.sizeNote;
+      const notesChange = d.notes !== undefined && (d.notes || null) !== s.specimenNotes;
       const data = {
         ...(priceChange ? { priceCents: d.priceCents } : {}),
-        ...(d.sizeNote !== undefined ? { sizeNote: d.sizeNote || null } : {}),
-        ...(d.notes !== undefined ? { specimenNotes: d.notes || null } : {}),
+        ...(sizeChange ? { sizeNote: d.sizeNote || null } : {}),
+        ...(notesChange ? { specimenNotes: d.notes || null } : {}),
       };
       if (!Object.keys(data).length) return {};
       const r = await tx.specimen.updateMany({ where: { id: s.id, status: s.status }, data });
@@ -194,7 +210,7 @@ export function changeCoralStatus(actor: Actor, input: unknown): Promise<Result<
   return run(async () => {
     const d = parse(statusSchema, input);
     return prisma.$transaction(async (tx) => {
-      const s = await loadCoral(tx, d.code);
+      const s = await loadCoralLocked(tx, d.code);
       const t = nextStatus(
         {
           status: s.status,
@@ -266,7 +282,7 @@ export function discardDraft(actor: Actor, input: unknown): Promise<Result> {
   return run(async () => {
     const d = parse(z.object({ code }), input);
     const keys = await prisma.$transaction(async (tx) => {
-      const s = await loadCoral(tx, d.code);
+      const s = await loadCoralLocked(tx, d.code);
       const t = nextStatus(
         {
           status: s.status,
@@ -298,7 +314,7 @@ export function addCoralPhotos(actor: Actor, input: unknown): Promise<Result> {
     await requireCan(actor, "catalog.edit", NO_EDIT);
     const d = parse(z.object({ code, uploadIds: z.array(z.string().min(1)).min(1).max(MAX_PHOTOS) }), input);
     return prisma.$transaction(async (tx) => {
-      const s = await loadCoral(tx, d.code);
+      const s = await loadCoralLocked(tx, d.code);
       if (!EDITABLE.includes(s.status)) refuse("This coral is sold or in a checkout and can't be edited.");
       await attachPhotos(tx, actor, s.id, s.code, s.product.name, d.uploadIds, s._count.images);
       await audit(tx, actor, "coral.photos_added", s.code, undefined, { added: d.uploadIds.length });
@@ -312,7 +328,7 @@ export function reorderCoralPhotos(actor: Actor, input: unknown): Promise<Result
     await requireCan(actor, "catalog.edit", NO_EDIT);
     const d = parse(z.object({ code, imageIds: z.array(z.string().min(1)).min(1).max(MAX_PHOTOS) }), input);
     return prisma.$transaction(async (tx) => {
-      const s = await loadCoral(tx, d.code);
+      const s = await loadCoralLocked(tx, d.code);
       const current = (await tx.productImage.findMany({ where: { specimenId: s.id } })).map((i) => i.id).sort();
       if (JSON.stringify([...d.imageIds].sort()) !== JSON.stringify(current)) refuse(CHANGED);
       for (const [i, id] of d.imageIds.entries()) await tx.productImage.update({ where: { id }, data: { sortOrder: i, isPrimary: i === 0 } });
@@ -346,6 +362,9 @@ export function deleteCoralPhoto(actor: Actor, input: unknown): Promise<Result> 
     await requireCan(actor, "catalog.edit", NO_EDIT);
     const d = parse(z.object({ imageId: z.string().min(1) }), input);
     const key = await prisma.$transaction(async (tx) => {
+      // Lock the coral first, then read the photo again: a delete that ran just before ours is seen.
+      const owner = (await tx.productImage.findUnique({ where: { id: d.imageId }, select: { specimenId: true } })) ?? refuse("That photo no longer exists.");
+      if (owner.specimenId) await tx.$queryRaw`SELECT id FROM "Specimen" WHERE id = ${owner.specimenId} FOR UPDATE`;
       const { img, coral } = await imageWithCoral(tx, d.imageId);
       if (!EDITABLE.includes(coral.status)) refuse("This coral is sold or in a checkout and can't be edited.");
       const remaining = await tx.productImage.findMany({ where: { specimenId: coral.id, id: { not: img.id } }, orderBy: { sortOrder: "asc" } });

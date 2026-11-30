@@ -2,15 +2,19 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 const MEDIA = mkdtempSync(join(tmpdir(), "cf-livestock-"));
 process.env.MEDIA_DIR = MEDIA;
 
 const { seed } = await import("../../prisma/seed");
 const svc = await import("@/modules/livestock/service");
-const { getSpecies, updateSpecies } = await import("@/modules/catalog/species");
+const { createSpecies, getSpecies, updateSpecies } = await import("@/modules/catalog/species");
+const { createCategory, setCategoryCode } = await import("@/modules/catalog/categories");
 const { createUploadSlot, receiveUpload } = await import("@/modules/media/uploads");
+const { LocalStorage } = await import("@/modules/media/local-storage");
+const { mediaStorage } = await import("@/modules/media/storage");
+const { purgeStaleUploads } = await import("@/modules/media/uploads");
 const { actorOf, createUser, db, resetData } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -74,6 +78,28 @@ describe("IDs", () => {
     expect((await coral(first.code)).code).toBe(first.code);
     const next = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 8500, uploadIds: [], publish: false }));
     expect(next.code).toBe("CF-LPS-0091");
+  });
+});
+
+describe("races", () => {
+  test("changing a code while a coral is created: the coral's ID uses the code the category ends with, or the change is refused", async () => {
+    const corals = await db.category.findFirstOrThrow({ where: { slug: "corals", parentId: null } });
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (let round = 0; round < 20; round++) {
+      const first = `Q${letters[round]}A`;
+      const second = `Q${letters[round]}B`;
+      const c = ok(await createCategory(actorOf(owner), { parentId: corals.id, name: `Round ${round}`, code: first }));
+      const sp = ok(
+        await createSpecies(actorOf(owner), { name: `Species ${round}`, categoryId: c.id, care: {}, colourTags: [], description: "", highlights: [] }),
+      );
+      const [change, made] = await Promise.all([
+        setCategoryCode(actorOf(owner), { id: c.id, code: second }),
+        svc.createCoral(actorOf(staff), { speciesId: sp.id, priceCents: 5000, uploadIds: [], publish: false }),
+      ]);
+      const finalCode = (await db.category.findUniqueOrThrow({ where: { id: c.id } })).specimenCode;
+      expect(finalCode).toBe(change.ok ? second : first);
+      expect(ok(made).code.split("-")[1]).toBe(finalCode);
+    }
   });
 });
 
@@ -323,6 +349,71 @@ describe("drafts, duplicates and photos", () => {
     ok(await svc.setPhotoAltText(actorOf(staff), { imageId: imgs[1]!.id, altText: "Top view under blue light" }));
     ok(await svc.deleteCoralPhoto(actorOf(staff), { imageId: imgs[0]!.id }));
     expect(await svc.deleteCoralPhoto(actorOf(staff), { imageId: imgs[1]!.id })).toEqual({ ok: false, error: "A coral on sale needs at least one photo." });
+  });
+});
+
+describe("photo races", () => {
+  test("two deletes of the last two photos of a live coral leave one photo", async () => {
+    const [a, b] = [await upload(staff), await upload(staff)];
+    ok(await svc.addCoralPhotos(actorOf(staff), { code: "CF-SPS-0142", uploadIds: [a, b] }));
+    const imgs = await db.productImage.findMany({ where: { specimen: { code: "CF-SPS-0142" } } });
+    expect(imgs).toHaveLength(2);
+    const results = await Promise.all(imgs.map((i) => svc.deleteCoralPhoto(actorOf(staff), { imageId: i.id })));
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    const left = await db.productImage.findMany({ where: { specimen: { code: "CF-SPS-0142" } } });
+    expect(left).toHaveLength(1);
+    expect(left[0]!.isPrimary).toBe(true);
+  });
+
+  test("adding photos twice at once never passes 8, and exactly one photo is main", async () => {
+    const mk = async (n: number) => {
+      const ids = [];
+      for (let i = 0; i < n; i++) ids.push(await upload(staff));
+      return ids;
+    };
+    const [x, y] = [await mk(5), await mk(5)];
+    const results = await Promise.all([x, y].map((ids) => svc.addCoralPhotos(actorOf(staff), { code: "CF-SPS-0142", uploadIds: ids })));
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    const imgs = await db.productImage.findMany({ where: { specimen: { code: "CF-SPS-0142" } }, orderBy: { sortOrder: "asc" } });
+    expect(imgs.length).toBeLessThanOrEqual(8);
+    expect(imgs.filter((i) => i.isPrimary)).toHaveLength(1);
+    expect(imgs.map((i) => i.sortOrder)).toEqual(imgs.map((_, i) => i));
+  });
+
+  test("saving without changes writes no history", async () => {
+    const c = await coral("CF-SPS-0142");
+    const before = await db.auditLog.count();
+    expect(
+      await svc.updateCoral(actorOf(owner), { code: c.code, priceCents: c.priceCents, sizeNote: c.sizeNote ?? "", notes: c.specimenNotes ?? "" }),
+    ).toMatchObject({ ok: true });
+    expect(await db.auditLog.count()).toBe(before);
+  });
+});
+
+describe("upload purge", () => {
+  test("a purge racing an attach never leaves an attached photo without files", async () => {
+    const id = await upload(staff);
+    await db.pendingUpload.update({ where: { id }, data: { createdAt: new Date(Date.now() - 25 * 3_600_000) } });
+    // The attach happens at the worst moment: while the purge is deleting files.
+    const original = LocalStorage.prototype.delete;
+    let raced = false;
+    const spy = vi.spyOn(LocalStorage.prototype, "delete").mockImplementation(async function (this: InstanceType<typeof LocalStorage>, prefix: string) {
+      if (!raced) {
+        raced = true;
+        await svc.addCoralPhotos(actorOf(staff), { code: "CF-SPS-0142", uploadIds: [id] });
+      }
+      return original.call(this, prefix);
+    });
+    try {
+      await purgeStaleUploads();
+    } finally {
+      spy.mockRestore();
+    }
+    for (const img of await db.productImage.findMany({ where: { specimen: { code: "CF-SPS-0142" } } })) {
+      expect(await mediaStorage().get(`${img.r2KeyBase}/400.jpg`)).not.toBeNull();
+    }
+    const left = await db.pendingUpload.findUnique({ where: { id } });
+    expect(left).toBeNull();
   });
 });
 

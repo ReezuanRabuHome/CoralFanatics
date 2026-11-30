@@ -1,4 +1,4 @@
-import { apiActor } from "@/modules/auth/session";
+import { apiActor, sameOrigin } from "@/modules/auth/session";
 import { checkUploadSlot, receiveUpload } from "@/modules/media/uploads";
 
 const tooBig = () => Response.json({ ok: false, error: "The file is bigger than expected." }, { status: 413 });
@@ -28,6 +28,7 @@ async function readAtMost(body: ReadableStream<Uint8Array> | null, max: number):
 export async function PUT(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const actor = await apiActor(req);
   if (!actor) return Response.json({ ok: false, error: "Sign in again." }, { status: 401 });
+  if (!sameOrigin(req)) return Response.json({ ok: false, error: "Refresh the page and try again." }, { status: 403 });
   const token = (await params).token;
   const contentType = req.headers.get("content-type") ?? "";
   const slot = await checkUploadSlot(actor, token, contentType);

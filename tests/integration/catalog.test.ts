@@ -193,7 +193,14 @@ describe("species", () => {
   test("changes are audited", async () => {
     const r = await createSpecies(actorOf(staff), await input());
     if (!r.ok) throw new Error(r.error);
-    await updateSpecies(actorOf(staff), { id: r.id, ...(await input()) });
+    await updateSpecies(actorOf(staff), { id: r.id, ...(await input({ highlights: ["Grown in house", "Colony from 2024"] })) });
     expect((await db.auditLog.findMany({ orderBy: { createdAt: "asc" } })).map((a) => a.action)).toEqual(["species.created", "species.updated"]);
+  });
+
+  test("saving without changes writes no history", async () => {
+    const r = await createSpecies(actorOf(staff), await input());
+    if (!r.ok) throw new Error(r.error);
+    expect(await updateSpecies(actorOf(staff), { id: r.id, ...(await input()) })).toMatchObject({ ok: true });
+    expect((await db.auditLog.findMany({ orderBy: { createdAt: "asc" } })).map((a) => a.action)).toEqual(["species.created"]);
   });
 });

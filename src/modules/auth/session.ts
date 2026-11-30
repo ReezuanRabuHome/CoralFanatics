@@ -1,6 +1,7 @@
 import "server-only";
 import { headers as requestHeaders } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { env } from "@/env";
 import { prisma } from "@/lib/db";
 import { auth, MAX_SESSION_AGE_MS } from "./auth";
 import { can, DEFAULT_STAFF_TOGGLES, type Permission, type Role, type StaffToggles, type Subject } from "./permissions";
@@ -61,6 +62,11 @@ export async function requireActor(h?: Headers): Promise<Actor> {
 export async function apiActor(req: Request): Promise<Actor | null> {
   const actor = await getActor(req.headers);
   return actor && !needsTwoFactorSetup(actor) ? actor : null;
+}
+
+/** True only when the request's Origin header is this site (guards upload routes against other sites). */
+export function sameOrigin(req: Request): boolean {
+  return req.headers.get("origin") === new URL(env.BETTER_AUTH_URL).origin;
 }
 
 export async function getStaffToggles(): Promise<StaffToggles> {

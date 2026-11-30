@@ -155,6 +155,8 @@ export function setCategoryCode(actor: Actor, input: unknown): Promise<Result> {
     await requireCan(actor, "catalog.edit", NO_PERMISSION);
     const data = parse(z.object({ id, code: z.string() }), input);
     return prisma.$transaction(async (tx) => {
+      // Wait for any coral being created in this category, then check whether the code has issued an ID.
+      await tx.$queryRaw`SELECT id FROM "Category" WHERE id = ${data.id} FOR UPDATE`;
       const c = (await tx.category.findUnique({ where: { id: data.id }, include: { parent: true } })) ?? refuse("That category no longer exists.");
       if (!c.parent || !isCoralsGroup(c.parent)) refuse("Only coral categories have an ID code.");
       if (c.specimenCode === data.code) return {};

@@ -75,6 +75,20 @@ const fields = (d: SpeciesInput) => ({
   highlights: d.highlights,
 });
 
+/** Equal as JSON, whatever the key order (the database stores objects with their own key order). */
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(canonical)
+    : v && typeof v === "object"
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(([, x]) => x !== undefined)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => [k, canonical(x)]),
+        )
+      : v;
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
 const audit = (tx: Tx, actor: Actor, action: string, entityId: string, before?: unknown, after?: unknown) =>
   writeAudit({ actorUserId: actor.id, actorType: "USER", action, entityType: "species", entityId, before, after }, tx);
 
@@ -166,6 +180,16 @@ export function updateSpecies(actor: Actor, input: unknown): Promise<Result> {
     return prisma.$transaction(async (tx) => {
       const before = (await tx.product.findFirst({ where: { id: d.id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
       if (!(await coralCategoryPath(tx, d.categoryId))) refuse("Choose a coral category or sub-category.");
+      const next = fields(d);
+      const same =
+        before.name === next.name &&
+        before.scientificName === next.scientificName &&
+        before.categoryId === next.categoryId &&
+        sameJson(before.careProfile ?? {}, next.careProfile) &&
+        sameJson(before.colourTags, next.colourTags) &&
+        sameJson(before.highlights, next.highlights) &&
+        sameJson((before.descriptionJson as { text?: string } | null)?.text ?? "", next.descriptionJson.text);
+      if (same) return {};
       // Existing corals keep their IDs if the species moves category: codes are fixed at creation.
       await tx.product.update({ where: { id: d.id }, data: fields(d) });
       await audit(tx, actor, "species.updated", d.id, { name: before.name, categoryId: before.categoryId }, { name: d.name, categoryId: d.categoryId });

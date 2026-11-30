@@ -30,6 +30,7 @@ function chunked(total: number, chunkSize = 64 * 1024) {
   return { stream, read: () => sent };
 }
 
+const SITE = "http://localhost:3000";
 const LIME = readFileSync("public/photos/acropora-lime.jpg"); // 2000 × 1708, a real shop photo
 
 function crc32(buf: Buffer): number {
@@ -139,6 +140,68 @@ describe("processPhoto", () => {
   });
 });
 
+describe("photo colour and transparency", () => {
+  test("a Display P3 photo keeps its colour in sRGB", async () => {
+    const [r, g, b] = [200, 120, 90];
+    // A JPEG whose stored numbers are (200, 120, 90) and which is tagged Display P3 (sharp's own P3 profile
+    // inserted as an APP2 segment, so no conversion happens while building it).
+    const solid = () => sharp({ create: { width: 1200, height: 1200, channels: 3, background: { r, g, b } } });
+    const icc = (await sharp(await solid().withIccProfile("p3").jpeg().toBuffer()).metadata()).icc!;
+    const plain = await solid().jpeg({ quality: 100, chromaSubsampling: "4:4:4" }).toBuffer();
+    const segment = Buffer.concat([
+      Buffer.from([0xff, 0xe2, (icc.length + 16) >> 8, (icc.length + 16) & 255]),
+      Buffer.from("ICC_PROFILE\0\x01\x01", "latin1"),
+      icc,
+    ]);
+    const at = plain[2] === 0xff && plain[3] === 0xe0 ? 4 + plain.readUInt16BE(4) : 2;
+    const p3 = Buffer.concat([plain.subarray(0, at), segment, plain.subarray(at)]);
+    // sharp reads it as Display P3: it carries the profile, and decoding already converts the numbers.
+    expect((await sharp(p3).metadata()).hasProfile).toBe(true);
+    const decoded = [...(await sharp(p3).raw().toBuffer()).subarray(0, 3)];
+    expect(Math.abs(decoded[0]! - r)).toBeGreaterThan(8);
+    await processPhoto(p3, "test/p3");
+    const out = (await means((await mediaStorage().get("test/p3/400.jpg"))!.data)) as number[];
+    // Display P3 → sRGB, worked out here: decode, 3×3 matrix on linear light, encode.
+    const lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const enc = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+    const [lr, lg, lb] = [r, g, b].map(lin) as [number, number, number];
+    const expected = [1.2249401 * lr - 0.2249404 * lg, -0.0420569 * lr + 1.0420571 * lg, -0.0196376 * lr - 0.0786361 * lg + 1.0982735 * lb].map(enc);
+    out.forEach((v, i) => expect(Math.abs(v - expected[i]!)).toBeLessThan(3));
+  });
+
+  test("a transparent PNG gets the shop background in JPEG and keeps transparency in WebP", async () => {
+    const png = await sharp({ create: { width: 1200, height: 1200, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([
+        {
+          input: await sharp({ create: { width: 600, height: 1200, channels: 3, background: "#cc3322" } })
+            .png()
+            .toBuffer(),
+          left: 0,
+          top: 0,
+        },
+      ])
+      .png()
+      .toBuffer();
+    await processPhoto(png, "test/alpha");
+    for (const f of ["400.jpg", "full.jpg"]) {
+      const jpg = (await mediaStorage().get(`test/alpha/${f}`))!.data;
+      const { data, info } = await sharp(jpg).raw().toBuffer({ resolveWithObject: true });
+      expect(info.channels).toBe(3);
+      const at = (x: number, y: number) => [0, 1, 2].map((c) => data[(y * info.width + x) * info.channels + c]!);
+      const [r, g, b] = at(info.width - 10, 10);
+      expect([Math.abs(r! - 10), Math.abs(g! - 23), Math.abs(b! - 51)].every((d) => d <= 3)).toBe(true);
+      expect(at(10, 10)[0]).toBeGreaterThan(150); // the opaque red part is untouched
+    }
+    const webp = await sharp((await mediaStorage().get("test/alpha/400.webp"))!.data).metadata();
+    expect(webp.hasAlpha).toBe(true);
+    const alpha = await sharp((await mediaStorage().get("test/alpha/400.webp"))!.data)
+      .extractChannel(3)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect(alpha.data[10 * alpha.info.width + alpha.info.width - 10]).toBe(0);
+  });
+});
+
 describe("upload slots", () => {
   const slot = (u: U, size = LIME.length, contentType = "image/jpeg") => createUploadSlot(actorOf(u), { contentType, size });
   const tokenOf = (url: string) => url.split("/").pop()!;
@@ -204,6 +267,21 @@ describe("upload slots", () => {
     expect(await db.pendingUpload.count()).toBe(0);
   });
 
+  test("a user can have at most 40 photos waiting", async () => {
+    for (let i = 0; i < 40; i++) {
+      const s = await slot(staff);
+      if (!s.ok) throw new Error(`slot ${i}: ${s.error}`);
+    }
+    const message = "You have 40 photos waiting. Add them to a coral or wait a day before uploading more.";
+    expect(await slot(staff)).toEqual({ ok: false, error: message });
+    // Another user is not affected.
+    expect((await slot(owner)).ok).toBe(true);
+    // A photo that gets attached no longer counts.
+    const one = (await db.pendingUpload.findFirstOrThrow({ where: { userId: staff.id } })).id;
+    await db.pendingUpload.update({ where: { id: one }, data: { status: "ATTACHED" } });
+    expect((await slot(staff)).ok).toBe(true);
+  });
+
   test("takeReadyUploads only takes the user's own READY uploads and marks them attached", async () => {
     const s = await slot(staff);
     if (!s.ok) throw new Error(s.error);
@@ -236,7 +314,7 @@ describe("upload routes", () => {
       new Request(`http://localhost:3000/api/uploads/${token}`, {
         method: "PUT",
         body,
-        headers: { ...Object.fromEntries(headersFor(cookie)), "content-type": "image/jpeg" },
+        headers: { ...Object.fromEntries(headersFor(cookie)), "content-type": "image/jpeg", origin: SITE },
         duplex: "half",
       } as RequestInit),
       {
@@ -247,7 +325,7 @@ describe("upload routes", () => {
     const res = await slotPOST(
       new Request("http://localhost:3000/api/uploads", {
         method: "POST",
-        headers: headersFor(cookie),
+        headers: { ...Object.fromEntries(headersFor(cookie)), origin: SITE },
         body: JSON.stringify({ contentType: "image/jpeg", size }),
       }),
     );
@@ -279,12 +357,41 @@ describe("upload routes", () => {
     expect(await res.json()).toMatchObject({ ok: true, uploadId: s.uploadId, width: 2000 });
   });
 
+  test("uploads from another site are refused", async () => {
+    const { cookie } = await signIn("staff@example.test");
+    const refused = { ok: false, error: "Refresh the page and try again." };
+    const post = (origin?: string) =>
+      slotPOST(
+        new Request("http://localhost:3000/api/uploads", {
+          method: "POST",
+          headers: { ...Object.fromEntries(headersFor(cookie)), ...(origin ? { origin } : {}) },
+          body: JSON.stringify({ contentType: "image/jpeg", size: 1000 }),
+        }),
+      );
+    for (const origin of ["https://evil.example", "http://localhost:3000.evil.example", undefined]) {
+      const res = await post(origin);
+      expect([res.status, await res.json()]).toEqual([403, refused]);
+    }
+    expect(await db.pendingUpload.count()).toBe(0);
+    const s = await newSlot(cookie, 1000);
+    const bad = await uploadPUT(
+      new Request(`http://localhost:3000/api/uploads/${s.uploadUrl.split("/").pop()}`, {
+        method: "PUT",
+        body: new Blob([new Uint8Array(10)]),
+        headers: { ...Object.fromEntries(headersFor(cookie)), "content-type": "image/jpeg", origin: "https://evil.example" },
+      }),
+      { params: Promise.resolve({ token: s.uploadUrl.split("/").pop()! }) },
+    );
+    expect([bad.status, await bad.json()]).toEqual([403, refused]);
+    expect((await db.pendingUpload.findUniqueOrThrow({ where: { id: s.uploadId } })).status).toBe("WAITING");
+  });
+
   test("an Owner who hasn't set up two-factor can't use the upload or photo routes", async () => {
     const { cookie } = await signIn("owner@example.test");
     const res = await slotPOST(
       new Request("http://localhost:3000/api/uploads", {
         method: "POST",
-        headers: headersFor(cookie),
+        headers: { ...Object.fromEntries(headersFor(cookie)), origin: SITE },
         body: JSON.stringify({ contentType: "image/jpeg", size: 100 }),
       }),
     );

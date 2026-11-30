@@ -17,6 +17,7 @@ import { mediaStorage } from "./storage";
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const SLOT_MINUTES = 10;
 export const HOLD_HOURS = 24;
+export const MAX_WAITING_UPLOADS = 40;
 const TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -50,6 +51,8 @@ export function createUploadSlot(actor: Actor, input: unknown): Promise<Result<{
       input,
     );
     await purgeStaleUploads();
+    const waiting = await prisma.pendingUpload.count({ where: { userId: actor.id, status: { in: ["WAITING", "READY"] } } });
+    if (waiting >= MAX_WAITING_UPLOADS) refuse(`You have ${MAX_WAITING_UPLOADS} photos waiting. Add them to a coral or wait a day before uploading more.`);
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + SLOT_MINUTES * 60_000);
     const row = await prisma.pendingUpload.create({
@@ -98,12 +101,16 @@ export async function takeReadyUploads(tx: Prisma.TransactionClient, userId: str
   return uploadIds.map((id) => rows.find((r) => r.id === id)!);
 }
 
-/** Deletes unattached uploads older than 24 hours (files too). Attached photos are never touched. */
+/**
+ * Deletes unattached uploads older than 24 hours (files too). The rows go first, in one statement that
+ * only matches unattached ones, and only those rows' files are removed: a photo being attached at the
+ * same moment is either already attached (and untouched) or gone before it could be.
+ */
 export async function purgeStaleUploads(): Promise<number> {
   const cutoff = new Date(Date.now() - HOLD_HOURS * 3_600_000);
-  const stale = await prisma.pendingUpload.findMany({ where: { createdAt: { lt: cutoff }, status: { in: ["WAITING", "READY"] } } });
+  const stale = await prisma.$queryRaw<{ keyBase: string | null }[]>`
+    DELETE FROM "PendingUpload" WHERE "createdAt" < ${cutoff} AND "status" IN ('WAITING', 'READY') RETURNING "keyBase"`;
   for (const s of stale) if (s.keyBase) await mediaStorage().delete(s.keyBase);
-  await prisma.pendingUpload.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } });
   await prisma.pendingUpload.deleteMany({ where: { createdAt: { lt: cutoff }, status: "ATTACHED" } });
   return stale.length;
 }
