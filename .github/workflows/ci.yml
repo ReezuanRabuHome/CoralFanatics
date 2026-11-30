@@ -1,0 +1,69 @@
+# Checks every push and pull request: types, lint, formatting, unit and database tests,
+# then a production build with the shopper and admin journeys. Free on GitHub Actions.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: coralfanatics
+          POSTGRES_PASSWORD: coralfanatics
+          POSTGRES_DB: coralfanatics_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U coralfanatics -d coralfanatics_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      # Test-only values. Real secrets never go in this file.
+      DATABASE_URL: postgresql://coralfanatics:coralfanatics@localhost:5432/coralfanatics_test
+      DATABASE_URL_TEST: postgresql://coralfanatics:coralfanatics@localhost:5432/coralfanatics_test
+      BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+      BETTER_AUTH_URL: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run test:integration
+      - name: Install Playwright (same version as the dev container)
+        run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: npm run e2e:setup
+      - run: npm run build
+      - run: npm run check:security
+      - run: node scripts/check-contrast.mjs
+      - name: Start the server
+        run: |
+          nohup npm start > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000 && exit 0; sleep 1; done
+          cat server.log; exit 1
+      - run: BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs
+      - run: BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
+      - name: Keep the server log when something fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-log
+          path: server.log
+          retention-days: 7

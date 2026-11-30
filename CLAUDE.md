@@ -4,17 +4,20 @@ Premium custom e-commerce site for **Coral Fanatics**, a marine reef aquarium sh
 The developer works with Claude Code; the shop owner is the client. **Read `docs/HANDOVER.md` first** for current status, open items and next steps.
 
 ## Current stage
-**Phase 2: foundations, in progress** (database, staff logins and roles, admin restyle, CI). The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
+**Phase 2: foundations, built** (database, staff logins and roles, admin restyle, CI); next is Phase 3 (catalogue management in the admin), to be brainstormed first. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
 Design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
 The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. The storefront keeps sample data until Phase 4.
 
 ## Commands
 ```bash
+docker compose up -d     # local PostgreSQL 17 (coralfanatics + coralfanatics_test); cp .env.example .env first
+npm run db:migrate       # apply/create migrations (dev DB); db:deploy applies only; db:seed loads TEST data
 npm run dev              # local dev, http://localhost:3000
 npm run build && npm start
 npm run typecheck
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 41 shopper checks, needs Playwright
-npm test                 # unit tests (Vitest)
+npm test                 # unit tests (Vitest): permission matrix, guards, env, motion helpers
+npm run test:integration # real PostgreSQL (DATABASE_URL_TEST, name must end in _test): constraints, seed, auth, limiter, users
 npm run lint && npm run format:check
 node scripts/check-contrast.mjs   # WCAG contrast of the storefront colour tokens
 npm run check:security   # after npm run build: no source maps or secrets in .next/static, no tracked .env
@@ -22,14 +25,20 @@ DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup   # test DB + test users for t
 BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs   # admin checks (server started with DATABASE_URL=$DATABASE_URL_TEST)
 BASE_URL=http://localhost:3000 OUT=docs/design/admin-rev4 node tests/e2e/admin-screenshots.cjs   # admin screens, desktop + phone
 BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.cjs   # key pages, desktop + phone
+npm run admin:create-owner -- --email <email>   # one-time first Owner invite link
+npm run admin:reset-two-factor -- --email <email>   # server-only recovery for a lost two-factor device (audited)
 ```
-Run the journey checks after any storefront change, against `npm start`.
+Run the journey checks after any storefront change, against `npm start`. CI (`.github/workflows/ci.yml`) runs all of the above on every push.
+Prisma refuses `migrate reset` from an AI agent without the user's explicit consent: don't work around it; tests use `migrate deploy` plus table truncation on `*_test` databases only.
 
 ## Where things live
 - `docs/planning/`: the 10 approved planning deliverables, plus `placeholders.md` (open business questions), `domain-and-dns.md`, `preview-deploy.md`, `photography-spec.md`
-- `src/app/(store)/`: storefront. `src/app/admin/`: admin prototype
+- `src/app/(store)/`: storefront. `src/app/admin/(auth)/`: sign-in, two-factor, invite, reset. `src/app/admin/(app)/`: signed-in admin (every page calls `requirePermission`; prototype screens show their build phase)
+- `src/modules/auth/`: Better Auth config, `permissions.ts` (role matrix, ownership rules), `rate-limit.ts`, `session.ts` (`getActor`/`requireActor`/`requirePermission`). `src/modules/users/`: tokens (invites, resets), service (rules + audit), actions. `src/modules/audit/`
+- `prisma/`: schema v1, migrations (the `*_integrity` one is hand-written SQL), TEST seed. `src/lib/db.ts`: Prisma client (server-only). `src/env.ts`: validated env
+- `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions)
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (address, hours, fees, policies, siteUrl)
-- `src/data/sample.ts`: SAMPLE products/specimens/orders (replaced by DB modules in Phase 2)
+- `src/data/sample.ts`: SAMPLE products/specimens/orders the storefront still reads (moves to the database in Phase 4; the seed mirrors it)
 - `src/lib/motion.ts`, `src/lib/{decode,depth,hold}.ts` + `src/components/motion/`, `src/components/home/`, `src/components/story/`: the eight rev 4 motions
 - `src/app/globals.css`: design tokens. Storefront uses rev 4 "Actinic" semantic tokens (`surface`, `fg`, `accent`…) inside `.surface-actinic` / `.surface-reading`; the admin uses the same tokens (rev 2 literal tokens remain only for legacy classes)
 - Design rev 4 spec: `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`; rev 3 reference screenshots in `docs/design/rev3-reference/`
@@ -41,6 +50,7 @@ Run the journey checks after any storefront change, against `npm start`.
 - **Unique specimens** (`CF-SPS-0142` etc.) must never be sold twice. See Deliverable 8 for the reservation/transaction design.
 - **Payments:** HitPay hosted checkout. Only the verified webhook marks an order paid.
 - **Security:** security headers (CSP, no framing, HSTS, nosniff, Referrer/Permissions-Policy, noindex) are defined once in `security-headers.mjs`: `next.config.ts` sends them on production builds; the journeys check them on live responses. Never put secrets, keys or private data in client code (anything sent to the browser is readable via Inspect); no source maps in production; no anti-inspect tricks (they don't protect anything and hurt accessibility). Server-side protections for Phase 2 are in Deliverable 9 §10.
+- **Admin access:** every admin page calls `requirePermission(...)` and every server action calls `requireActor()` then a service that re-checks `canManageUser`/`can` and writes `AuditLog` (`tests/unit/guards.test.ts` enforces the pattern). Never rely on hiding menu items. Role/status/grant fields are `input: false` in Better Auth; never make them client-settable. No secrets in seeds, logs or the browser (`check:security` searches browser files for the real secret values).
 - **Design (rev 4, "Actinic", colours rev 4.3 "Deep sea"):** the shop looks like a reef tank under blue LEDs, and must not read as Apple. Per the client (30 Nov): dark navy background (`#0A1733`) on **every** page, checkout included (`.surface-reading` now carries the same dark values), gold buttons (`#EBC455`, navy text), and form fields with a visible `field` border (3:1+). Type (rev 4.1, "field guide"): Newsreader (`font-heading`) for headlines in sentence case and for Latin species names in italic (`.latin`); Hanken Grotesk (`--font-store`) for body text, labels and prices; IBM Plex Mono for specimen IDs only. No uppercase section headings, no mono labels. No lime. Gold is used for: the logo, the buttons, the dot next to "New", and the five top-menu words (`text-gold-text`). All other text, including page titles and the footer, stays white. Left-aligned layouts, square-cornered buttons, no centred-headline-over-black-tile pattern, no two-word headlines with full stops. No badges or decoration for its own sake, plain concrete copy (avoid AI-sounding triplets). Text contrast must pass `scripts/check-contrast.mjs`. The admin uses the same Deep sea tokens (owner-approved 30 Nov): Hanken body, Newsreader page titles, gold primary buttons, `field` borders, components in `src/components/ui/`; prototype admin screens carry a "Prototype screen: built in Phase N" marker.
 - **Motion:** eight named motions, each in one place: Lights on (homepage hero), Depth dive (homepage scroll), Fluorescent hover + ID decode (product cards), Held for you (checkout hold panel), Status flip (specimen status), Dive torch (Our Story only, never on product photos), Current rail ("Just landed"), Logo bubbles (footer, 404). Animate only transform/opacity/clip-path, pause loops off screen, and give every motion its reduced-motion fallback. Never add filters, blends or overlays that change a product photo's colours.
 - **Placeholders** must stay identifiable (prototype badge, "to be confirmed" copy, `placeholders.md`).
