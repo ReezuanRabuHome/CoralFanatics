@@ -144,7 +144,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
             href={href({ ...query, view: "board" })}
             aria-current={view === "board" ? "true" : undefined}
             aria-label="Board view"
-            className={cn("grid size-9 place-items-center rounded-[4px]", view === "board" && "bg-surface-3")}
+            className={cn("grid size-11 place-items-center rounded-[4px]", view === "board" && "bg-surface-3")}
           >
             <LayoutGrid className="size-4" aria-hidden />
           </Link>
@@ -152,7 +152,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
             href={href({ ...query, view: "table" })}
             aria-current={view === "table" ? "true" : undefined}
             aria-label="Table view"
-            className={cn("grid size-9 place-items-center rounded-[4px]", view === "table" && "bg-surface-3")}
+            className={cn("grid size-11 place-items-center rounded-[4px]", view === "table" && "bg-surface-3")}
           >
             <Rows3 className="size-4" aria-hidden />
           </Link>

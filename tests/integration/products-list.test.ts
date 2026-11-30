@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { prisma } from "@/lib/db";
 import type { ProductStatus } from "@/generated/prisma/client";
 import { seed } from "../../prisma/seed";
 import { exportProducts } from "@/modules/catalog/product-export";
@@ -306,6 +307,37 @@ describe("bulk actions", () => {
     expect(r.changed).toEqual([counted.id]);
     expect(r.skipped).toEqual([{ id: coral.id, name: coral.name, reason: "Unique products can't move to a non-livestock category" }]);
     expect((await db.product.findUniqueOrThrow({ where: { id: coral.id } })).categoryId).toBe(coral.categoryId);
+  });
+
+  test("bulk move of a livestock product to a non-livestock category clears its care data, as a single edit does", async () => {
+    const fish = await mk("Care fish", { cat: fishId });
+    await db.product.update({ where: { id: fish.id }, data: { isLivestock: true, careProfile: { lighting: "MODERATE", reefSafe: true } } });
+    const r = await bulkProducts(actorOf(manager), { ids: [fish.id], action: "move", categoryId: equipmentId });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.changed).toEqual([fish.id]);
+    const after = await db.product.findUniqueOrThrow({ where: { id: fish.id } });
+    expect(after.isLivestock).toBe(false);
+    expect(after.careProfile).toBeNull();
+  });
+
+  test("an unexpected error on one product skips it; the others are still changed", async () => {
+    const [a, b, c] = [await mk("A", { photos: 1 }), await mk("B", { photos: 1 }), await mk("C", { photos: 1 })];
+    const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    let calls = 0;
+    const spy = vi
+      .spyOn(prisma, "$transaction")
+      .mockImplementation(((...args: unknown[]) => (++calls === 2 ? Promise.reject(new Error("boom")) : real(...args))) as never);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const r = await bulkProducts(actorOf(manager), { ids: [a.id, b.id, c.id], action: "publish" });
+      if (!r.ok) throw new Error(r.error);
+      expect(r.changed).toEqual([a.id, c.id]);
+      expect(r.skipped).toEqual([{ id: b.id, name: "B", reason: "Couldn't change it. Try again." }]);
+    } finally {
+      spy.mockRestore();
+      quiet.mockRestore();
+    }
+    expect((await db.product.findUniqueOrThrow({ where: { id: b.id } })).status).toBe("DRAFT");
   });
 
   test("unique products are left to their own pages for publishing", async () => {

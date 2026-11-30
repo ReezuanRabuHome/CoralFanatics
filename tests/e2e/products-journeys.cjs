@@ -27,6 +27,20 @@ async function check(name, fn) {
     // Keep a picture of every open page for the failure (test-results/ is uploaded by CI on failure).
     mkdirSync("test-results", { recursive: true });
     for (const [i, p] of pages.entries()) await p.screenshot({ path: `test-results/products-${results.length}-${i}.png`, fullPage: true }).catch(() => {});
+    // The CI log is all there is when the screenshots can't be downloaded: say what each page showed.
+    for (const [i, p] of pages.entries()) {
+      const seen = await p
+        .evaluate(() => ({
+          text: (document.querySelector("main") || document.body).innerText.replace(/\s+/g, " ").slice(0, 800),
+          alerts: [...document.querySelectorAll("[role=alert], [aria-live]")].map((e) => e.textContent.trim()).filter(Boolean),
+          groups: [...document.querySelectorAll("[role=group]")].map((e) => e.getAttribute("aria-label")).filter(Boolean),
+          ready: document.querySelector("[data-hydrates]")?.getAttribute("data-ready") ?? "(no marker)",
+        }))
+        .catch((e) => ({ text: `(couldn't read the page: ${e.message})`, alerts: [], groups: [], ready: "?" }));
+      console.log(
+        `--- page ${i} after "${name}": ${p.url()}\n  ready: ${seen.ready}; groups: ${seen.groups.join(" | ")}\n  alerts: ${seen.alerts.join(" | ") || "(none)"}\n  text: ${seen.text}`,
+      );
+    }
   }
 }
 function expect(cond, msg) {
@@ -71,8 +85,10 @@ async function chooseCategory(page, name) {
 async function go(page, url) {
   await page.goto(url);
   await page.waitForLoadState("networkidle");
-  // A page with a client-side form marks it data-ready once React has taken over; clicking before then is lost.
-  await page.waitForFunction(() => !document.querySelector("form[data-hydrates]") || document.querySelector('form[data-hydrates][data-ready="true"]'));
+  // Web fonts changing the text's size would move buttons under a click.
+  await page.evaluate(() => document.fonts.ready);
+  // A page with client-side controls (the editor's form, the list's bulk bar) marks one element data-ready once React has taken over; clicking before then is lost.
+  await page.waitForFunction(() => !document.querySelector("[data-hydrates]") || document.querySelector('[data-hydrates][data-ready="true"]'));
   // The site scrolls smoothly; a click that has to scroll first can then see the button still moving.
   await page.addStyleTag({ content: "html{scroll-behavior:auto !important}" });
 }
@@ -84,6 +100,28 @@ const needUrl = () => {
   return savedProductUrl;
 };
 
+/**
+ * Clicks "Add size" until the new size's group is there. A click that React doesn't act on (the page still
+ * settling on a slow machine) is tried again, but only while the group is missing, so a slow render can't
+ * add two sizes. Gives up after 5 tries with a message that says which.
+ */
+async function addSize(page, n) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if ((await size(page, n).count()) > 0) return;
+    await page.getByRole("button", { name: "Add size" }).click();
+    if (
+      await size(page, n)
+        .waitFor({ timeout: 5000 })
+        .then(
+          () => true,
+          () => false,
+        )
+    )
+      return;
+  }
+  throw new Error(`"Add size" was clicked 5 times and Size ${n} never appeared`);
+}
+
 const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: true });
 
 (async () => {
@@ -92,6 +130,11 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   const fresh = async (opts) => {
     const page = await (await browser.newContext(opts)).newPage();
     pages.push(page);
+    // THROTTLE=6 slows Chromium's CPU six times, to try the journeys the way a slow CI runner sees them.
+    if (process.env.THROTTLE && BROWSER === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.THROTTLE) });
+    }
     // Safari's engine logs "… ?_rsc=… due to access control checks" when Next.js cancels a background
     // prefetch because the page navigated first. That is browser noise, not an app error.
     const benign = (t) => /401|403|404|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
@@ -127,7 +170,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await size(staff, 1).getByLabel("Price (S$)", { exact: true }).fill("25");
     await size(staff, 1).getByLabel("Low-stock number").fill("2");
     await size(staff, 1).getByLabel("Opening stock").fill("6");
-    await staff.getByRole("button", { name: "Add size" }).click();
+    await addSize(staff, 2);
     await size(staff, 2).getByLabel("Size name").fill("Large");
     await size(staff, 2).getByLabel("Price (S$)", { exact: true }).fill("40");
     await size(staff, 2).getByLabel("Opening stock").fill("3");
@@ -174,7 +217,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     const owner = await fresh(ipad);
     await signIn(owner, "owner@e2e.test");
     await go(owner, needUrl());
-    await owner.getByRole("button", { name: "Add size" }).click();
+    await addSize(owner, 3);
     await size(owner, 3).getByLabel("Size name").fill("Spare");
     await size(owner, 3).getByLabel("Price (S$)", { exact: true }).fill("55");
     await owner.getByRole("button", { name: "Save changes" }).click();

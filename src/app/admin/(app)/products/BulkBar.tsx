@@ -103,16 +103,30 @@ export function BulkBar({
   }, [key]);
   useEffect(() => () => setSelected(EMPTY), []);
 
+  const ready = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const chosen = shown.filter((s) => sel.has(s.id));
   const n = chosen.length;
-  if (n === 0 && !summary) return null;
+  // Marks the list as interactive (like the product form), so journeys don't tick a box before React has taken over.
+  const hydration = { "data-hydrates": "", "data-ready": ready ? "true" : undefined };
+  if (n === 0 && !summary) return <span hidden {...hydration} />;
   const anyArchived = chosen.some((s) => s.status === "ARCHIVED");
 
   async function run(action: Action) {
     setBusy(true);
     setSummary(null);
-    const r = await bulkProductsAction({ ids: chosen.map((s) => s.id), action, ...(action === "move" ? { categoryId: target } : {}) });
-    setBusy(false);
+    let r: Awaited<ReturnType<typeof bulkProductsAction>>;
+    try {
+      r = await bulkProductsAction({ ids: chosen.map((s) => s.id), action, ...(action === "move" ? { categoryId: target } : {}) });
+    } catch {
+      setSummary({ error: "Something went wrong. Refresh the page and check which products changed." });
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (!r.ok) {
       setSummary({ error: r.error });
       return;
@@ -126,6 +140,7 @@ export function BulkBar({
 
   return (
     <div
+      {...hydration}
       className="sticky bottom-[4.75rem] z-40 mt-4 max-h-[70vh] overflow-y-auto lg:bottom-3 rounded-[10px] border border-field bg-surface-2 p-3 shadow-lg"
       role="region"
       aria-label="Bulk actions"

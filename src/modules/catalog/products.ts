@@ -120,7 +120,9 @@ async function transact<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   }
 }
 
-const careOf = (d: Fields, livestock: boolean) => (livestock && d.careProfile && Object.keys(d.careProfile).length ? d.careProfile : null);
+/** Care data belongs to livestock only: a product that isn't livestock keeps none. One rule for edits and bulk moves. */
+const careFor = <T extends object>(care: T | null | undefined, livestock: boolean): T | null => (livestock && care && Object.keys(care).length ? care : null);
+const careOf = (d: Fields, livestock: boolean) => careFor(d.careProfile, livestock);
 const dataOf = (d: Fields, livestock: boolean) => ({
   name: d.name,
   categoryId: d.categoryId,
@@ -835,9 +837,21 @@ async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): 
   } else {
     isLivestock = await checkCategory(tx, categoryId);
   }
-  const r = await tx.product.updateMany({ where: { id: p.id, categoryId: p.categoryId }, data: { categoryId, isLivestock } });
+  // The same consequences as editing the category: livestock follows the category, care data goes with it.
+  const care = careFor(p.careProfile as object | null, isLivestock);
+  const r = await tx.product.updateMany({
+    where: { id: p.id, categoryId: p.categoryId },
+    data: { categoryId, isLivestock, ...(care === null && p.careProfile !== null ? { careProfile: Prisma.DbNull } : {}) },
+  });
   if (r.count !== 1) refuse(CHANGED);
-  await audit(tx, actor, "product.moved", p.id, { categoryId: p.categoryId, isLivestock: p.isLivestock }, { categoryId, isLivestock, bulk: true });
+  await audit(
+    tx,
+    actor,
+    "product.moved",
+    p.id,
+    { categoryId: p.categoryId, isLivestock: p.isLivestock },
+    { categoryId, isLivestock, ...(care === null && p.careProfile !== null ? { careProfile: null } : {}), bulk: true },
+  );
 }
 
 /**
@@ -862,8 +876,14 @@ export function bulkProducts(actor: Actor, input: unknown): Promise<Result<BulkP
         );
         result.changed.push(id);
       } catch (e) {
-        if (!(e instanceof Refusal)) throw e;
-        result.skipped.push({ id, name: names.get(id) ?? "(removed)", reason: SHORT_REASON[e.message] ?? e.message });
+        const name = names.get(id) ?? "(removed)";
+        if (e instanceof Refusal) {
+          result.skipped.push({ id, name, reason: SHORT_REASON[e.message] ?? e.message });
+        } else {
+          // Not a rule: report this product as not changed and carry on with the rest.
+          console.error("bulkProducts: unexpected error", id, e);
+          result.skipped.push({ id, name, reason: "Couldn't change it. Try again." });
+        }
       }
     }
     return result;

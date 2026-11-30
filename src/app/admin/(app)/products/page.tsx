@@ -238,7 +238,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             href={href({ ...query, view: "table" })}
             aria-current={view === "table" ? "true" : undefined}
             aria-label="Table view"
-            className={cn("grid size-9 place-items-center rounded-[4px]", view === "table" && "bg-surface-3")}
+            className={cn("grid size-11 place-items-center rounded-[4px]", view === "table" && "bg-surface-3")}
           >
             <Rows3 className="size-4" aria-hidden />
           </Link>
@@ -246,7 +246,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             href={href({ ...query, view: "grid" })}
             aria-current={view === "grid" ? "true" : undefined}
             aria-label="Grid view"
-            className={cn("grid size-9 place-items-center rounded-[4px]", view === "grid" && "bg-surface-3")}
+            className={cn("grid size-11 place-items-center rounded-[4px]", view === "grid" && "bg-surface-3")}
           >
             <LayoutGrid className="size-4" aria-hidden />
           </Link>
