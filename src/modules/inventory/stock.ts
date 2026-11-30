@@ -1,3 +1,15 @@
+export type MovementKind = "RECEIVED" | "SALE_IN_STORE" | "ADJUSTMENT" | "DAMAGE" | "LIVESTOCK_LOSS" | "RETURN";
+/** Why stock changed. Sign 0 is a count: the change is worked out from the counted number. */
+export const ADJUST_REASONS = {
+  received: { type: "RECEIVED", sign: 1, label: "Received delivery" },
+  in_store_sale: { type: "SALE_IN_STORE", sign: -1, label: "In-store sale" },
+  damaged: { type: "DAMAGE", sign: -1, label: "Damaged" },
+  livestock_loss: { type: "LIVESTOCK_LOSS", sign: -1, label: "Livestock loss", livestockOnly: true },
+  count: { type: "ADJUSTMENT", sign: 0, label: "Count correction" },
+  return: { type: "RETURN", sign: 1, label: "Return" },
+} as const satisfies Record<string, { type: MovementKind; sign: 1 | -1 | 0; label: string; livestockOnly?: boolean }>;
+export type AdjustReason = keyof typeof ADJUST_REASONS;
+
 /**
  * The stock rules, written once. Pure functions (no database), shared by the products list, the export and
  * the inventory screens.

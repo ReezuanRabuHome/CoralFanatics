@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { rollUpStock, stockState } from "@/modules/inventory/stock";
+import { ADJUST_REASONS, rollUpStock, stockState } from "@/modules/inventory/stock";
 
 const v = (onHand: number, reserved = 0, lowStockThreshold = 0) => ({ onHand, reserved, lowStockThreshold });
 
@@ -34,5 +34,22 @@ describe("rollUpStock (a product)", () => {
   });
   test("a product with no sizes has nothing available", () => {
     expect(rollUpStock([])).toMatchObject({ available: 0, state: "out" });
+  });
+});
+
+describe("ADJUST_REASONS", () => {
+  test("each reason maps to its movement type and sign", () => {
+    expect(ADJUST_REASONS.received).toMatchObject({ type: "RECEIVED", sign: 1 });
+    expect(ADJUST_REASONS.in_store_sale).toMatchObject({ type: "SALE_IN_STORE", sign: -1 });
+    expect(ADJUST_REASONS.damaged).toMatchObject({ type: "DAMAGE", sign: -1 });
+    expect(ADJUST_REASONS.livestock_loss).toMatchObject({ type: "LIVESTOCK_LOSS", sign: -1, livestockOnly: true });
+    expect(ADJUST_REASONS.return).toMatchObject({ type: "RETURN", sign: 1 });
+    expect(ADJUST_REASONS.count).toMatchObject({ type: "ADJUSTMENT", sign: 0 });
+  });
+  test("only livestock loss is livestock-only, and every reason has a label", () => {
+    for (const [k, r] of Object.entries<{ label: string; livestockOnly?: boolean }>(ADJUST_REASONS)) {
+      expect(r.label.length).toBeGreaterThan(0);
+      expect(Boolean(r.livestockOnly)).toBe(k === "livestock_loss");
+    }
   });
 });
