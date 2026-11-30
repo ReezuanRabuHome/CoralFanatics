@@ -14,7 +14,7 @@ npm run dev              # local dev, http://localhost:3000
 npm run build && npm start
 npm run typecheck
 npm run build:preview    # static export to out/ (Cloudflare preview); pre-generates WebP photo sizes
-BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 35 shopper checks, needs Playwright
+BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 36 shopper checks, needs Playwright
 npm run test:unit        # pure motion/timing helpers (node --test)
 node scripts/check-contrast.mjs   # WCAG contrast of the storefront colour tokens
 REF_URL=http://localhost:3001 BASE_URL=http://localhost:3000 node tests/e2e/admin-unchanged.cjs   # admin pixel diff vs a reference build

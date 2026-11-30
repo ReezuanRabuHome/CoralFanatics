@@ -21,7 +21,8 @@ const readingRoutes = ["/checkout", "/order-lookup", "/policies"];
 type Surface = "actinic" | "reading";
 
 /**
- * Thin, translucent global navigation. Its colours follow the surface underneath it:
+ * Thin, translucent global navigation. Its colours follow the surface underneath it
+ * and switch instantly (a cross-fade passed through unreadable mid-tones):
  * the innermost [data-surface] region below the bar (actinic = dark, reading = light).
  */
 export function Header() {
@@ -54,7 +55,7 @@ export function Header() {
 
   return (
     <>
-      <header data-site-header className={`${scope} fixed inset-x-0 top-0 z-50 border-b border-line/60 bg-surface/80 text-fg backdrop-blur-xl backdrop-saturate-150 transition-colors duration-300`}>
+      <header data-site-header className={`${scope} fixed inset-x-0 top-0 z-50 border-b border-line/60 bg-surface/80 text-fg backdrop-blur-xl backdrop-saturate-150`}>
         <div className="container-wide flex h-12 items-center justify-between">
           <Link href="/" aria-label="Coral Fanatics home" className="shrink-0"><Badge size={34} href={null} priority /></Link>
           <nav aria-label="Main" className="hidden items-center gap-9 md:flex">

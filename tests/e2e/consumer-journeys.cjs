@@ -416,6 +416,17 @@ function expect(cond, msg) {
     expect((await d.locator("[data-torch]").count()) === 1, "torch section missing");
   });
 
+  await check("Header switches colours instantly, with no unreadable cross-fade", async () => {
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    const t = await d.getByRole("banner").evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { props: cs.transitionProperty, durations: cs.transitionDuration };
+    });
+    const fades = t.props.split(",").some((p) => /^(all|color|background-color|border-color)$/.test(p.trim()));
+    const timed = t.durations.split(",").some((v) => parseFloat(v) > 0);
+    expect(!(fades && timed), `header still fades its colours (${t.props} / ${t.durations})`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
