@@ -18,7 +18,7 @@ function Availability({ text }: { text: string | null }) {
 function NewLabel() {
   return (
     <p className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-fg">
-      <span aria-hidden className="size-1.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
+      <span aria-hidden data-new-dot className="size-1.5 rounded-full bg-gold shadow-[0_0_8px_var(--color-gold)]" />
       New
     </p>
   );

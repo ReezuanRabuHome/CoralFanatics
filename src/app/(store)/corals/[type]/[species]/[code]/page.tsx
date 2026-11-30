@@ -60,7 +60,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
           </div>
 
           <div className="lg:col-span-5 lg:pt-4">
-            {s.listedDaysAgo <= 1 && <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-fg"><span aria-hidden className="size-1.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />New</p>}
+            {s.listedDaysAgo <= 1 && <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-fg"><span aria-hidden data-new-dot className="size-1.5 rounded-full bg-gold shadow-[0_0_8px_var(--color-gold)]" />New</p>}
             <h1 className="t-title"><WordsIn text={s.species} /></h1>
             <p className="latin mt-2 text-[19px] text-fg-2">{s.scientificName}</p>
             <div className="mt-2"><CopyId id={s.code} /></div>

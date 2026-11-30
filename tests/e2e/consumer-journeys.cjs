@@ -443,6 +443,12 @@ function expect(cond, msg) {
     expect(/Plex Mono/.test(id), `specimen ID font: ${id}`);
   });
 
+  await check("The dot next to New is gold", async () => {
+    await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    const dot = await d.locator("main [data-new-dot]").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(dot === "rgb(235, 196, 85)", `New dot colour is ${dot}`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
