@@ -162,6 +162,8 @@ function expect(cond, msg) {
 
   await check("Equipment category links filter the listing", async () => {
     await d.goto(BASE + "/equipment?sub=Filtration", { waitUntil: "load" });
+    // The filter reads ?sub= in the browser after hydration; wait for the active chip.
+    await d.locator("a[aria-current=page]", { hasText: "Filtration" }).waitFor({ timeout: 5000 });
     const names = await d.locator("main ul li h3").allInnerTexts();
     expect(names.length === 1 && /Skimmer/.test(names[0]), `unexpected results: ${names.join(", ")}`);
   });

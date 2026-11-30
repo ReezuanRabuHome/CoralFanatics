@@ -15,6 +15,8 @@ npm run build && npm start
 npm run typecheck
 npm run build:preview    # static export to out/ (Cloudflare preview); pre-generates WebP photo sizes
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 18 shopper checks, needs Playwright
+node scripts/serve-static.mjs out 4000   # serve out/ like Cloudflare (404.html with status 404)
+BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.cjs   # key pages, desktop + phone
 ```
 Run the journey checks after any storefront change, against both `npm start` and a static server on `out/`.
 
