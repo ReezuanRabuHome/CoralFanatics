@@ -4,9 +4,9 @@ Premium custom e-commerce site for **Coral Fanatics**, a marine reef aquarium sh
 The developer works with Claude Code; the shop owner is the client. **Read `docs/HANDOVER.md` first** for current status, open items and next steps.
 
 ## Current stage
-**Phase 1: visual prototype** (storefront + admin screens, sample data, no database/auth/payments).
-Phase 2 (PostgreSQL + Prisma, Better Auth, real admin) starts only after the owner signs off the design.
-Do not start full implementation without the developer's explicit go-ahead.
+**Phase 2: foundations, in progress** (database, staff logins and roles, admin restyle, CI). The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `phase1-approved`).
+Design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
+The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. The storefront keeps sample data until Phase 4.
 
 ## Commands
 ```bash
