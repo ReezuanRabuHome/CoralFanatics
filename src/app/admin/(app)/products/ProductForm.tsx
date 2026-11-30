@@ -28,6 +28,8 @@ import {
 import { blankRow, rowsFrom, VariantRows, type Row } from "./VariantRows";
 
 const selectClass = "h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-fg focus:border-focus focus:outline-none disabled:opacity-50";
+/** Options collapse plain spaces, so each level of the category tree is indented with non-breaking spaces. */
+const INDENT = String.fromCharCode(160, 160);
 const WHOLE = /^\d{1,7}$/;
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -199,7 +201,7 @@ export function ProductForm({
                 </option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {"  ".repeat(Math.max(0, c.depth - 1))}
+                    {INDENT.repeat(Math.max(0, c.depth - 1))}
                     {c.label}
                     {c.hidden ? " (hidden)" : ""}
                   </option>

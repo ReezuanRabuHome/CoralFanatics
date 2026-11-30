@@ -100,6 +100,15 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await go(staff, BASE + "/admin/products/new");
     const categories = await staff.getByLabel("Category", { exact: true }).locator("option").allTextContents();
     expect(!categories.some((c) => /SPS|LPS|Soft corals/.test(c)), `coral categories offered: ${categories.join(", ")}`);
+    // Sub-categories are indented by their depth with non-breaking spaces (plain spaces would collapse in an option).
+    const labels = await staff
+      .getByLabel("Category", { exact: true })
+      .locator("option")
+      .evaluateAll((o) => o.map((x) => x.textContent));
+    const marine = labels.find((l) => l.trim() === "Marine life");
+    const clown = labels.find((l) => l.trim() === "Clownfish");
+    expect(marine && !/^[\s\u00a0]/.test(marine), `top-level option is indented: ${JSON.stringify(marine)}`);
+    expect(clown && /^\u00a0{2,}\S/.test(clown), `Clownfish isn't indented with non-breaking spaces: ${JSON.stringify(clown)}`);
     await staff.getByLabel("Product name").fill("Journey Pair of Clownfish");
     await chooseCategory(staff, "Clownfish");
     expect(await staff.getByLabel("This is livestock").isChecked(), "livestock isn't ticked for Clownfish");
