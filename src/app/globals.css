@@ -1,5 +1,8 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter/opsz.css";
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 
 /*
  * Reef design system, revision 2 (docs/planning/02-design-system.md).
@@ -60,14 +63,85 @@
   --color-gold-700: #84661a;
   --color-orange-500: #e2762e;
 
+  /*
+   * Rev 4 "Actinic" semantic tokens (docs/superpowers/specs/2026-11-30-actinic-restyle-design.md).
+   * Defaults are the dark actinic values; .surface-actinic / .surface-reading below
+   * swap them per region. Storefront components use only these names; the literal
+   * tokens above stay for the admin.
+   */
+  --color-surface: #0b0820;
+  --color-surface-2: #17133a;
+  --color-surface-3: #211c4d;
+  --color-line: #2a2566;
+  --color-fg: #e9ebff;
+  --color-fg-2: #a9acdd;
+  --color-fg-3: #7d80b8;
+  --color-accent: #b1e90c;
+  --color-accent-fg: #0b0820;
+  --color-link: #b9b5ff;
+  --color-glow: #8f86ff;
+  --color-glow-2: #4b46d8;
+  --color-warn: #e2762e;
+  --color-focus: #b1e90c;
+
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-sans);
+  --font-display: var(--font-sans); /* admin headings (unchanged) */
+  --font-heading: "Archivo Variable", "Arial Black", ui-sans-serif, system-ui, sans-serif; /* rev 4 storefront display */
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --ease-reef: cubic-bezier(0.25, 0.1, 0.25, 1);
   --ease-reef-slow: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/*
+ * Surface scopes. Every storefront region sits inside one of these, with a matching
+ * data-surface attribute (the header reads it to pick its own colours).
+ * Values are checked by scripts/check-contrast.mjs.
+ */
+.surface-actinic {
+  --color-surface: #0b0820;
+  --color-surface-2: #17133a;
+  --color-surface-3: #211c4d;
+  --color-line: #2a2566;
+  --color-fg: #e9ebff;
+  --color-fg-2: #a9acdd;
+  --color-fg-3: #7d80b8;
+  --color-accent: #b1e90c;
+  --color-accent-fg: #0b0820;
+  --color-link: #b9b5ff;
+  --color-glow: #8f86ff;
+  --color-glow-2: #4b46d8;
+  --color-warn: #e2762e;
+  --color-focus: #b1e90c;
+  color-scheme: dark;
+}
+.surface-reading {
+  --color-surface: #f5f6fa;
+  --color-surface-2: #ffffff;
+  --color-surface-3: #eceef4;
+  --color-line: #dadde8;
+  --color-fg: #12142a;
+  --color-fg-2: #565a78;
+  --color-fg-3: #8a8da8;
+  --color-accent: #3a35c4;
+  --color-accent-fg: #ffffff;
+  --color-link: #3a35c4;
+  --color-glow: #8f86ff;
+  --color-glow-2: #4b46d8;
+  --color-warn: #b5520e;
+  --color-focus: #3a35c4;
+  color-scheme: light;
+}
+/* Dark ground behind the page when the browser overscrolls on actinic pages. */
+html:has(body .surface-actinic[data-surface]) {
+  background-color: #0b0820;
+}
+
 @layer base {
+  .surface-actinic :focus-visible,
+  .surface-reading :focus-visible {
+    outline-color: var(--color-focus);
+  }
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -225,6 +299,124 @@
   .card-hover:hover {
     box-shadow: 0 2px 4px rgb(0 0 0 / 0.04), 0 14px 40px rgb(0 0 0 / 0.09);
     transform: translateY(-2px);
+  }
+}
+
+/*
+ * Rev 4 storefront component styles. Scoped to the surface classes so the admin,
+ * which shares .btn/.card/.field/.label/.t-* above, keeps its rev 2 look.
+ */
+@layer components {
+  .font-wide {
+    font-stretch: 122%;
+  }
+  .font-wider {
+    font-stretch: 125%;
+  }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-fg-2);
+  }
+
+  :is(.surface-actinic, .surface-reading) {
+    letter-spacing: -0.006em;
+  }
+  :is(.surface-actinic, .surface-reading) :is(.t-hero, .t-section) {
+    font-family: var(--font-heading);
+    font-stretch: 125%;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: -0.005em;
+  }
+  :is(.surface-actinic, .surface-reading) .t-hero {
+    font-size: clamp(2.75rem, 1.2rem + 5.6vw, 5.75rem);
+    line-height: 0.94;
+  }
+  :is(.surface-actinic, .surface-reading) .t-section {
+    font-size: clamp(2rem, 1.3rem + 3vw, 3.5rem);
+    line-height: 0.98;
+  }
+  :is(.surface-actinic, .surface-reading) :is(.t-tile, .t-title) {
+    font-family: var(--font-heading);
+    font-stretch: 122%;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+  }
+  :is(.surface-actinic, .surface-reading) :is(.t-sub, .t-h3, .t-small) {
+    letter-spacing: -0.006em;
+  }
+  :is(.surface-actinic, .surface-reading) .t-id {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+  }
+
+  :is(.surface-actinic, .surface-reading) .btn {
+    border-radius: 6px;
+    font-size: 1rem;
+    letter-spacing: -0.006em;
+    font-weight: 600;
+  }
+  :is(.surface-actinic, .surface-reading) .btn-primary {
+    background-color: var(--color-accent);
+    color: var(--color-accent-fg);
+  }
+  :is(.surface-actinic, .surface-reading) .btn-primary:hover {
+    background-color: color-mix(in oklab, var(--color-accent) 88%, var(--color-fg));
+  }
+  :is(.surface-actinic, .surface-reading) :is(.btn-quiet, .btn-light) {
+    background-color: var(--color-surface-3);
+    color: var(--color-fg);
+  }
+  :is(.surface-actinic, .surface-reading) :is(.btn-quiet, .btn-light):hover {
+    background-color: var(--color-line);
+  }
+  :is(.surface-actinic, .surface-reading) :is(.btn-outline, .btn-secondary, .btn-outline-light) {
+    border: 1px solid var(--color-line);
+    background-color: transparent;
+    color: var(--color-fg);
+  }
+  :is(.surface-actinic, .surface-reading) :is(.btn-outline, .btn-secondary, .btn-outline-light):hover {
+    border-color: var(--color-glow);
+    background-color: transparent;
+    color: var(--color-fg);
+  }
+
+  :is(.surface-actinic, .surface-reading) .link,
+  :is(.surface-actinic, .surface-reading) .on-ocean .link {
+    color: var(--color-link);
+  }
+
+  :is(.surface-actinic, .surface-reading) .card {
+    border-radius: 10px;
+    background-color: var(--color-surface-2);
+    border: 1px solid var(--color-line);
+    box-shadow: none;
+  }
+  :is(.surface-actinic, .surface-reading) a.card:hover,
+  :is(.surface-actinic, .surface-reading) .card-hover:hover {
+    box-shadow: none;
+  }
+
+  :is(.surface-actinic, .surface-reading) .field {
+    border-radius: 6px;
+    border-color: var(--color-line);
+    background-color: var(--color-surface-2);
+    color: var(--color-fg);
+  }
+  :is(.surface-actinic, .surface-reading) .field::placeholder {
+    color: var(--color-fg-3);
+  }
+  :is(.surface-actinic, .surface-reading) .field:focus {
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-focus) 22%, transparent);
+  }
+  :is(.surface-actinic, .surface-reading) .label {
+    color: var(--color-fg);
   }
 }
 
