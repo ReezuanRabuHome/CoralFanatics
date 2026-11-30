@@ -33,6 +33,26 @@ export type CoralQuery = {
   view: "board" | "table";
 };
 
+export const STATUS_LABEL: Record<SpecimenStatus, string> = {
+  AVAILABLE: "Available",
+  RESERVED: "Reserved",
+  SOLD: "Sold",
+  UNAVAILABLE: "Unavailable",
+  DRAFT: "Draft",
+};
+
+export const SORT_LABEL: Record<CoralSortKey, string> = {
+  id: "ID",
+  category: "Category",
+  species: "Species",
+  price: "Price",
+  status: "Status",
+  listed: "Listed",
+  days: "Days listed",
+  sold: "Sold",
+  paid: "Price paid",
+};
+
 const isId = (v: string) => /^[a-z0-9]{20,40}$/i.test(v); // database ids are cuid2
 const isStatus = (v: string) => (STATUSES as readonly string[]).includes(v);
 
@@ -78,4 +98,39 @@ export function coralQueryToParams(q: Partial<CoralQuery>): URLSearchParams {
   }
   if (q.view === "table") p.set("view", "table");
   return p;
+}
+
+const money = (c: number) => `S$${(c / 100).toFixed(2)}`;
+const day = (d: Date) => new Intl.DateTimeFormat("en-SG", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Singapore" }).format(d);
+function rangeText<T>(r: Range<T>, f: (v: T) => string): string {
+  if (r.from !== undefined && r.to !== undefined) return `${f(r.from)} – ${f(r.to)}`;
+  return r.from !== undefined ? `from ${f(r.from)}` : `up to ${f(r.to!)}`;
+}
+
+/**
+ * The active filters in plain words, one per address param, e.g. { param: "cat", text: "Category: SPS › Acropora" }.
+ * Used for the filter chips and the export's "About" sheet. Names come from the caller (ids → names).
+ */
+export function describeCoralFilters(
+  q: Partial<CoralQuery>,
+  names: { categories: Map<string, string>; species: Map<string, string> },
+): { param: string; text: string }[] {
+  const out: { param: string; text: string }[] = [];
+  const list = (ids: string[], m: Map<string, string>) => ids.map((i) => m.get(i) ?? "(removed)").join(", ");
+  if (q.q) out.push({ param: "q", text: `Search: ${q.q}` });
+  if (q.status?.length) out.push({ param: "status", text: `Status: ${q.status.map((s) => STATUS_LABEL[s]).join(", ")}` });
+  if (q.categoryIds?.length) out.push({ param: "cat", text: `Category: ${list(q.categoryIds, names.categories)}` });
+  if (q.id) out.push({ param: "id", text: `ID contains: ${q.id}` });
+  if (q.speciesIds?.length) out.push({ param: "species", text: `Species: ${list(q.speciesIds, names.species)}` });
+  if (q.price) out.push({ param: "price", text: `Price: ${rangeText(q.price, money)}` });
+  if (q.listed) out.push({ param: "listed", text: `Listed: ${rangeText(q.listed, day)}` });
+  if (q.days) out.push({ param: "days", text: `Days listed: ${rangeText(q.days, String)}` });
+  if (q.sold) out.push({ param: "sold", text: `Sold: ${rangeText(q.sold, day)}` });
+  if (q.paid) out.push({ param: "paid", text: `Price paid: ${rangeText(q.paid, money)}` });
+  return out;
+}
+
+export function describeCoralSort(sort: CoralQuery["sort"]): string {
+  if (!sort) return "Newest listed first";
+  return `${SORT_LABEL[sort.key]}, ${sort.dir === "asc" ? "low to high / A to Z / oldest first" : "high to low / Z to A / newest first"}`;
 }
