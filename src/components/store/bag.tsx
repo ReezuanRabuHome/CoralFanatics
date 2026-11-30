@@ -1,32 +1,25 @@
 "use client";
 
 /**
- * PROTOTYPE bag: client-side state persisted to localStorage, for layout only.
- * The real cart (Phase 5) is server-side, cookie-token based, with
- * server-authoritative prices and stock (Deliverables 8 & 9).
+ * The shop bag. The browser keeps only what is being bought (coral codes, size ids and quantities) in
+ * localStorage under `cf-bag-v1`; titles, prices, stock limits and photos come from the server
+ * (POST /api/bag/resolve), which also drops what can no longer be bought. Prices are never kept or
+ * trusted here. The real cart (Phase 5) is server-side with a cookie token.
+ *
+ * If the server can't be reached (or says too many requests), the bag keeps its lines, shows the lines it
+ * last resolved and offers a retry. It never empties or rewrites what is stored because of that.
  */
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { X, Minus, Plus, Check } from "lucide-react";
-import { getProduct, getSpecimen, productHref, specimenHref } from "@/data/sample";
 import { formatPrice } from "@/lib/money";
-import { Photo } from "@/components/Photo";
+import { StorePhoto } from "@/components/store/StorePhoto";
+import { lineKey, parseBagLines, type BagLine, type BagResolution, type ResolvedLine } from "@/modules/storefront/bag-lines";
 
-export type BagLine = { kind: "specimen"; code: string } | { kind: "variant"; slug: string; variantId: string; qty: number };
+export type { BagLine, ResolvedLine };
+export { lineKey };
 
-interface ResolvedLine {
-  key: string;
-  line: BagLine;
-  title: string;
-  subtitle: string;
-  href: string;
-  unitCents: number;
-  qty: number;
-  maxQty: number;
-  isLivestock: boolean;
-  photoLabel: string;
-  photo?: string;
-}
+type Status = "idle" | "loading" | "error";
 
 interface BagCtx {
   lines: ResolvedLine[];
@@ -40,117 +33,201 @@ interface BagCtx {
   remove: (key: string) => void;
   clear: () => void;
   has: (key: string) => boolean;
-  /** Short message shown in the drawer, e.g. when a quantity was capped at stock. */
+  /** Short message shown in the drawer, e.g. when a quantity was capped at stock or an item was removed. */
   notice: string | null;
   /** Increments on every add, so the bag icon can animate. */
   addedTick: number;
+  /** False until the stored bag has been read and checked with the server once. */
+  ready: boolean;
+  status: Status;
+  /** Asks the server again (prices, stock, what can still be bought). */
+  refresh: () => void;
 }
 
 const Ctx = createContext<BagCtx | null>(null);
-const STORAGE_KEY = "cf-prototype-bag";
+const STORAGE_KEY = "cf-bag-v1";
+/** The prototype bag of Phases 1 to 3: its lines can't be trusted any more, so it is deleted. */
+const OLD_STORAGE_KEY = "cf-prototype-bag";
 
-export function lineKey(l: BagLine): string {
-  return l.kind === "specimen" ? `s:${l.code}` : `v:${l.slug}:${l.variantId}`;
-}
+export const REMOVED_NOTE = (n: number) =>
+  n === 1 ? "1 item is no longer available and was removed." : `${n} items are no longer available and were removed.`;
+const cappedNote = (l: { title: string; maxQty: number }) => `We only have ${l.maxQty} of ${l.title}, so your bag now holds ${l.maxQty}.`;
 
-function resolve(l: BagLine): ResolvedLine | null {
-  if (l.kind === "specimen") {
-    const s = getSpecimen(l.code);
-    if (!s) return null;
-    return {
-      key: lineKey(l),
-      line: l,
-      title: s.species,
-      subtitle: s.code,
-      href: specimenHref(s),
-      unitCents: s.priceCents,
-      qty: 1,
-      maxQty: 1,
-      isLivestock: true,
-      photoLabel: `${s.species} ${s.code}`,
-      photo: s.photo,
-    };
-  }
-  const p = getProduct(l.slug);
-  const v = p?.variants.find((x) => x.id === l.variantId);
-  if (!p || !v) return null;
-  return {
-    key: lineKey(l),
-    line: l,
-    title: p.name,
-    subtitle: p.variants.length > 1 ? v.name : (p.brand ?? v.name),
-    href: productHref(p),
-    unitCents: v.priceCents,
-    qty: Math.min(l.qty, v.stock),
-    maxQty: v.stock,
-    isLivestock: p.isLivestock,
-    photoLabel: p.name,
-    photo: p.photo,
-  };
-}
+const qtyOf = (l: BagLine) => (l.kind === "variant" ? l.qty : 1);
 
 export function BagProvider({ children }: { children: React.ReactNode }) {
   const [raw, setRaw] = useState<BagLine[]>([]);
+  const [resolved, setResolved] = useState<ResolvedLine[]>([]);
+  const [status, setStatus] = useState<Status>("idle");
+  const [ready, setReady] = useState(false);
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    try {
-      const v = localStorage.getItem(STORAGE_KEY);
-      if (v) setRaw(JSON.parse(v) as BagLine[]);
-    } catch {
-      /* storage unavailable: bag simply starts empty */
-    }
-  }, []);
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(raw));
-    } catch {
-      /* ignore */
-    }
-  }, [raw]);
-
   const [notice, setNotice] = useState<string | null>(null);
   const [addedTick, setAddedTick] = useState(0);
 
-  // Latest bag contents, readable synchronously inside add().
+  // Latest bag contents, readable synchronously inside callbacks.
   const rawRef = useRef(raw);
-  rawRef.current = raw;
+  const resolvedRef = useRef(resolved);
+  const request = useRef(0);
+  const inflight = useRef(false);
 
-  const add = useCallback((line: BagLine) => {
-    const prev = rawRef.current;
-    const k = lineKey(line);
-    const existing = prev.find((p) => lineKey(p) === k);
-    let next = prev;
-    let message: string | null = null;
-    if (line.kind === "variant") {
-      // Never let the bag hold more than is in stock, and say so.
-      const stock = getProduct(line.slug)?.variants.find((v) => v.id === line.variantId)?.stock ?? 0;
-      const current = existing?.kind === "variant" ? existing.qty : 0;
-      const wanted = current + line.qty;
-      const qty = Math.min(wanted, stock);
-      if (wanted > stock) message = `Only ${stock} available, so your bag has the maximum.`;
-      next = existing ? prev.map((p) => (lineKey(p) === k && p.kind === "variant" ? { ...p, qty } : p)) : [...prev, { ...line, qty }];
-    } else if (!existing) {
-      next = [...prev, line]; // a unique specimen can only be in the bag once
-    }
+  /** Keeps the lines in state and in storage. Only the shopper's own changes, and the server's removals, come through here. */
+  const commit = useCallback((next: BagLine[]) => {
+    rawRef.current = next;
     setRaw(next);
-    setNotice(message);
-    setAddedTick((t) => t + 1);
-    setOpen(true);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* storage unavailable: the bag lasts until the page closes */
+    }
   }, []);
 
-  const clear = useCallback(() => setRaw([]), []);
+  const refresh = useCallback(
+    async (lines: BagLine[] = rawRef.current) => {
+      if (lines.length === 0) {
+        resolvedRef.current = [];
+        setResolved([]);
+        setStatus("idle");
+        setReady(true);
+        return;
+      }
+      const id = ++request.current;
+      inflight.current = true;
+      setStatus("loading");
+      try {
+        const res = await fetch("/api/bag/resolve", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ lines }),
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`bag ${res.status}`);
+        const data = (await res.json()) as BagResolution;
+        if (!Array.isArray(data.lines)) throw new Error("bag: unexpected answer");
+        if (id !== request.current) return; // a newer request is on its way
+        // What the shopper changed while this was in flight wins: quantities (within stock) and removals.
+        const now = new Map(rawRef.current.map((l) => [lineKey(l), l]));
+        const kept = data.lines
+          .filter((l) => now.has(l.key))
+          .map((l) => ({ ...l, qty: l.kind === "variant" ? Math.min(qtyOf(now.get(l.key)!), l.maxQty) : 1 }));
+        resolvedRef.current = kept;
+        setResolved(kept);
+        // The server's removals and caps become the bag.
+        commit(
+          kept.map((l): BagLine =>
+            l.kind === "specimen" ? { kind: "specimen", code: l.key.slice(2) } : { kind: "variant", variantId: l.key.slice(2), qty: l.qty },
+          ),
+        );
+        const sent = new Map(lines.map((l) => [lineKey(l), qtyOf(l)]));
+        const lowered = data.lines.filter((l) => l.kind === "variant" && l.qty < (sent.get(l.key) ?? 0));
+        const notes = [
+          data.removed > 0 ? REMOVED_NOTE(data.removed) : null,
+          lowered.length === 1 ? cappedNote(lowered[0]!) : lowered.length > 1 ? `${lowered.length} items were lowered to what we have in stock.` : null,
+        ].filter(Boolean);
+        setNotice(notes.length ? notes.join(" ") : null);
+        setStatus("idle");
+      } catch {
+        if (id === request.current) setStatus("error"); // keep the lines and what was last resolved
+      } finally {
+        if (id === request.current) {
+          inflight.current = false;
+          setReady(true);
+        }
+      }
+    },
+    [commit],
+  );
 
-  const setQty = useCallback((key: string, qty: number) => {
-    setRaw((prev) => prev.map((p) => (lineKey(p) === key && p.kind === "variant" ? { ...p, qty: Math.max(1, qty) } : p)));
-  }, []);
-  const remove = useCallback((key: string) => setRaw((prev) => prev.filter((p) => lineKey(p) !== key)), []);
+  useEffect(() => {
+    let lines: BagLine[] = [];
+    try {
+      localStorage.removeItem(OLD_STORAGE_KEY); // whatever it holds, even if it isn't valid JSON
+    } catch {
+      /* storage unavailable */
+    }
+    try {
+      lines = parseBagLines(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]"));
+    } catch {
+      /* storage unavailable or not valid: the bag starts empty */
+    }
+    rawRef.current = lines;
+    setRaw(lines);
+    void refresh(lines);
+  }, [refresh]);
+
+  // Prices and stock move: look again whenever the drawer opens (unless a request is already on its way).
+  useEffect(() => {
+    if (open && rawRef.current.length > 0 && !inflight.current) void refresh();
+  }, [open, refresh]);
+
+  const add = useCallback(
+    (line: BagLine) => {
+      const prev = rawRef.current;
+      const k = lineKey(line);
+      const existing = prev.find((p) => lineKey(p) === k);
+      setAddedTick((t) => t + 1);
+      setOpen(true);
+      if (line.kind === "specimen") {
+        // A unique coral can only be in the bag once.
+        if (!existing) {
+          setNotice(null);
+          commit([...prev, line]);
+          void refresh(rawRef.current);
+        }
+        return;
+      }
+      if (existing?.kind === "variant") {
+        // A size already in the bag: its limit is known, so the cap is applied now.
+        const shown = resolvedRef.current.find((l) => l.key === k);
+        const wanted = existing.qty + line.qty;
+        const qty = shown ? Math.min(wanted, shown.maxQty) : Math.min(wanted, 99);
+        setNotice(shown && wanted > shown.maxQty ? cappedNote(shown) : null);
+        commit(prev.map((p) => (lineKey(p) === k ? { ...p, qty } : p)));
+        setResolved((r) => (resolvedRef.current = r.map((l) => (l.key === k ? { ...l, qty } : l))));
+        return;
+      }
+      setNotice(null);
+      commit([...prev, line]);
+      void refresh(rawRef.current);
+    },
+    [commit, refresh],
+  );
+
+  const clear = useCallback(() => {
+    commit([]);
+    resolvedRef.current = [];
+    setResolved([]);
+    setNotice(null);
+    setStatus("idle");
+  }, [commit]);
+
+  const setQty = useCallback(
+    (key: string, qty: number) => {
+      const shown = resolvedRef.current.find((l) => l.key === key);
+      const n = Math.max(1, Math.min(qty, shown?.maxQty ?? 99));
+      commit(rawRef.current.map((p) => (lineKey(p) === key && p.kind === "variant" ? { ...p, qty: n } : p)));
+      setResolved((r) => (resolvedRef.current = r.map((l) => (l.key === key ? { ...l, qty: n } : l))));
+    },
+    [commit],
+  );
+  const remove = useCallback(
+    (key: string) => {
+      commit(rawRef.current.filter((p) => lineKey(p) !== key));
+      setResolved((r) => (resolvedRef.current = r.filter((l) => l.key !== key)));
+      if (rawRef.current.length === 0) setStatus("idle");
+    },
+    [commit],
+  );
+
+  const reload = useCallback(() => void refresh(), [refresh]);
 
   const value = useMemo<BagCtx>(() => {
-    const lines = raw.map(resolve).filter((x): x is ResolvedLine => x !== null && x.qty > 0);
+    const inBag = new Set(raw.map(lineKey));
+    const lines = resolved.filter((l) => inBag.has(l.key));
+    const shown = new Map(lines.map((l) => [l.key, l.qty]));
     return {
       lines,
-      count: lines.reduce((n, l) => n + l.qty, 0),
+      // Lines not looked up yet still count, so the bag icon is right straight away.
+      count: raw.reduce((n, l) => n + (shown.get(lineKey(l)) ?? qtyOf(l)), 0),
       subtotalCents: lines.reduce((n, l) => n + l.unitCents * l.qty, 0),
       containsLivestock: lines.some((l) => l.isLivestock),
       open,
@@ -161,9 +238,12 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       clear,
       notice,
       addedTick,
-      has: (key) => raw.some((p) => lineKey(p) === key),
+      ready,
+      status,
+      refresh: reload,
+      has: (key) => inBag.has(key),
     };
-  }, [raw, open, add, setQty, remove, clear, notice, addedTick]);
+  }, [raw, resolved, open, add, setQty, remove, clear, notice, addedTick, ready, status, reload]);
 
   return (
     <Ctx.Provider value={value}>
@@ -209,7 +289,10 @@ export function QtyStepper({ value, max, onChange, size = "md" }: { value: numbe
 }
 
 function BagDrawer() {
-  const { lines, open, setOpen, subtotalCents, setQty, remove, notice } = useBag();
+  const { lines, open, setOpen, subtotalCents, setQty, remove, notice, status, count, refresh } = useBag();
+  // Lines added or kept that the server hasn't answered for yet.
+  const waiting = status === "loading" && count > lines.reduce((n, l) => n + l.qty, 0);
+  const failed = status === "error";
 
   useEffect(() => {
     if (!open) return;
@@ -237,8 +320,30 @@ function BagDrawer() {
             <X className="size-5" />
           </button>
         </header>
-        {lines.length === 0 ? (
+        {lines.length === 0 && (waiting || (failed && count > 0)) ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
+            {failed ? (
+              <>
+                <p role="status" className="text-fg-2">
+                  Couldn&rsquo;t update prices. Try again.
+                </p>
+                <button type="button" className="btn btn-primary" onClick={refresh}>
+                  Try again
+                </button>
+              </>
+            ) : (
+              <p role="status" className="text-fg-2">
+                Checking your bag&hellip;
+              </p>
+            )}
+          </div>
+        ) : lines.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
+            {notice && (
+              <p role="status" className="rounded-xl bg-warn/15 px-4 py-3 text-[14px] text-warn">
+                {notice}
+              </p>
+            )}
             <p className="text-fg-2">Your bag is empty.</p>
             <Link href="/new-arrivals" className="btn btn-primary" onClick={() => setOpen(false)}>
               See new arrivals
@@ -246,6 +351,19 @@ function BagDrawer() {
           </div>
         ) : (
           <>
+            {failed && (
+              <p role="status" className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-xl bg-warn/15 px-4 py-3 text-[14px] text-warn">
+                <span>Couldn&rsquo;t update prices. Try again.</span>
+                <button type="button" className="font-semibold underline underline-offset-4" onClick={refresh}>
+                  Try again
+                </button>
+              </p>
+            )}
+            {waiting && (
+              <p role="status" className="mx-5 mt-4 rounded-xl bg-surface-3 px-4 py-3 text-[14px] text-fg-2">
+                Checking your bag&hellip;
+              </p>
+            )}
             {notice && (
               <p role="status" className="mx-5 mt-4 rounded-xl bg-warn/15 px-4 py-3 text-[14px] text-warn">
                 {notice}
@@ -255,7 +373,7 @@ function BagDrawer() {
               {lines.map((l) => (
                 <li key={l.key} className="flex gap-4 py-4">
                   <Link href={l.href} className="w-20 shrink-0" onClick={() => setOpen(false)}>
-                    <Photo src={l.photo} alt={l.photoLabel} tone={l.line.kind === "specimen" ? "specimen" : "light"} compact rounded sizes="80px" />
+                    <StorePhoto photo={l.photo} alt={l.photoLabel} tone={l.kind === "specimen" ? "specimen" : "light"} compact rounded sizes="80px" />
                   </Link>
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex justify-between gap-3">
@@ -264,9 +382,9 @@ function BagDrawer() {
                       </Link>
                       <span className="tabular font-semibold">{formatPrice(l.unitCents * l.qty)}</span>
                     </div>
-                    <span className={l.line.kind === "specimen" ? "t-id text-fg-2" : "text-sm text-fg-2"}>{l.subtitle}</span>
+                    <span className={l.kind === "specimen" ? "t-id text-fg-2" : "text-sm text-fg-2"}>{l.subtitle}</span>
                     <div className="mt-auto flex items-center justify-between pt-2">
-                      {l.line.kind === "variant" ? (
+                      {l.kind === "variant" ? (
                         <QtyStepper size="sm" value={l.qty} max={l.maxQty} onChange={(n) => setQty(l.key, n)} />
                       ) : (
                         <span className="text-xs text-fg-2">Unique specimen · qty 1</span>

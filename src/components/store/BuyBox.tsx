@@ -1,18 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import type { Product } from "@/data/sample";
+import type { ProductView } from "@/modules/storefront/types";
 import { formatPrice } from "@/lib/money";
 import { policies } from "@/config/placeholders";
 import { AddToBagButton, QtyStepper } from "@/components/store/bag";
 
 /** Price, option tiles, quantity and add to bag for quantity-based products. */
-export function BuyBox({ p }: { p: Product }) {
+export function BuyBox({ p }: { p: ProductView }) {
   const firstInStock = p.variants.find((v) => v.stock > 0) ?? p.variants[0]!;
   const [variantId, setVariantId] = useState(firstInStock.id);
   const [qty, setQty] = useState(1);
   const v = p.variants.find((x) => x.id === variantId)!;
-  const availability = v.stock <= 0 ? "Currently sold out." : v.stock <= p.lowStockThreshold ? `Only ${v.stock} left.` : "In stock.";
+  // "Only N left" when this size's own low-stock number is set and what is left is at or below it.
+  const availability = v.stock <= 0 ? "Currently sold out." : v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold ? `Only ${v.stock} left.` : "In stock.";
 
   return (
     <div>
@@ -50,7 +51,7 @@ export function BuyBox({ p }: { p: Product }) {
         {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
         <div className="flex-1">
           {v.stock > 0 ? (
-            <AddToBagButton line={{ kind: "variant", slug: p.slug, variantId: v.id, qty }} className="btn btn-primary btn-lg w-full" />
+            <AddToBagButton line={{ kind: "variant", variantId: v.id, qty }} className="btn btn-primary btn-lg w-full" />
           ) : (
             <button className="btn btn-quiet btn-lg w-full" disabled>
               Sold out
@@ -63,7 +64,7 @@ export function BuyBox({ p }: { p: Product }) {
         {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
         <div className="flex-1">
           {v.stock > 0 ? (
-            <AddToBagButton line={{ kind: "variant", slug: p.slug, variantId: v.id, qty }} className="btn btn-primary w-full" />
+            <AddToBagButton line={{ kind: "variant", variantId: v.id, qty }} className="btn btn-primary w-full" />
           ) : (
             <button className="btn btn-quiet w-full" disabled>
               Sold out

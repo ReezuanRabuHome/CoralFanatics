@@ -58,3 +58,10 @@ export async function featuredProduct(): Promise<ProductView | null> {
   }
   return null;
 }
+
+/** The section a visible product belongs to, whatever address was asked for: used to send a link under the wrong section to the right page. */
+export async function productSection(slug: string): Promise<Section | null> {
+  if (!/^[a-z0-9-]{1,120}$/.test(slug)) return null;
+  const row = await prisma.product.findFirst({ where: { AND: [visibleProductWhere, { slug }] }, select: { categoryId: true } });
+  return row ? (await loadCategoryTree()).section(row.categoryId) : null;
+}

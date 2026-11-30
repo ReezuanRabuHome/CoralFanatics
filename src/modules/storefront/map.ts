@@ -238,5 +238,5 @@ export const specimenHref = (s: Pick<SpecimenView, "type" | "speciesSlug" | "cod
 /** A coral page's name in menus and breadcrumbs: "SPS Corals", "LPS Corals", "Soft corals". */
 export const coralNavLabel = (label: string) => (/corals$/i.test(label) ? label : `${label} Corals`);
 export const productHref = (p: Pick<ProductView, "section" | "slug">) => `${sectionHref[p.section]}/${p.slug}`;
-export const fromPrice = (p: Pick<ProductView, "variants">) => (p.variants.length ? Math.min(...p.variants.map((v) => v.priceCents)) : 0);
-export const totalStock = (p: Pick<ProductView, "variants">) => p.variants.reduce((n, v) => n + v.stock, 0);
+export const fromPrice = (p: { variants: { priceCents: number }[] }) => (p.variants.length ? Math.min(...p.variants.map((v) => v.priceCents)) : 0);
+export const totalStock = (p: { variants: { stock: number }[] }) => p.variants.reduce((n, v) => n + v.stock, 0);

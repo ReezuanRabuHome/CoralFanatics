@@ -120,6 +120,13 @@ model LoginFailure {
   @@index([key, createdAt])
 }
 
+/// One counter per key and window for public endpoints (limitRequest in src/modules/auth/rate-limit.ts): one row per key, however many requests.
+model RequestLimit {
+  key         String   @id
+  windowStart DateTime
+  count       Int
+}
+
 enum UserTokenKind {
   INVITE
   PASSWORD_RESET

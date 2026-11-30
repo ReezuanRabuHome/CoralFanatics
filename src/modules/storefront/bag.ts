@@ -1,0 +1,87 @@
+import "server-only";
+import { prisma } from "@/lib/db";
+import { productInclude, productHref, specimenHref, specimenInclude, toProductView, toSpecimenView } from "./map";
+import { lineKey, type BagLine, type BagResolution, type ResolvedLine } from "./bag-lines";
+import { loadCategoryTree, visibleProductWhere, visibleSpecimenWhere } from "./visibility";
+
+export type { BagLine, BagResolution, ResolvedLine } from "./bag-lines";
+
+/**
+ * The bag, as the server sees it (Phase 4 spec, decision 12). Only the code of a coral and the id and
+ * quantity of a size are taken from the request; titles, prices, stock and photos are read here.
+ *
+ * - A coral is bought only while it is AVAILABLE (reserved, sold, hidden and unknown ones are removed).
+ * - A size is bought only while it is ACTIVE, its product is visible and some is left (not on hand less
+ *   held). Its quantity is lowered to what is left.
+ * - Lines for the same coral or size are merged. Order is kept.
+ */
+export async function resolveBag(lines: BagLine[]): Promise<BagResolution> {
+  const codes = [...new Set(lines.flatMap((l) => (l.kind === "specimen" ? [l.code] : [])))];
+  const wanted = new Map<string, number>();
+  for (const l of lines) if (l.kind === "variant") wanted.set(l.variantId, (wanted.get(l.variantId) ?? 0) + l.qty);
+
+  const tree = await loadCategoryTree();
+  const [corals, products] = await Promise.all([
+    codes.length
+      ? prisma.specimen.findMany({
+          where: { AND: [visibleSpecimenWhere, { status: "AVAILABLE", code: { in: codes } }] },
+          include: specimenInclude(1),
+        })
+      : [],
+    wanted.size
+      ? prisma.product.findMany({
+          where: { AND: [visibleProductWhere, { variants: { some: { id: { in: [...wanted.keys()] }, status: "ACTIVE" } } }] },
+          include: productInclude(1),
+        })
+      : [],
+  ]);
+
+  const found = new Map<string, ResolvedLine>();
+  const now = new Date();
+  for (const row of corals) {
+    const s = toSpecimenView(row, tree, now);
+    if (!s.type) continue; // a unique piece outside Corals has no shop page yet
+    found.set(`s:${s.code}`, {
+      key: `s:${s.code}`,
+      kind: "specimen",
+      title: s.species,
+      subtitle: s.code,
+      href: specimenHref(s),
+      unitCents: s.priceCents,
+      qty: 1,
+      maxQty: 1,
+      isLivestock: true,
+      photoLabel: `${s.species} ${s.code}`,
+      ...(s.photo ? { photo: s.photo } : {}),
+    });
+  }
+  let capped = 0;
+  for (const row of products) {
+    const section = tree.section(row.categoryId);
+    if (!section) continue;
+    const p = toProductView(row, section, tree);
+    for (const v of p.variants) {
+      const qty = wanted.get(v.id);
+      if (qty === undefined || v.stock <= 0) continue;
+      const key = `v:${v.id}`;
+      if (qty > v.stock) capped++;
+      found.set(key, {
+        key,
+        kind: "variant",
+        title: p.name,
+        subtitle: p.variants.length > 1 ? v.name : (p.brand ?? v.name),
+        href: productHref(p),
+        unitCents: v.priceCents,
+        qty: Math.min(qty, v.stock),
+        maxQty: v.stock,
+        isLivestock: p.isLivestock,
+        photoLabel: p.name,
+        ...(p.photo ? { photo: p.photo } : {}),
+      });
+    }
+  }
+
+  const asked = [...new Set(lines.map(lineKey))];
+  const resolved = asked.flatMap((k) => found.get(k) ?? []);
+  return { lines: resolved, removed: asked.length - resolved.length, capped };
+}

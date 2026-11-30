@@ -75,3 +75,25 @@ export async function settleAttempt(attempt: Attempt, outcome: "failed" | "succe
   const pair = loginKeys(attempt.ip, attempt.email).pair;
   if (outcome === "succeeded" && pair) await prisma.loginFailure.deleteMany({ where: { key: pair } });
 }
+
+/**
+ * A counter for public endpoints: at most `limit` requests per key in a window of `windowMs`. One row per
+ * key however many requests come (the login limiter above records one row per attempt), and one atomic
+ * statement, so parallel requests cannot all slip under the limit. A key's window starts with its first
+ * request and the count starts again once the window has ended.
+ */
+export async function limitRequest(key: string, limit: number, windowMs: number): Promise<{ ok: boolean; retryAfterSeconds: number }> {
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - windowMs);
+  const [row] = await prisma.$queryRaw<{ count: number; windowStart: Date }[]>`
+    INSERT INTO "RequestLimit" ("key", "windowStart", "count")
+    VALUES (${key}, ${now}::timestamp, 1)
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE WHEN "RequestLimit"."windowStart" <= ${cutoff}::timestamp THEN 1 ELSE "RequestLimit"."count" + 1 END,
+      "windowStart" = CASE WHEN "RequestLimit"."windowStart" <= ${cutoff}::timestamp THEN ${now}::timestamp ELSE "RequestLimit"."windowStart" END
+    RETURNING "count", "windowStart"`;
+  // Old keys are not read again: now and then remove the ones a day past their window.
+  if (Math.random() < 0.01) await prisma.requestLimit.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - 86_400_000) } } }).catch(() => {});
+  const retryAfterSeconds = Math.max(1, Math.ceil((row!.windowStart.getTime() + windowMs - now.getTime()) / 1000));
+  return { ok: row!.count <= limit, retryAfterSeconds };
+}

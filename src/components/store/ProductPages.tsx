@@ -1,9 +1,13 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ProductGrid, ProductGridFallback } from "@/components/store/ProductGrid";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { ChevronRight } from "lucide-react";
-import { getProduct, products, sectionHref, type Product } from "@/data/sample";
+import { getProduct, listProducts, productSection } from "@/modules/storefront/products";
+import { productHref, sectionHref } from "@/modules/storefront/map";
+import type { Section } from "@/modules/storefront/types";
+import { DescriptionBlocks } from "@/components/store/DescriptionBlocks";
+import { parseDescription } from "@/modules/catalog/description";
 import { ProductCard, Shelf } from "@/components/store/cards";
 import { BuyBox } from "@/components/store/BuyBox";
 import { DetailTabs, Gallery } from "@/components/store/pdp";
@@ -12,23 +16,23 @@ import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
 import { fulfilment, policies } from "@/config/placeholders";
 
-export const sectionMeta: Record<Product["section"], { title: string; blurb: string; crumb: string }> = {
+export const sectionMeta: Record<Section, { title: string; blurb: string; crumb: string }> = {
   fish: { title: "Marine fish", blurb: "Reef fish from beginner-friendly gobies to tangs.", crumb: "Marine Fish" },
   invertebrates: { title: "Invertebrates", blurb: "Hermit crabs, shrimp, snails and urchins for your clean-up crew.", crumb: "Invertebrates" },
   equipment: { title: "Equipment", blurb: "Skimmers, lighting, pumps, salt and testing.", crumb: "Equipment" },
   additives: { title: "Additives", blurb: "Supplements and care products for stable parameters.", crumb: "Additives" },
 };
 
-const siblings: Record<Product["section"], Product["section"][]> = {
+const siblings: Record<Section, Section[]> = {
   fish: ["fish", "invertebrates"],
   invertebrates: ["fish", "invertebrates"],
   equipment: ["equipment", "additives"],
   additives: ["equipment", "additives"],
 };
 
-export function ProductListingPage({ section }: { section: Product["section"] }) {
+export async function ProductListingPage({ section }: { section: Section }) {
   const meta = sectionMeta[section];
-  const all = products.filter((p) => p.section === section);
+  const all = await listProducts(section);
   return (
     <div className="bg-surface">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
@@ -51,45 +55,50 @@ export function ProductListingPage({ section }: { section: Product["section"] })
   );
 }
 
-export function ProductDetailPage({ slug, section }: { slug: string; section: Product["section"] }) {
-  const p = getProduct(slug);
-  if (!p || p.section !== section) notFound();
+export async function ProductDetailPage({ slug, section }: { slug: string; section: Section }) {
+  const p = await getProduct(section, slug);
+  if (!p) {
+    // A product under the wrong section (moved in the admin, or a typed link) goes to its one address.
+    const real = await productSection(slug);
+    if (real && real !== section) permanentRedirect(productHref({ section: real, slug }));
+    notFound();
+  }
   const meta = sectionMeta[section];
-  const related = products.filter((x) => x.section === section && x.slug !== p.slug);
+  const related = (await listProducts(section)).filter((x) => x.slug !== p.slug);
+  const about = parseDescription(p.description);
+  const description =
+    about.length > 0 ? (
+      <div className="space-y-4">
+        <DescriptionBlocks blocks={about} />
+      </div>
+    ) : null;
 
+  const fulfilmentTab = (delivery: string, extra?: string) => ({
+    id: "fulfilment",
+    label: "Collection and delivery",
+    content: (
+      <div className="space-y-3">
+        <p>{fulfilment.collection.detail}</p>
+        <p>{delivery}</p>
+        {extra && <p className="text-fg-2">{extra}</p>}
+      </div>
+    ),
+  });
+  // Sections the shop hasn't filled in are left out rather than shown empty.
   const tabs = p.isLivestock
     ? [
-        { id: "about", label: "About", content: <p>{p.description}</p> },
+        ...(description ? [{ id: "about", label: "About", content: description }] : []),
         {
           id: "care",
           label: "Care and compatibility",
           content: <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p>,
         },
-        {
-          id: "fulfilment",
-          label: "Collection and delivery",
-          content: (
-            <div className="space-y-3">
-              <p>{fulfilment.collection.detail}</p>
-              <p>{fulfilment.delivery.detail}</p>
-              <p className="text-fg-2">{policies.livestockTerms}</p>
-            </div>
-          ),
-        },
+        fulfilmentTab(fulfilment.delivery.detail, policies.livestockTerms),
       ]
     : [
-        { id: "desc", label: "Overview", content: <p>{p.description}</p> },
-        { id: "specs", label: "Tech specs", content: <FactsGrid facts={p.specs ?? []} /> },
-        {
-          id: "fulfilment",
-          label: "Collection and delivery",
-          content: (
-            <div className="space-y-3">
-              <p>{fulfilment.collection.detail}</p>
-              <p>{fulfilment.deliveryDryGoods.detail}</p>
-            </div>
-          ),
-        },
+        ...(description ? [{ id: "desc", label: "Overview", content: description }] : []),
+        ...(p.specs.length > 0 ? [{ id: "specs", label: "Tech specs", content: <FactsGrid facts={p.specs} /> }] : []),
+        fulfilmentTab(fulfilment.deliveryDryGoods.detail),
       ];
 
   return (
@@ -107,7 +116,7 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
             <Gallery
               tone={p.isLivestock ? "specimen" : "white"}
               note={p.representativePhoto ? "Representative photo" : undefined}
-              photos={p.photo ? [p.photo] : []}
+              photos={p.photos}
               labels={p.isLivestock ? [`${p.name}, side profile`, `${p.name}, detail`] : [`${p.name}, front`, `${p.name}, label`, `${p.name}, in use`]}
             />
           </div>
@@ -117,17 +126,17 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
               <WordsIn text={p.name} />
             </h1>
             {p.scientificName && <p className="latin mt-2 text-[19px] text-fg-2">{p.scientificName}</p>}
-            {p.highlights && <p className="mt-4 text-[17px] text-fg-2">{p.highlights.join(". ")}.</p>}
+            {p.highlights.length > 0 && <p className="mt-4 text-[17px] text-fg-2">{p.highlights.join(". ")}.</p>}
             <div className="mt-8">
               <BuyBox p={p} />
             </div>
             <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6">
               <FulfilmentSummary livestock={p.isLivestock} />
             </div>
-            {p.facts && (
+            {p.isLivestock && p.specs.length > 0 && (
               <div className="mt-10">
                 <h2 className="mb-3 text-[15px] font-semibold">At a glance</h2>
-                <FactsGrid facts={p.facts} />
+                <FactsGrid facts={p.specs} />
               </div>
             )}
           </div>

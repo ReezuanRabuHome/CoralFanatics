@@ -1,3 +1,5 @@
+import type { PhotoRef } from "@/modules/storefront/types";
+
 /** Prototype order hand-off between checkout, confirmation and order lookup (sessionStorage). */
 export interface SavedOrder {
   number: string;
@@ -5,7 +7,7 @@ export interface SavedOrder {
   name: string;
   method: "COLLECTION" | "DELIVERY";
   when: string;
-  items: { title: string; subtitle: string; qty: number; unitCents: number; photo?: string; specimen: boolean; code?: string }[];
+  items: { title: string; subtitle: string; qty: number; unitCents: number; photo?: PhotoRef | string; specimen: boolean; code?: string }[];
   subtotalCents: number;
   deliveryCents: number;
   totalCents: number;

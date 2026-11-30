@@ -30,6 +30,16 @@ describe("guards", () => {
       reason: "Shop photos of corals and products shoppers can see; drafts and hidden items are 404.",
       mustUse: [/from "@\/modules\/storefront\/visibility"/, /specimen: visibleSpecimenWhere/, /product: visibleProductWhere/, /isSafeKey\(key\)/],
     },
+    // The shop's bag drawer: reads the same visibility rules as the shop pages, takes no price from the request, and is rate limited per visitor.
+    "src/app/api/bag/resolve/route.ts": {
+      reason: "The public bag drawer: lines in, server-read titles, prices and stock out; limited to 60 requests a minute per visitor.",
+      mustUse: [
+        /await limitRequest\(`bag:\$\{clientIp\(req\.headers\)\}`, 60, 60_000\)/,
+        /resolveBag\(parseBagLines\(/,
+        /MAX_BAG_LINES/,
+        /"cache-control": "no-store"/,
+      ],
+    },
   };
 
   test("every route outside Better Auth's own uses apiActor (signed in and two-factor set up), or is on the public list", () => {

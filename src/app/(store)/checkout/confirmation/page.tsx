@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { useBag } from "@/components/store/bag";
-import { Photo } from "@/components/Photo";
+import { StorePhoto } from "@/components/store/StorePhoto";
 import { formatPrice } from "@/lib/money";
 import { store } from "@/config/placeholders";
 import { readLastOrder, type SavedOrder } from "@/lib/order";
@@ -78,7 +78,7 @@ export default function ConfirmationPage() {
             {order.items.map((it) => (
               <li key={it.title + it.subtitle} className="flex items-center gap-4 border-b border-line py-4 last:border-0">
                 <div className="w-14 shrink-0 overflow-hidden rounded-xl">
-                  <Photo src={it.photo} alt={it.title} tone={it.specimen ? "specimen" : "white"} compact sizes="56px" />
+                  <StorePhoto photo={it.photo} alt={it.title} tone={it.specimen ? "specimen" : "white"} compact sizes="56px" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-semibold">{it.title}</p>

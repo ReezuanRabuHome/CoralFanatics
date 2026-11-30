@@ -12,7 +12,7 @@ import { Loader2, Lock, Store, Truck } from "lucide-react";
 import { HoldPanel } from "@/components/store/HoldPanel";
 import type { SavedOrder } from "@/lib/order";
 import { useBag } from "@/components/store/bag";
-import { Photo } from "@/components/Photo";
+import { StorePhoto } from "@/components/store/StorePhoto";
 import { formatPrice } from "@/lib/money";
 import { fulfilment, policies, store } from "@/config/placeholders";
 
@@ -38,7 +38,7 @@ function Step({ title, children }: { title: string; children: React.ReactNode })
 }
 
 export default function CheckoutPage() {
-  const { lines, subtotalCents, containsLivestock } = useBag();
+  const { lines, subtotalCents, containsLivestock, ready, status, refresh } = useBag();
   const router = useRouter();
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +47,8 @@ export default function CheckoutPage() {
   const [agreed, setAgreed] = useState(false);
   const [pending, setPending] = useState<{ order: SavedOrder; speed: number } | null>(null);
   useEffect(() => setDays(nextDays(6)), []);
+  // Prices and stock are checked with the server whenever checkout opens.
+  useEffect(() => refresh(), [refresh]);
   const payButton = useRef<HTMLButtonElement>(null);
   const cancelHold = useCallback(() => {
     setPending(null);
@@ -57,6 +59,22 @@ export default function CheckoutPage() {
 
   const deliveryCents = method === "DELIVERY" ? fulfilment.deliveryFeeCents : 0;
   const total = subtotalCents + deliveryCents;
+
+  if (!ready) return <div data-surface="reading" className="surface-reading min-h-dvh bg-surface" />;
+
+  if (lines.length === 0 && status === "error") {
+    return (
+      <div data-surface="reading" className="surface-reading min-h-dvh bg-surface text-fg">
+        <div className="container-content flex min-h-[75vh] flex-col items-center justify-center pt-12 text-center">
+          <h1 className="t-section">Couldn&rsquo;t update prices</h1>
+          <p className="t-sub mt-4 text-fg-2">Your bag is safe. Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary mt-8" onClick={refresh}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (lines.length === 0) {
     return (
@@ -110,8 +128,8 @@ export default function CheckoutPage() {
                 qty: l.qty,
                 unitCents: l.unitCents,
                 photo: l.photo,
-                specimen: l.line.kind === "specimen",
-                code: l.line.kind === "specimen" ? l.line.code : undefined,
+                specimen: l.kind === "specimen",
+                code: l.kind === "specimen" ? l.key.slice(2) : undefined,
               })),
               subtotalCents,
               deliveryCents,
@@ -280,7 +298,7 @@ export default function CheckoutPage() {
                 {lines.map((l) => (
                   <li key={l.key} className="flex items-center gap-4 border-b border-line py-4">
                     <div className="w-16 shrink-0 overflow-hidden rounded-xl">
-                      <Photo src={l.photo} alt={l.photoLabel} tone={l.line.kind === "specimen" ? "specimen" : "white"} compact sizes="64px" />
+                      <StorePhoto photo={l.photo} alt={l.photoLabel} tone={l.kind === "specimen" ? "specimen" : "white"} compact sizes="64px" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[15px] font-semibold">{l.title}</p>

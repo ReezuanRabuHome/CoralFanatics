@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Photo } from "@/components/Photo";
+import { StorePhoto } from "@/components/store/StorePhoto";
 import { StatusFlip } from "@/components/motion/StatusFlip";
+import type { PhotoRef } from "@/modules/storefront/types";
 import { holdView } from "@/lib/hold";
 import { formatPrice } from "@/lib/money";
 
-export type HoldItem = { title: string; subtitle?: string; code?: string; photo?: string; qty: number; unitCents: number };
+export type HoldItem = { title: string; subtitle?: string; code?: string; photo?: PhotoRef | string; qty: number; unitCents: number };
 
 /**
  * Prototype stand-in for the HitPay payment page, with the "Held for you"
@@ -137,7 +138,7 @@ export function HoldPanel({
           {items.map((it) => (
             <li key={(it.code ?? it.title) + (it.subtitle ?? "")} className="flex items-center gap-4 border-b border-line py-3">
               <div className="w-12 shrink-0 overflow-hidden rounded-lg">
-                <Photo src={it.photo} alt={it.title} tone={it.code ? "specimen" : "white"} compact sizes="48px" />
+                <StorePhoto photo={it.photo} alt={it.title} tone={it.code ? "specimen" : "white"} compact sizes="48px" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold">{it.title}</p>

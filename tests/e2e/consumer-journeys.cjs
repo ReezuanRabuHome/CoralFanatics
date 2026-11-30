@@ -89,7 +89,7 @@ function expect(cond, msg) {
     await m.getByRole("button", { name: "Continue shopping" }).click();
     await m.getByRole("button", { name: "Add to bag" }).last().click();
     const notice = m.getByRole("dialog", { name: "Your bag" }).getByRole("status");
-    expect(/Only 3 available/.test(await notice.innerText()), "no stock-limit message");
+    expect(/We only have 3 of Reef Salt Mix, so your bag now holds 3\./.test(await notice.innerText()), "no stock-limit message");
   });
 
   await check("Checkout: missing details are pointed out, not silently blocked", async () => {
@@ -551,6 +551,62 @@ function expect(cond, msg) {
       expect(/noindex/.test(h["x-robots-tag"] || ""), `${path}: X-Robots-Tag missing`);
       expect(!h["x-powered-by"], `${path}: X-Powered-By reveals the server`);
     }
+  });
+
+  await check("An old prototype bag is cleared without errors", async () => {
+    const o = await (await browser.newContext()).newPage();
+    watch(o);
+    for (const old of [
+      JSON.stringify([
+        { kind: "specimen", code: "CF-MUS-0101" },
+        { kind: "variant", slug: "reef-salt-mix", variantId: "rsm-22", qty: 2 },
+      ]),
+      "{not json",
+      "",
+    ]) {
+      await o.goto(BASE + "/", { waitUntil: "load" });
+      await o.evaluate((v) => localStorage.setItem("cf-prototype-bag", v), old);
+      await o.reload({ waitUntil: "load" });
+      await o.getByRole("button", { name: /Bag, 0 items/ }).waitFor();
+      expect((await o.evaluate(() => localStorage.getItem("cf-prototype-bag"))) === null, `old bag kept (${old.slice(0, 20)})`);
+    }
+    // A damaged new bag is read as empty, line by line.
+    await o.evaluate(() => localStorage.setItem("cf-bag-v1", JSON.stringify([{ kind: "variant", variantId: 7, qty: "x" }, null, "s"])));
+    await o.reload({ waitUntil: "load" });
+    await o.getByRole("button", { name: /Bag, 0 items/ }).waitFor();
+    await o.context().close();
+  });
+
+  await check("The bag keeps its lines when prices can't be fetched, and retries", async () => {
+    const c = await browser.newContext({ ...devices["iPhone 13"] });
+    const o = await c.newPage();
+    o.on("pageerror", (e) => errors.push(e.message)); // the refused and dropped requests below log console errors on purpose
+    await o.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await o.getByRole("button", { name: "Add to bag" }).first().click();
+    const drawer = o.getByRole("dialog", { name: "Your bag" });
+    await drawer.getByRole("link", { name: "Checkout" }).waitFor();
+    await drawer.getByRole("button", { name: "Close bag" }).click();
+    const stored = await o.evaluate(() => localStorage.getItem("cf-bag-v1"));
+    expect(/variantId/.test(stored || "") && !/priceCents|unitCents|title/.test(stored || ""), `bag storage holds more than ids: ${stored}`);
+    // Too many requests from a shared network, then no network at all.
+    for (const status of [429, "abort"]) {
+      await o.route("**/api/bag/resolve", (r) => (status === "abort" ? r.abort() : r.fulfill({ status: 429, headers: { "retry-after": "30" }, body: "{}" })));
+      await o.reload({ waitUntil: "load" });
+      await o.getByRole("button", { name: /^Bag/ }).click();
+      await drawer.getByText("Couldn\u2019t update prices. Try again.").first().waitFor();
+      expect((await o.evaluate(() => localStorage.getItem("cf-bag-v1"))) === stored, `${status}: stored bag changed`);
+      await o.unroute("**/api/bag/resolve");
+      await drawer.getByRole("button", { name: "Try again" }).click();
+      await drawer.getByText("Yellow Watchman Goby").waitFor();
+      await drawer.getByRole("button", { name: "Close bag" }).click();
+    }
+    // What can no longer be bought is removed, with a note.
+    await o.evaluate(() => localStorage.setItem("cf-bag-v1", JSON.stringify([{ kind: "specimen", code: "CF-SPS-0131" }])));
+    await o.reload({ waitUntil: "load" });
+    await o.getByRole("button", { name: /^Bag/ }).click();
+    await drawer.getByText("1 item is no longer available and was removed.").waitFor();
+    expect((await o.evaluate(() => localStorage.getItem("cf-bag-v1"))) === "[]", "removed line stayed in storage");
+    await c.close();
   });
 
   await check("No JavaScript errors during the journeys", async () => {

@@ -7,12 +7,12 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ProductCard } from "@/components/store/cards";
-import type { Product } from "@/data/sample";
+import type { ProductView } from "@/modules/storefront/types";
 
 const chip = (on: boolean) =>
   `inline-flex h-9 items-center rounded-md px-4 text-[14px] whitespace-nowrap transition-colors ${on ? "bg-fg text-surface" : "bg-surface-3 text-fg hover:bg-line"}`;
 
-export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
+export function ProductGrid({ all, base }: { all: ProductView[]; base: string }) {
   const params = useSearchParams();
   const subs = [...new Set(all.map((p) => p.subCategory))].sort();
   const sub = params.get("sub");
@@ -65,7 +65,7 @@ export function ProductGrid({ all, base }: { all: Product[]; base: string }) {
 }
 
 /** Shown before the browser has read ?sub= (and to search engines): everything. */
-export function ProductGridFallback({ all }: { all: Product[] }) {
+export function ProductGridFallback({ all }: { all: ProductView[] }) {
   return (
     <ul className="mt-[68px] grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
       {all.map((p) => (
