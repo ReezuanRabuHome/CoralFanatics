@@ -1,0 +1,108 @@
+/**
+ * What the shop's pages are given: database rows mapped to plain objects (src/modules/storefront/map.ts).
+ * The field names are the ones the shop components used with the Phase 1 sample data, so the
+ * components keep their markup. Types only: safe to import from client components.
+ */
+import type { DescNode } from "@/modules/catalog/description";
+
+export type DescriptionBlock = DescNode;
+
+export type SpecimenStatus = "AVAILABLE" | "RESERVED" | "SOLD" | "UNAVAILABLE" | "DRAFT";
+
+/** The four shop sections that hold counted products. */
+export type Section = "fish" | "invertebrates" | "equipment" | "additives";
+
+/** One processed photo: the sizes live under `keyBase` (see src/modules/media/widths.ts). */
+export type PhotoRef = {
+  keyBase: string;
+  width: number;
+  height: number;
+  alt: string;
+  dominantColour?: string;
+  blurDataUrl?: string;
+};
+
+/** Care facts from the species' care profile, in the words the admin offers. Missing ones are left out. */
+export type CareFacts = {
+  lighting?: string;
+  flow?: string;
+  placement?: string;
+  care?: string;
+  growth?: string;
+};
+
+/** A unique coral as the shop shows it. */
+export type SpecimenView = CareFacts & {
+  code: string;
+  speciesSlug: string;
+  species: string;
+  scientificName: string;
+  /** The coral page it belongs to: the slug of its category under Corals (sps, lps, soft-corals). */
+  type: string;
+  /** That category's short name (SPS, LPS, Soft corals). */
+  typeLabel: string;
+  /** The species' own category below the type (Acropora, Mushrooms…), used by the Type filter. */
+  subType: string;
+  priceCents: number;
+  status: SpecimenStatus;
+  /** The size exactly as staff typed it ("6 cm", "3–4 cm"), or null when none was given. */
+  sizeNote: string | null;
+  notes: string;
+  colours: string[];
+  /** Singapore calendar days since it was listed: 0 today, 1 yesterday. */
+  listedDaysAgo: number;
+  /** The main photo. */
+  photo?: PhotoRef;
+  /** The photos loaded, main one first: every photo on the coral page, the main one only in lists. */
+  photos: PhotoRef[];
+  /** The species description, when the shop has written one. */
+  description?: DescriptionBlock[];
+};
+
+export type VariantView = {
+  id: string;
+  name: string;
+  priceCents: number;
+  /** What can still be bought: on hand less what checkouts hold. */
+  stock: number;
+  /** This size's own low-stock number ("Only N left" when stock is at or below it). */
+  lowStockThreshold: number;
+};
+
+/** A counted product (fish, invertebrates, equipment, additives) as the shop shows it. */
+export type ProductView = {
+  id: string;
+  slug: string;
+  name: string;
+  brand?: string;
+  scientificName?: string;
+  section: Section;
+  /** Its category's name (Tangs, Filtration…). */
+  subCategory: string;
+  isLivestock: boolean;
+  /** Active sizes only, in the admin's order. */
+  variants: VariantView[];
+  /** As written in the admin (the safe description format, see src/modules/catalog/description.ts). */
+  description: string;
+  highlights: string[];
+  /** Specifications as [label, value] rows: "At a glance" for livestock, "Tech specs" for dry goods. */
+  specs: [string, string][];
+  photo?: PhotoRef;
+  /** The photos loaded, main one first: every photo on the product page, the main one only in lists. */
+  photos: PhotoRef[];
+  /** The main photo shows the kind of animal, not the exact one. */
+  representativePhoto: boolean;
+};
+
+/** A coral page (a category directly under Corals) with its approved words. */
+export type CoralTypeView = {
+  slug: string;
+  code: string | null;
+  name: string;
+  label: string;
+  title: string;
+  eyebrow: string;
+  blurb: string;
+  /** Corals on sale now (AVAILABLE) in this type, not counting hidden sub-categories. */
+  available: number;
+};

@@ -1,13 +1,13 @@
 import "server-only";
 import sharp, { type Metadata, type Sharp } from "sharp";
 import { mediaStorage, type MediaStorage } from "./storage";
+import { WIDTHS } from "./widths";
 
 /**
  * Turns an uploaded photo into the display sizes from the photography spec. Resize and encode only:
  * no colour adjustment, no sharpening, no crop, never enlarged. Orientation is applied, the image is
  * converted to sRGB from its embedded profile, and all metadata (EXIF, GPS) is dropped from every file.
  */
-export const WIDTHS = [2400, 1600, 1000, 600, 400] as const;
 export const MIN_LONG_EDGE = 1000;
 export const RECOMMENDED_LONG_EDGE = 2400;
 const MAX_PIXELS = 50_000_000;

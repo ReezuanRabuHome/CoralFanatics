@@ -10,6 +10,7 @@ const counts = async () => ({
   orders: await db.order.count(),
   customers: await db.customer.count(),
   categories: await db.category.count(),
+  photos: await db.productImage.count(),
 });
 
 beforeAll(async () => {

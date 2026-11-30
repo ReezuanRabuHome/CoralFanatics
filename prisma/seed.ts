@@ -3,13 +3,24 @@
  * with nothing visibly changing. Every record is test data (Setting seed.testData = true, customers at
  * @example.test with "[TEST]" notes). Idempotent: upserts on natural keys.
  *
+ * The shop's real photos (public/photos) go on the sample corals and products that show them, through
+ * the normal photo pipeline (src/modules/media/process.ts) into the media folder. Each file is
+ * processed once: its sizes are kept under a key that includes a hash of the file, and reused while
+ * they are there. Never AI or stock images.
+ *
  *   npm run db:seed                      (refuses when NODE_ENV=production)
  *   npm run db:seed -- --force-test-data (only if you really mean it)
  */
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import type { FulfilmentStatus, OrderStatus, PaymentStatus } from "../src/generated/prisma/enums";
 import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "../src/data/sample";
+import { limitConcurrency } from "../src/lib/queue";
+import { processPhoto } from "../src/modules/media/process";
+import { mediaStorage, type MediaStorage } from "../src/modules/media/storage";
 
 const DAY = 86_400_000;
 const RESERVED_HOLDS: Record<string, { number: string; customer: string }> = {
@@ -40,8 +51,73 @@ const parseScheduled = (s: string) => {
 
 const orderStatusFor: Record<string, OrderStatus> = { PAID: "CONFIRMED", PENDING: "PENDING_PAYMENT", EXPIRED: "EXPIRED" };
 
-export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean } = {}): Promise<void> {
+/** The sample's livestock "facts" and dry-goods "specs" are both specification rows, stored as the admin stores them. */
+const details = (rows: [string, string][] | undefined) => (rows ?? []).map(([label, value]) => ({ label, value }));
+
+type SeedPhoto = { keyBase: string; width: number; height: number; dominantColour: string; blurDataUrl: string };
+
+/** One shop photo (a public/photos path such as "/photos/acropora-lime.jpg"), processed once and shared. */
+function seedPhotos(storage: MediaStorage): (src: string) => Promise<SeedPhoto> {
+  const made = new Map<string, Promise<SeedPhoto>>();
+  const queue = limitConcurrency(3);
+  async function make(src: string): Promise<SeedPhoto> {
+    const file = await readFile(join("public", src));
+    const name = basename(src)
+      .replace(/\.[^.]+$/, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-");
+    const keyBase = `seed/${name}-${createHash("sha256").update(file).digest("hex").slice(0, 12)}`;
+    const saved = await storage.get(`${keyBase}/photo.json`);
+    if (saved) {
+      try {
+        return JSON.parse(saved.data.toString("utf8")) as SeedPhoto;
+      } catch {
+        // Unreadable: make the sizes again below.
+      }
+    }
+    const p = await queue(() => processPhoto(file, keyBase, storage));
+    const photo = { keyBase, width: p.width, height: p.height, dominantColour: p.dominantColour, blurDataUrl: p.blurDataUrl };
+    await storage.put(`${keyBase}/photo.json`, Buffer.from(JSON.stringify(photo)), "application/json");
+    return photo;
+  }
+  return (src) => {
+    let p = made.get(src);
+    if (!p) made.set(src, (p = make(src)));
+    return p;
+  };
+}
+
+export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean; storage?: MediaStorage } = {}): Promise<void> {
   if (process.env.NODE_ENV === "production" && !opts.forceTestData) throw new Error("Refusing to load TEST data in production");
+  // One clock for the whole run. Items listed on the same day are a millisecond apart, in the sample's
+  // order (first is newest), so the shop's newest-first lists keep the approved order.
+  const now = Date.now();
+
+  // ── Real shop photos, all made up front (a few at a time) ──
+  const photo = seedPhotos(opts.storage ?? mediaStorage());
+  await Promise.all([...new Set([...specimens, ...products].flatMap((x) => (x.photo ? [x.photo] : [])))].map(photo));
+  /** The item's shop photo, as its main photo; an earlier seed photo that no longer applies is removed. */
+  async function attachPhoto(owner: { productId: string } | { specimenId: string }, src: string | undefined, altText: string, isRepresentative = false) {
+    const p = src ? await photo(src) : null;
+    await prisma.productImage.deleteMany({ where: { ...owner, r2KeyBase: { startsWith: "seed/", ...(p ? { not: p.keyBase } : {}) } } });
+    if (!p) return;
+    const data = {
+      r2KeyBase: p.keyBase,
+      width: p.width,
+      height: p.height,
+      dominantColour: p.dominantColour,
+      blurDataUrl: p.blurDataUrl,
+      altText,
+      isRepresentative,
+    };
+    const existing = await prisma.productImage.findFirst({ where: { ...owner, r2KeyBase: p.keyBase } });
+    if (existing) {
+      await prisma.productImage.update({ where: { id: existing.id }, data });
+      return;
+    }
+    const others = await prisma.productImage.count({ where: owner });
+    await prisma.productImage.create({ data: { ...owner, ...data, sortOrder: others, isPrimary: others === 0 } });
+  }
 
   // ── Categories ──
   async function category(name: string, slug: string, parentId: string | null, isLivestock: boolean, sortOrder = 0, specimenCode?: string) {
@@ -77,7 +153,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
   const child = (parent: { id: string }, name: string, livestock: boolean) => category(name, slugify(name), parent.id, livestock);
 
   // ── Quantity products (fish, inverts, equipment, additives) ──
-  for (const p of products) {
+  for (const [position, p] of products.entries()) {
     const cat = await child(sectionParent[p.section], p.subCategory, p.isLivestock);
     const brand = p.brand
       ? await prisma.brand.upsert({ where: { slug: slugify(p.brand) }, update: { name: p.brand }, create: { name: p.brand, slug: slugify(p.brand) } })
@@ -92,11 +168,12 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       status: "PUBLISHED" as const,
       descriptionJson: { text: p.description },
       highlights: p.highlights ?? [],
-      specs: p.specs ?? p.facts ?? undefined,
-      publishedAt: new Date(Date.now() - 7 * DAY),
-      firstPublishedAt: new Date(Date.now() - 7 * DAY),
+      specs: details(p.isLivestock ? p.facts : p.specs),
+      publishedAt: new Date(now - 7 * DAY - position),
+      firstPublishedAt: new Date(now - 7 * DAY - position),
     };
     const product = await prisma.product.upsert({ where: { slug: p.slug }, update: data, create: { ...data, slug: p.slug } });
+    await attachPhoto({ productId: product.id }, p.photo, p.name, p.representativePhoto ?? false);
     for (const [i, v] of p.variants.entries()) {
       const sku = `${p.slug}-${v.id}`;
       const variant = await prisma.productVariant.upsert({
@@ -177,7 +254,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
   }
 
   // ── Species templates and unique specimens ──
-  for (const s of specimens) {
+  for (const [position, s] of specimens.entries()) {
     const cat = await child(coralCats[s.type], s.type === "mushrooms" ? "Mushrooms" : s.subType, true);
     const code = s.code.replace("CF-MUS-", "CF-SFT-");
     const data = {
@@ -189,8 +266,8 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       status: "PUBLISHED" as const,
       careProfile: { lighting: s.lighting, flow: s.flow, placement: s.placement, difficulty: s.care, growth: s.growth },
       colourTags: s.colours,
-      publishedAt: new Date(Date.now() - 30 * DAY),
-      firstPublishedAt: new Date(Date.now() - 30 * DAY),
+      publishedAt: new Date(now - 30 * DAY),
+      firstPublishedAt: new Date(now - 30 * DAY),
     };
     const species = await prisma.product.upsert({ where: { slug: s.speciesSlug }, update: data, create: { ...data, slug: s.speciesSlug } });
 
@@ -203,21 +280,23 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
           reservationExpiresAt: FAR_FUTURE,
         })
       : null;
+    const listed = new Date(now - s.listedDaysAgo * DAY - position);
     const fields = {
       productId: species.id,
       priceCents: s.priceCents,
       status: s.status,
       specimenNotes: s.notes,
       sizeNote: `${s.sizeCm} cm`,
-      publishedAt: new Date(Date.now() - s.listedDaysAgo * DAY),
-      firstPublishedAt: s.status === "DRAFT" ? null : new Date(Date.now() - s.listedDaysAgo * DAY),
+      publishedAt: listed,
+      firstPublishedAt: s.status === "DRAFT" ? null : listed,
       soldPriceCents: s.status === "SOLD" ? s.priceCents : null,
       reservedOrderId: order?.id ?? null,
       reservedUntil: order ? FAR_FUTURE : null,
       soldChannel: s.status === "SOLD" ? ("IN_STORE" as const) : null,
-      soldAt: s.status === "SOLD" ? new Date(Date.now() - s.listedDaysAgo * DAY) : null,
+      soldAt: s.status === "SOLD" ? listed : null,
     };
     const row = await prisma.specimen.upsert({ where: { code }, update: fields, create: { code, ...fields } });
+    await attachPhoto({ specimenId: row.id }, s.photo, `${s.species} ${code}`);
     if (order) {
       await prisma.orderItem.create({
         data: {

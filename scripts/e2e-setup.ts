@@ -1,5 +1,6 @@
 /**
- * Prepares the TEST database for the admin journeys: empties it, loads the TEST seed and creates
+ * Prepares the TEST database for the admin journeys: empties it, loads the TEST seed (with the shop's
+ * real photos on the sample corals and products, made into MEDIA_DIR once and reused) and creates
  * known test users. Refuses unless DATABASE_URL names a database ending in _test, and in production.
  *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup
  *   npm run e2e:setup -- --print-audit   (latest 10 audit rows as JSON)
@@ -95,7 +96,8 @@ export async function main(argv: string[]): Promise<number> {
   await prisma.rateLimit.deleteMany();
   mkdirSync(".e2e", { recursive: true });
   writeFileSync(".e2e/totp.json", JSON.stringify({ password: E2E_PASSWORD, secrets }, null, 2));
-  console.log(`E2E database ready: ${USERS.length} test users, TEST seed loaded.`);
+  const photos = await prisma.productImage.count();
+  console.log(`E2E database ready: ${USERS.length} test users, TEST seed loaded with ${photos} shop photos.`);
   return 0;
 }
 

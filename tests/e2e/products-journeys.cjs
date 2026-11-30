@@ -376,8 +376,9 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   });
 
   await check("Select three products and publish; the one without a photo is reported", async () => {
-    // Journey Pair of Clownfish has a photo; the seeded tangs don't. Take all three off sale, then try to put them back.
-    const three = ["Yellow Tang", "Regal Blue Tang", "Journey Pair of Clownfish"];
+    // Journey Pair of Clownfish has a photo; Yellow Tang and Royal Gramma don't (the seed gives only the fish in the shop's own
+    // photos one). Take all three off sale, then try to put them back.
+    const three = ["Yellow Tang", "Royal Gramma", "Journey Pair of Clownfish"];
     const pick = async () => {
       for (const n of three) await lister.getByRole("checkbox", { name: `Select ${n}`, exact: true }).check();
     };
@@ -392,7 +393,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await lister.getByText("1 product published.").waitFor();
     await lister.getByText("2 skipped:").waitFor();
     await lister.getByText("Yellow Tang: No photo").waitFor();
-    await lister.getByText("Regal Blue Tang: No photo").waitFor();
+    await lister.getByText("Royal Gramma: No photo").waitFor();
     await go(lister, BASE + "/admin/products?status=PUBLISHED&view=table");
     expect((await shownNames(lister)).includes("Journey Pair of Clownfish"), "the product with a photo wasn't published");
     expect(!(await shownNames(lister)).includes("Yellow Tang"), "a product without a photo was published");

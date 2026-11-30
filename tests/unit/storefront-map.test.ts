@@ -1,0 +1,118 @@
+import { describe, expect, test } from "vitest";
+import { specimens } from "@/data/sample";
+import { coralCopyFor } from "@/config/coral-copy";
+import { photoWidths } from "@/modules/media/widths";
+import { careFacts, categoryTree, daysListed, toSpecimenView, type CategoryNode, type SpecimenRow } from "@/modules/storefront/map";
+
+const at = (iso: string) => new Date(iso);
+
+const cat = (id: string, parentId: string | null, name: string, slug: string, specimenCode: string | null = null): CategoryNode => ({
+  id,
+  parentId,
+  name,
+  slug,
+  specimenCode,
+  description: null,
+  status: "ACTIVE",
+  sortOrder: 0,
+});
+const tree = categoryTree([cat("c", null, "Corals", "corals"), cat("sps", "c", "SPS", "sps", "SPS"), cat("acro", "sps", "Acropora", "acropora")]);
+
+/** A coral row as the data layer loads it. */
+const row = (careProfile: unknown): SpecimenRow => ({
+  id: "s1",
+  code: "CF-SPS-0146",
+  productId: "p1",
+  priceCents: 15000,
+  costCents: null,
+  status: "AVAILABLE",
+  unavailableReason: null,
+  sizeNote: "6 cm",
+  specimenNotes: "Bright lime colony with gold polyps.",
+  careOverrides: null,
+  reservedOrderId: null,
+  reservedUntil: null,
+  soldOrderItemId: null,
+  soldChannel: null,
+  soldAt: null,
+  soldPriceCents: null,
+  publishedAt: at("2026-12-01T02:00:00Z"),
+  firstPublishedAt: at("2026-12-01T02:00:00Z"),
+  createdAt: at("2026-12-01T02:00:00Z"),
+  updatedAt: at("2026-12-01T02:00:00Z"),
+  product: {
+    slug: "lime-acropora",
+    name: "Lime Acropora",
+    scientificName: "Acropora sp.",
+    categoryId: "acro",
+    careProfile: careProfile as SpecimenRow["product"]["careProfile"],
+    colourTags: ["Green"],
+    descriptionJson: null,
+  },
+  images: [],
+});
+
+describe("storefront mapping", () => {
+  test("days listed are Singapore calendar days", () => {
+    // 23:59 on 1 Dec and 00:01 on 2 Dec in Singapore: two minutes apart, but yesterday.
+    expect(daysListed(at("2026-12-01T15:59:00Z"), at("2026-12-01T16:01:00Z"))).toBe(1);
+    // 00:10 and 23:50 on the same Singapore day: today, although the UTC date changes in between.
+    expect(daysListed(at("2026-11-30T16:10:00Z"), at("2026-12-01T15:50:00Z"))).toBe(0);
+    // 10:00 on 20 Nov to 09:00 on 27 Nov: seven calendar days, though under seven times 24 hours.
+    expect(daysListed(at("2026-11-20T02:00:00Z"), at("2026-11-27T01:00:00Z"))).toBe(7);
+    // A publish time a moment ahead of this server's clock still counts as today.
+    expect(daysListed(at("2026-12-01T04:00:00Z"), at("2026-12-01T03:59:00Z"))).toBe(0);
+    expect(daysListed(null, at("2026-12-01T03:59:00Z"))).toBe(0);
+  });
+
+  test("care profile maps to the same words", () => {
+    // The seed stores each sample coral's care as its species' care profile; the shop shows the same words.
+    for (const s of specimens) {
+      const profile = { lighting: s.lighting, flow: s.flow, placement: s.placement, difficulty: s.care, growth: s.growth };
+      expect(careFacts(profile), s.code).toEqual({ lighting: s.lighting, flow: s.flow, placement: s.placement, care: s.care, growth: s.growth });
+    }
+    const v = toSpecimenView(
+      row({ lighting: "High", flow: "Medium–High", placement: "Upper", difficulty: "Expert", growth: "Moderate", reefSafe: true }),
+      tree,
+    );
+    expect([v.lighting, v.flow, v.placement, v.care, v.growth]).toEqual(["High", "Medium–High", "Upper", "Expert", "Moderate"]);
+    expect([v.type, v.typeLabel, v.subType, v.sizeNote]).toEqual(["sps", "SPS", "Acropora", "6 cm"]);
+  });
+
+  test("a coral without a care profile has no care facts", () => {
+    for (const profile of [null, {}, "High", [], { lighting: "", flow: 3 }]) {
+      const v = toSpecimenView(row(profile), tree);
+      expect([v.lighting, v.flow, v.placement, v.care, v.growth], JSON.stringify(profile)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+      expect(Object.keys(v)).not.toContain("lighting");
+    }
+    // Only what the species has is shown.
+    expect(careFacts({ lighting: "Low", growth: "Slow" })).toEqual({ lighting: "Low", growth: "Slow" });
+  });
+
+  test("the coral copy falls back to the category name", () => {
+    expect(coralCopyFor({ specimenCode: "SPS", name: "SPS", description: null })).toEqual({
+      label: "SPS",
+      title: "SPS corals",
+      eyebrow: "Small-polyp stony",
+      blurb: "Small-polyp stony corals, including Acropora and Montipora. Every piece is sold individually.",
+    });
+    expect(coralCopyFor({ specimenCode: "LPS", name: "LPS", description: "Ignored: LPS has approved copy." }).title).toBe("LPS corals");
+    expect(coralCopyFor({ specimenCode: "SFT", name: "Soft corals", description: null }).title).toBe("Soft corals");
+    // A coral category added later: its name, and its description as the blurb.
+    expect(coralCopyFor({ specimenCode: "ZOA", name: "Zoanthids", description: "Colonies of small polyps." })).toEqual({
+      label: "Zoanthids",
+      title: "Zoanthids",
+      eyebrow: "",
+      blurb: "Colonies of small polyps.",
+    });
+    expect(coralCopyFor({ specimenCode: null, name: "Zoanthids", description: null }).blurb).toBe("");
+  });
+
+  test("photo sizes stop at the original width", () => {
+    expect(photoWidths(2000)).toEqual([400, 600, 1000, 1600]);
+    expect(photoWidths(2400)).toEqual([400, 600, 1000, 1600, 2400]);
+    expect(photoWidths(1000)).toEqual([400, 600, 1000]);
+    // Narrower than every size (a tall, thin photo): the smallest, which the photo route serves from the full-size copy.
+    expect(photoWidths(350)).toEqual([400]);
+  });
+});
