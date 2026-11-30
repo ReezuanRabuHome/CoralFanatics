@@ -276,6 +276,17 @@ async function noSidewaysScroll(page, label) {
     await noSidewaysScroll(staff, "filtered table on a phone");
   });
 
+  await check("From the bare Livestock address, the Filters panel keeps the Available default", async () => {
+    await staff.goto(BASE + "/admin/livestock");
+    await staff.getByRole("button", { name: /^Filters/ }).click();
+    const panel = staff.getByRole("dialog");
+    expect(await panel.getByRole("checkbox", { name: "Available", exact: true }).isChecked(), "Available isn't ticked for the Available tab");
+    await panel.getByRole("checkbox", { name: "SPS", exact: true }).check();
+    await panel.getByRole("button", { name: "Show results" }).click();
+    await staff.waitForURL((u) => u.searchParams.has("cat"));
+    expect(new URL(staff.url()).searchParams.get("status") === "AVAILABLE", `status became ${new URL(staff.url()).searchParams.get("status")}`);
+  });
+
   await check("Photos aren't reachable signed out", async () => {
     expect(photoUrl, "no photo URL captured");
     const anon = await browser.newContext();

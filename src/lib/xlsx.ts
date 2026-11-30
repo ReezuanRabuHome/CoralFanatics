@@ -52,7 +52,7 @@ export async function writeWorkbook(
   }));
   ws.getRow(1).font = { bold: true };
   for (const r of sheet.rows) ws.addRow(Object.fromEntries(sheet.columns.map((c) => [c.key, cellValue(c.type, r[c.key] ?? null)])));
-  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columns.length } };
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: sheet.rows.length + 1, column: sheet.columns.length } };
 
   const info = wb.addWorksheet("About this export");
   info.columns = [

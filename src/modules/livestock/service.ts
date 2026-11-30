@@ -453,7 +453,7 @@ export function coralOrderBy(sort: ListQuery["sort"]): Prisma.SpecimenOrderByWit
   const flip = d === "asc" ? "desc" : "asc";
   const by: Record<CoralSortKey, Prisma.SpecimenOrderByWithRelationInput> = {
     id: { code: d },
-    category: { code: d },
+    category: { code: "asc" }, // re-sorted by the category's place in the tree in listCorals
     species: { product: { name: d } },
     price: { priceCents: d },
     status: { status: d },
@@ -488,8 +488,18 @@ export function listCorals(
     ]);
     const counts = { DRAFT: 0, AVAILABLE: 0, RESERVED: 0, SOLD: 0, UNAVAILABLE: 0 } as Record<SpecimenStatus, number>;
     for (const g of grouped) counts[g.status] = g._count;
-    const species = await prisma.product.findMany({ where: { id: { in: bySpecies.map((g) => g.productId) } }, select: { id: true, name: true } });
+    // Ticked species stay in the list (count 0) even when the other filters leave none of their corals,
+    // so they keep their names in the chips and the export, and can still be unticked.
+    const speciesIds = [...new Set([...bySpecies.map((g) => g.productId), ...(query.speciesIds ?? [])])];
+    const species = await prisma.product.findMany({ where: { id: { in: speciesIds }, inventoryModel: "SPECIMEN" }, select: { id: true, name: true } });
     const speciesCount = new Map(bySpecies.map((g) => [g.productId, g._count]));
+    // Sorting by category follows the category shown (its place in the tree), then the ID; the database
+    // orders by ID, so this is a stable re-sort of the rows already in ID order.
+    if (query.sort?.key === "category") {
+      const place = new Map(tree.options.map((c, i) => [c.id, i]));
+      const sign = query.sort.dir === "asc" ? 1 : -1;
+      rows.sort((a, b) => sign * ((place.get(a.product.categoryId) ?? 1e9) - (place.get(b.product.categoryId) ?? 1e9)) || (a.code < b.code ? -1 : 1));
+    }
     return {
       counts,
       facets: {

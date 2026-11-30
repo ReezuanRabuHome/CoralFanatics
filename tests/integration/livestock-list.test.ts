@@ -117,10 +117,37 @@ describe("column filters", () => {
   });
 });
 
+describe("names for ticked species", () => {
+  test("a ticked species with no corals under the other filters keeps its name, with count 0", async () => {
+    const lime = await db.product.findUniqueOrThrow({ where: { slug: "lime-acropora" } });
+    const r = await list({ status: ["SOLD"], speciesIds: [lime.id] });
+    expect(r.corals).toEqual([]);
+    expect(r.facets.species.find((s) => s.id === lime.id)).toEqual({ id: lime.id, name: "Lime Acropora", count: 0 });
+  });
+});
+
 describe("sorting", () => {
+  test("sorting by category groups rows by the category shown, in tree order, then by ID", async () => {
+    const hammer = await db.product.findUniqueOrThrow({ where: { slug: "hammer-coral" } });
+    await db.product.update({ where: { id: hammer.id }, data: { categoryId: (await cat("Acropora")).id } });
+    for (const dir of ["asc", "desc"] as const) {
+      const r = await list({ sort: { key: "category", dir } });
+      const order = r.facets.categories.map((c) => c.id);
+      const pos = r.corals.map((c) => order.indexOf(c.categoryId));
+      for (let i = 1; i < pos.length; i++) {
+        const step = dir === "asc" ? pos[i]! - pos[i - 1]! : pos[i - 1]! - pos[i]!;
+        expect(step, `${dir} at ${r.corals[i]!.code}`).toBeGreaterThanOrEqual(0);
+        if (pos[i] === pos[i - 1]) expect(r.corals[i - 1]!.code < r.corals[i]!.code).toBe(true);
+      }
+      // The moved Hammer corals (CF-LPS-…) sit with the other Acropora rows.
+      const acro = r.corals.filter((c) => c.subCategory === "Acropora").map((c) => r.corals.indexOf(c));
+      expect(acro.at(-1)! - acro[0]! + 1).toBe(acro.length);
+    }
+  });
+
   const field: Record<(typeof CORAL_SORTS)[number], (c: Awaited<ReturnType<typeof list>>["corals"][number]) => string | number | null> = {
     id: (c) => c.code,
-    category: (c) => c.code,
+    category: () => null, // checked by its own test (tree order)
     species: (c) => c.species,
     price: (c) => c.priceCents,
     status: (c) => c.status,

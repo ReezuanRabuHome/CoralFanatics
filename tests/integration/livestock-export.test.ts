@@ -91,11 +91,14 @@ describe("Excel export", () => {
 
   test("text that looks like a formula stays text", async () => {
     await db.specimen.update({ where: { code: "CF-SPS-0142" }, data: { specimenNotes: '=HYPERLINK("http://x")' } });
-    const { ws } = await sheetOf({ id: "0142" });
+    await db.specimen.update({ where: { code: "CF-SPS-0143" }, data: { specimenNotes: "+65 9123 4567" } });
+    const { ws } = await sheetOf({ id: "014" });
+    expect(rowFor(ws, "CF-SPS-0143").getCell(col(ws, "Notes")).value).toBe("+65 9123 4567");
     const notes = rowFor(ws, "CF-SPS-0142").getCell(col(ws, "Notes"));
     expect(notes.type).toBe(ExcelJS.ValueType.String);
     expect(notes.value).toBe('=HYPERLINK("http://x")');
     expect(notes.formula).toBeUndefined();
+    expect(rowFor(ws, "CF-SPS-0143").getCell(col(ws, "Notes")).type).toBe(ExcelJS.ValueType.String);
     expect(rowFor(ws, "CF-SPS-0142").getCell(1).type).toBe(ExcelJS.ValueType.String);
   });
 
@@ -112,7 +115,7 @@ describe("Excel export", () => {
     const sps = await db.category.findFirstOrThrow({ where: { name: "SPS" } });
     const { ws, about, r } = await sheetOf({ categoryIds: [sps.id], status: ["AVAILABLE"] });
     expect(ws.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
-    expect(ws.autoFilter).toBeTruthy();
+    expect(ws.autoFilter).toBe(`A1:Q${ws.rowCount}`);
     const facts = Object.fromEntries(
       about
         .getSheetValues()

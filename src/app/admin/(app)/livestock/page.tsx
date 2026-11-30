@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Download, LayoutGrid, Rows3 } from "lucide-react";
 import { CoralCard, mediaUrl, NoPhoto } from "@/components/admin/CoralCard";
 import { ColumnMenu } from "@/components/admin/table/ColumnMenu";
@@ -41,8 +42,10 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
   const actor = await requirePermission("livestock.status");
   const sp = await searchParams;
   const parsed = parseCoralQuery(sp);
-  // A bare /admin/livestock opens on Available; status=ALL (or an unreadable status) shows every status.
-  const query: CoralQuery = { ...parsed, status: sp.status === undefined ? ["AVAILABLE"] : parsed.status };
+  // A bare /admin/livestock opens on Available, written into the address so the filters, the phone panel and
+  // the export all see it. status=ALL (or an unreadable status) shows every status.
+  if (sp.status === undefined) redirect(href({ ...parsed, status: ["AVAILABLE"] }));
+  const query: CoralQuery = parsed;
   const view = query.view;
   const r = await listCorals(actor, query);
   if (!r.ok) throw new Error(r.error);
