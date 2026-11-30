@@ -8,7 +8,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
   if (!actor || !(await isActorAllowed(actor, "catalog.edit"))) return notFound();
   const key = (await params).key.join("/");
   if (!isSafeKey(key)) return notFound();
-  const file = await mediaStorage().get(key);
+  // A size larger than a small original wasn't made (never enlarged): fall back to the full-size copy.
+  const file =
+    (await mediaStorage().get(key)) ?? (/\/\d+\.(webp|jpg)$/.test(key) ? await mediaStorage().get(key.replace(/\/\d+\.(webp|jpg)$/, "/full.jpg")) : null);
   if (!file) return notFound();
   return new Response(new Uint8Array(file.data), { headers: { "content-type": file.contentType, "cache-control": "private, max-age=3600" } });
 }

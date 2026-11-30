@@ -45,3 +45,16 @@ describe("parseEnv", () => {
     );
   });
 });
+
+describe("parseDollars", async () => {
+  const { parseDollars } = await import("@/lib/money");
+  test("dollars to whole cents without floating-point error", () => {
+    expect(parseDollars("85")).toBe(8500);
+    expect(parseDollars("85.5")).toBe(8550);
+    expect(parseDollars("0.29")).toBe(29);
+    expect(parseDollars("S$120.10")).toBe(12010);
+  });
+  test("rejects anything that isn't a price", () => {
+    for (const bad of ["", "-1", "1.234", "abc", "1e3", "12,50"]) expect(parseDollars(bad)).toBeNull();
+  });
+});

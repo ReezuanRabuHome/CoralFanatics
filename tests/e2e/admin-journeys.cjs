@@ -179,7 +179,6 @@ async function signIn(page, email, { code } = {}) {
     ["/admin", 6],
     ["/admin/orders", 6],
     ["/admin/orders/CF-10042", 6],
-    ["/admin/livestock", 3],
     ["/admin/products", 3],
     ["/admin/inventory", 3],
     ["/admin/customers", 6],
@@ -198,7 +197,14 @@ async function signIn(page, email, { code } = {}) {
   });
 
   await check("Admin screens are Deep sea throughout (no leftover white panels)", async () => {
-    for (const [path] of screens) {
+    for (const [path] of [
+      ...screens,
+      ["/admin/livestock"],
+      ["/admin/livestock/CF-SPS-0142"],
+      ["/admin/livestock/new"],
+      ["/admin/species"],
+      ["/admin/categories"],
+    ]) {
       await ownerPage.goto(BASE + path);
       const white = await ownerPage.evaluate(() =>
         [...document.querySelectorAll("main *")]

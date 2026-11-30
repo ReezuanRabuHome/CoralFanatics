@@ -48,7 +48,7 @@ export function SpeciesForm({
   categories: CategoryOption[];
   species?: SpeciesValues;
   canArchive?: boolean;
-  onCreated?: (s: { id: string; name: string }) => void;
+  onCreated?: (s: { id: string; name: string; categoryId: string; scientificName: string }) => void;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string>();
@@ -59,6 +59,8 @@ export function SpeciesForm({
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Rendered in a dialog inside another form (new coral): React events cross portals, so stop here.
+    e.stopPropagation();
     const f = new FormData(e.currentTarget);
     const care: Record<string, string | boolean> = {};
     for (const c of CARE) if (f.get(c.key)) care[c.key] = String(f.get(c.key));
@@ -80,7 +82,7 @@ export function SpeciesForm({
     if (!r.ok) return setError(r.error);
     if (!species) {
       const id = (r as unknown as { id: string }).id;
-      if (onCreated) return onCreated({ id, name: input.name });
+      if (onCreated) return onCreated({ id, name: input.name, categoryId: input.categoryId, scientificName: input.scientificName });
       router.push(`/admin/species/${id}`);
       return;
     }
