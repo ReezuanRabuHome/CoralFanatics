@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { coralCopyFor } from "@/config/coral-copy";
@@ -32,7 +33,7 @@ function listedCoralIds(tree: CategoryTree): string[] {
 }
 
 /** The coral pages (SPS, LPS, Soft corals…), in the admin's order, with how many corals are on sale in each. */
-export async function listCoralTypes(): Promise<CoralTypeView[]> {
+export const listCoralTypes = cache(async (): Promise<CoralTypeView[]> => {
   const tree = await loadCategoryTree();
   const types = tree.coralTypes().filter((t) => !tree.hidden(t.id));
   return Promise.all(
@@ -44,7 +45,7 @@ export async function listCoralTypes(): Promise<CoralTypeView[]> {
       available: await prisma.specimen.count({ where: { AND: [visibleSpecimenWhere, { status: "AVAILABLE" }, inCategories(listedCategoryIds(tree, t.id))] } }),
     })),
   );
-}
+});
 
 /** One coral page's words and count, or null if there is no such page (or it is hidden). */
 export async function getCoralType(typeSlug: string): Promise<CoralTypeView | null> {
@@ -66,7 +67,7 @@ const normaliseCode = (code: string) => {
 };
 
 /** One coral by its ID (any letter case), with all its photos and its species description; null if shoppers can't see it. */
-export async function getCoral(code: string): Promise<SpecimenView | null> {
+export const getCoral = cache(async (code: string): Promise<SpecimenView | null> => {
   const c = normaliseCode(code);
   if (!c) return null;
   const row = await prisma.specimen.findFirst({ where: { AND: [visibleSpecimenWhere, { code: c }] }, include: specimenInclude(MAX_PHOTOS) });
@@ -74,7 +75,7 @@ export async function getCoral(code: string): Promise<SpecimenView | null> {
   const tree = await loadCategoryTree();
   // Unique fish and invertebrates have codes too, but no coral page.
   return tree.coralType(row.product.categoryId) ? toSpecimenView(row, tree) : null;
-}
+});
 
 async function speciesOf(code: string) {
   const c = normaliseCode(code);

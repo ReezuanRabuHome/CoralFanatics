@@ -39,3 +39,5 @@ Collected while the developer was asleep (night of 30 Nov – 1 Dec 2026). Nothi
    - The owner may want to hand-pick these later; that's an admin feature for v1.1.
 5. **Prototype marker.** The shop's marker now reads "Prototype · test data" until launch.
 6. **Soft corals page words.** Adapted from the approved Mushrooms copy: title "Soft corals", blurb "Soft corals and mushrooms, including Ricordea, Rhodactis and Discosoma, sold piece by piece." (eyebrow, not shown on any page today: "Soft corals and corallimorphs"). The owner may prefer other wording now that the page will hold leathers and other soft corals too.
+7. **"More SPS" / "More Soft corals" shelf order.** The shelf at the foot of a coral page now lists available corals of other species on that page, newest first. The sample showed a hand-picked order.
+8. **Capitals in the new coral labels.** The footer reads "SPS Corals / LPS Corals / Soft corals" (mixed capitals), and the shelf title becomes "More Soft corals." The owner may want "Soft Corals" to match; the words are unchanged for now.

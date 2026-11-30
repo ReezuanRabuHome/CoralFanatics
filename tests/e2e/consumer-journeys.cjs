@@ -233,6 +233,10 @@ function expect(cond, msg) {
       (await d.getByRole("link", { name: "Soft corals" }).count()) > 0 && (await d.getByRole("link", { name: /^Mushrooms$/ }).count()) === 0,
       "menus still say Mushrooms",
     );
+    // Following the menu to plain Soft corals clears the preselected filter.
+    await d.getByRole("navigation", { name: "Categories" }).getByRole("link", { name: "Soft corals" }).click();
+    await d.waitForURL(BASE + "/corals/soft-corals");
+    await d.getByRole("button", { name: /^Filter$/ }).waitFor({ timeout: 5000 });
     // An unknown ?type= shows the whole list, never an error.
     const all = await d.goto(BASE + "/corals/soft-corals?type=Nonsense", { waitUntil: "load" });
     expect(all.status() === 200 && (await d.getByRole("button", { name: /^Filter$/ }).count()) === 1, "unknown ?type= did not show the plain list");

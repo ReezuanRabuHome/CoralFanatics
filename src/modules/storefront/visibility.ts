@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { categoryTree, type CategoryTree } from "./map";
@@ -25,14 +26,14 @@ export const visibleProductWhere: Prisma.ProductWhereInput = {
   variants: { some: { status: "ACTIVE" } },
 };
 
-/** The category tree for this request. */
-export async function loadCategoryTree(): Promise<CategoryTree> {
+/** The category tree for this request (read once per request). */
+export const loadCategoryTree = cache(async (): Promise<CategoryTree> => {
   return categoryTree(
     await prisma.category.findMany({
       select: { id: true, parentId: true, name: true, slug: true, status: true, specimenCode: true, description: true, sortOrder: true },
     }),
   );
-}
+});
 
 /** Categories under `rootId` (itself included) that aren't hidden: what a listing reads from. */
 export const listedCategoryIds = (tree: CategoryTree, rootId: string) => tree.subtree(rootId).filter((id) => !tree.hidden(id));

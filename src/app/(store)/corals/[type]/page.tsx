@@ -41,7 +41,7 @@ export default async function CoralTypePage({
         <div className="mb-8 border-b border-line">
           <SubNav current={`/corals/${type}`} items={types.map((t) => ({ label: coralNavLabel(t.label), href: `/corals/${t.slug}` }))} />
         </div>
-        <CoralListing items={items} initialType={initialType} />
+        <CoralListing key={initialType ?? ""} items={items} initialType={initialType} />
       </div>
     </div>
   );

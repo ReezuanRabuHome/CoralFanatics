@@ -143,7 +143,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 label: "About this coral",
                 content: (
                   <div className="space-y-4">
-                    <p>{s.notes}</p>
+                    {s.notes && <p>{s.notes}</p>}
                     {s.description?.length ? (
                       <DescriptionBlocks blocks={s.description} />
                     ) : (
