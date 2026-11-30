@@ -13,3 +13,4 @@ npm-debug.log*
 src/generated/
 .e2e/
 test-results/
+.media/

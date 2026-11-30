@@ -10,7 +10,7 @@ const valid = {
 
 describe("parseEnv", () => {
   test("returns the values when everything is valid", () => {
-    expect(parseEnv(valid)).toEqual(valid);
+    expect(parseEnv(valid)).toEqual({ ...valid, MEDIA_DIR: ".media" });
   });
 
   test("defaults NODE_ENV to development", () => {
