@@ -76,6 +76,23 @@ async function shot(page, name, ctxName, { full = ctxName === "desktop" } = {}) 
     await shot(page, "livestock-board", ctxName);
     await page.goto(BASE + "/admin/livestock?status=ALL&view=table");
     await shot(page, "livestock-table", ctxName);
+    // Filters: SPS and a price range, with the chips showing; then a header menu (or the phone panel).
+    await page.goto(BASE + "/admin/livestock?status=ALL&view=table&price=50~200");
+    await page.getByRole("button", { name: /^Filter by category/ }).click();
+    await page.getByRole("checkbox", { name: "SPS", exact: true }).check();
+    await page.getByRole("button", { name: "Apply" }).click();
+    await page.getByText("Category: SPS").waitFor();
+    await shot(page, "livestock-filtered", ctxName);
+    if (ctxName === "phone") {
+      await page.getByRole("button", { name: /^Filters/ }).click();
+      await page.getByRole("dialog").waitFor();
+      await shot(page, "livestock-filters", ctxName, { full: false });
+    } else {
+      await page.getByRole("button", { name: "Species", exact: true }).click();
+      await page.getByRole("dialog").waitFor();
+      await shot(page, "livestock-column-menu", ctxName, { full: false });
+    }
+    await page.keyboard.press("Escape");
     await page.goto(BASE + "/admin/livestock/CF-SPS-0146");
     await shot(page, "coral-detail", ctxName);
     await page.getByRole("button", { name: "Mark sold in store" }).click();

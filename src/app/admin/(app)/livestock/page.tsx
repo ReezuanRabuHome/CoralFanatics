@@ -1,13 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LayoutGrid, Rows3 } from "lucide-react";
+import { Download, LayoutGrid, Rows3 } from "lucide-react";
 import { CoralCard, mediaUrl, NoPhoto } from "@/components/admin/CoralCard";
+import { ColumnMenu } from "@/components/admin/table/ColumnMenu";
+import { FilterChips } from "@/components/admin/table/FilterChips";
+import { FilterPanel } from "@/components/admin/table/FilterPanel";
+import { SortMenu } from "@/components/admin/table/SortMenu";
+import { sortOptions, type TableColumn } from "@/components/admin/table/types";
 import { SpecimenStatusPill } from "@/components/StatusBadge";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
-import { parseCoralQuery } from "@/modules/livestock/list-query";
+import { coralQueryToParams, describeCoralFilters, parseCoralQuery, STATUS_LABEL, STATUSES, type CoralQuery } from "@/modules/livestock/list-query";
 import { listCorals } from "@/modules/livestock/service";
 import type { SpecimenStatus } from "@/modules/livestock/transitions";
 
@@ -21,25 +26,67 @@ const TABS: { status?: SpecimenStatus; label: string }[] = [
   { status: "DRAFT", label: "Draft" },
   { label: "All" },
 ];
+const DEFAULT_SORT = "Newest listed first";
 
 const date = (d: Date | null) => (d ? new Intl.DateTimeFormat("en-SG", { day: "numeric", month: "short", timeZone: "Asia/Singapore" }).format(d) : "—");
 
-export default async function LivestockPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; view?: string }> }) {
+/** The page's address for a query. No status means "Available" here, so "All" is written as status=ALL. */
+function href(q: Partial<CoralQuery>, path = "/admin/livestock"): string {
+  const p = coralQueryToParams(q);
+  if (!q.status?.length) p.set("status", "ALL");
+  return `${path}?${p}`;
+}
+
+export default async function LivestockPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const actor = await requirePermission("livestock.status");
   const sp = await searchParams;
-  const status = TABS.find((t) => t.status === sp.status)?.status ?? (sp.status === "ALL" ? undefined : sp.status ? undefined : "AVAILABLE");
-  const view = sp.view === "table" ? "table" : "board";
-  const r = await listCorals(actor, { ...parseCoralQuery(sp), status: status ? [status] : undefined });
+  const parsed = parseCoralQuery(sp);
+  // A bare /admin/livestock opens on Available; status=ALL (or an unreadable status) shows every status.
+  const query: CoralQuery = { ...parsed, status: sp.status === undefined ? ["AVAILABLE"] : parsed.status };
+  const view = query.view;
+  const r = await listCorals(actor, query);
   if (!r.ok) throw new Error(r.error);
   const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
-  const link = (p: { status?: SpecimenStatus | "ALL"; view?: string }) => {
-    const q = new URLSearchParams();
-    const st = "status" in p ? p.status : (status ?? "ALL");
-    if (st) q.set("status", st);
-    if (sp.q) q.set("q", sp.q);
-    if ((p.view ?? view) === "table") q.set("view", "table");
-    return `/admin/livestock?${q}`;
-  };
+  const single = query.status?.length === 1 ? query.status[0] : undefined;
+
+  const columns: TableColumn[] = [
+    { key: "id", label: "ID", sort: "id", filter: { kind: "text", param: "id" } },
+    { key: "photo", label: "Photo" },
+    {
+      key: "category",
+      label: "Category",
+      sort: "category",
+      filter: { kind: "ticks", param: "cat", options: r.facets.categories.map((c) => ({ value: c.id, label: c.name, depth: c.depth - 1 })) },
+    },
+    {
+      key: "species",
+      label: "Species",
+      sort: "species",
+      filter: { kind: "ticks", param: "species", searchable: true, options: r.facets.species.map((s) => ({ value: s.id, label: `${s.name} (${s.count})` })) },
+    },
+    { key: "price", label: "Price", sort: "price", filter: { kind: "range", param: "price", unit: "money" } },
+    {
+      key: "status",
+      label: "Status",
+      sort: "status",
+      filter: { kind: "ticks", param: "status", none: "ALL", options: STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s] })) },
+    },
+    { key: "listed", label: "Listed", sort: "listed", filter: { kind: "range", param: "listed", unit: "day" } },
+    { key: "days", label: "Days listed", sort: "days", filter: { kind: "range", param: "days", unit: "int" } },
+    { key: "sold", label: "Sold", sort: "sold", filter: { kind: "range", param: "sold", unit: "day" } },
+    { key: "paid", label: "Price paid", sort: "paid", filter: { kind: "range", param: "paid", unit: "money" } },
+  ];
+  const categoryColumn = columns[2]!;
+  const sorts = sortOptions(columns);
+
+  // Chips: every filter except a single status, which the tabs already show.
+  const names = { categories: new Map(r.facets.categories.map((c) => [c.id, c.name])), species: new Map(r.facets.species.map((s) => [s.id, s.name])) };
+  const chips = describeCoralFilters({ ...query, status: single ? undefined : query.status }, names).map((c) => ({
+    ...c,
+    label: c.text.split(":")[0]!,
+    ...(c.param === "status" ? { none: "ALL" } : {}),
+  }));
+  const hidden = [...coralQueryToParams({ ...query, q: undefined, status: undefined })];
 
   return (
     <div className="mx-auto max-w-[1280px]">
@@ -51,24 +98,41 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <form role="search" className="min-w-0 flex-1">
-          {/* Searching for an ID or species looks across every status, whichever tab is open. */}
+        <form role="search" className="min-w-0 flex-1 basis-60">
+          {/* Searching for an ID or species looks across every status, whichever tab is open; other filters stay. */}
           <input type="hidden" name="status" value="ALL" />
-          {view === "table" && <input type="hidden" name="view" value="table" />}
+          {hidden.map(([k, v]) => (
+            <input key={k} type="hidden" name={k} value={v} />
+          ))}
           <label htmlFor="coral-q" className="sr-only">
             Search by ID or species
           </label>
           <input
             id="coral-q"
             name="q"
-            defaultValue={sp.q}
+            defaultValue={query.q}
             placeholder="Search by ID or species"
             className="h-11 w-full max-w-md rounded-[6px] border border-field bg-surface-2 px-3 text-fg placeholder:text-fg-3 focus:border-focus focus:outline-none"
           />
         </form>
+        <ColumnMenu column={{ ...categoryColumn, sort: undefined }} trigger="button" count={query.categoryIds?.length} />
+        <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} className="md:hidden" />
+        {view === "board" && (
+          <div className="hidden md:block">
+            <SortMenu options={sorts} defaultLabel={DEFAULT_SORT} />
+          </div>
+        )}
+        <a
+          href={href(query, "/api/livestock/export")}
+          download
+          className="inline-flex h-11 items-center gap-2 rounded-[6px] border border-field px-4 font-semibold text-fg hover:border-glow"
+        >
+          <Download className="size-4" aria-hidden />
+          Export to Excel
+        </a>
         <div className="flex rounded-[6px] border border-field p-0.5" role="group" aria-label="View">
           <Link
-            href={link({ view: "board" })}
+            href={href({ ...query, view: "board" })}
             aria-current={view === "board" ? "true" : undefined}
             aria-label="Board view"
             className={cn("grid size-9 place-items-center rounded-[4px]", view === "board" && "bg-surface-3")}
@@ -76,7 +140,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
             <LayoutGrid className="size-4" aria-hidden />
           </Link>
           <Link
-            href={link({ view: "table" })}
+            href={href({ ...query, view: "table" })}
             aria-current={view === "table" ? "true" : undefined}
             aria-label="Table view"
             className={cn("grid size-9 place-items-center rounded-[4px]", view === "table" && "bg-surface-3")}
@@ -86,15 +150,17 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
         </div>
       </div>
 
+      <FilterChips chips={chips} />
+
       <nav aria-label="Status" className="mt-4 -mx-4 overflow-x-auto px-4">
         <ul className="flex min-w-max gap-1 border-b border-line">
           {TABS.map((t) => {
-            const active = t.status === status;
+            const active = t.status ? t.status === single : !query.status?.length;
             const n = t.status ? r.counts[t.status] : total;
             return (
               <li key={t.label}>
                 <Link
-                  href={link({ status: t.status ?? "ALL" })}
+                  href={href({ ...query, status: t.status ? [t.status] : undefined })}
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "-mb-px flex h-11 items-center gap-2 border-b-2 px-3 font-medium",
@@ -111,30 +177,39 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
       </nav>
 
       {r.corals.length === 0 ? (
-        <p className="mt-8 text-fg-2">No corals here{sp.q ? ` matching “${sp.q}”` : ""}.</p>
+        <p className="mt-8 text-fg-2">No corals here{query.q ? ` matching “${query.q}”` : ""}.</p>
       ) : view === "board" ? (
         <ul className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
           {r.corals.map((c) => (
-            <li key={c.code}>
+            <li key={c.code} data-coral-code={c.code}>
               <CoralCard c={c} />
             </li>
           ))}
         </ul>
       ) : (
         <Card className="mt-5 overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left">
+          <table className="w-full min-w-[1040px] text-left">
             <thead className="text-xs text-fg-2">
               <tr className="border-b border-line">
-                {["ID", "Photo", "Species", "Price", "Status", "Listed", "Days listed"].map((h) => (
-                  <th key={h} scope="col" className="px-4 py-2.5 font-medium">
-                    {h}
+                {columns.map((c) => (
+                  <th key={c.key} scope="col" className="px-4 py-1.5 font-medium whitespace-nowrap">
+                    {c.filter || c.sort ? (
+                      <>
+                        <span className="md:hidden">{c.label}</span>
+                        <span className="hidden md:inline-flex">
+                          <ColumnMenu column={c} />
+                        </span>
+                      </>
+                    ) : (
+                      c.label
+                    )}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {r.corals.map((c) => (
-                <tr key={c.code} className="hover:bg-surface-3/50">
+                <tr key={c.code} data-coral-code={c.code} data-price={c.priceCents} className="hover:bg-surface-3/50">
                   <td className="px-4 py-2">
                     <Link href={`/admin/livestock/${c.code}`} className="t-id text-[13px] text-fg hover:underline">
                       {c.code}
@@ -150,6 +225,10 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
                       )}
                     </div>
                   </td>
+                  <td className="px-4 py-2">
+                    {c.topCategory}
+                    {c.subCategory && <p className="text-[12px] text-fg-2">{c.subCategory}</p>}
+                  </td>
                   <td className="px-4 py-2">{c.species}</td>
                   <td className="tabular px-4 py-2">{formatPrice(c.priceCents)}</td>
                   <td className="px-4 py-2">
@@ -158,6 +237,8 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
                   </td>
                   <td className="px-4 py-2 text-fg-2">{date(c.publishedAt)}</td>
                   <td className="tabular px-4 py-2 text-fg-2">{c.daysListed ?? "—"}</td>
+                  <td className="px-4 py-2 text-fg-2">{c.status === "SOLD" ? date(c.soldAt) : "—"}</td>
+                  <td className="tabular px-4 py-2 text-fg-2">{c.status === "SOLD" && c.soldPriceCents !== null ? formatPrice(c.soldPriceCents) : "—"}</td>
                 </tr>
               ))}
             </tbody>

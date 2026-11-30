@@ -38,7 +38,8 @@ Prisma refuses `migrate reset` from an AI agent without the user's explicit cons
 - `src/app/(store)/`: storefront. `src/app/admin/(auth)/`: sign-in, two-factor, invite, reset. `src/app/admin/(app)/`: signed-in admin (every page calls `requirePermission`; prototype screens show their build phase)
 - `src/modules/auth/`: Better Auth config, `permissions.ts` (role matrix, ownership rules), `rate-limit.ts`, `session.ts` (`getActor`/`requireActor`/`requirePermission`). `src/modules/users/`: tokens (invites, resets), service (rules + audit), actions. `src/modules/audit/`
 - `prisma/`: schema v1, migrations (the `*_integrity` one is hand-written SQL), TEST seed. `src/lib/db.ts`: Prisma client (server-only). `src/env.ts`: validated env
-- `src/modules/catalog/` (categories, species, safe descriptions), `src/modules/livestock/` (coral IDs, status rules, service), `src/modules/media/` (storage, sharp processing, uploads); photos in `MEDIA_DIR` (`.media/`, gitignored) until R2 in Phase 7
+- `src/modules/catalog/` (categories, species, safe descriptions), `src/modules/livestock/` (coral IDs, status rules, service, list filters `list-query.ts`, Excel `export.ts`), `src/modules/media/` (storage, sharp processing, uploads); photos in `MEDIA_DIR` (`.media/`, gitignored) until R2 in Phase 7
+- Admin tables with Excel-style filters: address parsing `src/modules/shared/table-query.ts` (ranges `from~to`, lists `a,b`, Singapore days), components `src/components/admin/table/`, Excel writer `src/lib/xlsx.ts` (exceljs, server only; text is never written as a formula)
 - `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions, photo storage)
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (address, hours, fees, policies, siteUrl)
 - `src/data/sample.ts`: SAMPLE products/specimens/orders the storefront still reads (moves to the database in Phase 4; the seed mirrors it)

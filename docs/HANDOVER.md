@@ -27,6 +27,12 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **Categories:** coral categories are SPS, LPS and SFT (Soft corals, with Mushrooms as a sub-category). Each carries the three-letter code used in coral IDs, which locks once a coral uses it. Reordering uses buttons, not dragging.
    - **Species:** templates with care details and a safe description format.
    - **Livestock board:** tabs, search across all statuses, board and table views.
+   - **Filters, sorting and Excel export** (requested 30 Nov; design `docs/superpowers/specs/2026-11-30-livestock-filters-export-design.md`, plan `docs/superpowers/plans/2026-11-30-livestock-filters-export.md`):
+     - a Category control (SPS, LPS, Soft corals, or a sub-category) on both views;
+     - Excel-style header menus in the table (sort both ways, plus a filter per column), and a Filters panel on phones;
+     - removable filter chips; tab counts follow the other filters;
+     - **Export to Excel** downloads exactly the rows shown, with an "About this export" sheet; each export is audited. For counting the tanks and matching in-store sales against the till.
+     - Shared pieces for Part 2's tables: `src/modules/shared/table-query.ts`, `src/components/admin/table/`, `src/lib/xlsx.ts` (exceljs, MIT, server only).
    - **New coral flow** for phone and iPad: photos upload as they're taken into a holding area, then species, then price. Save as draft or publish.
    - **Coral detail:**
      - photos (reorder, describe, delete) and edits;

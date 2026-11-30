@@ -6,7 +6,8 @@
  *   BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs      (BROWSER=webkit for Safari's engine)
  * Re-run e2e:setup before each run. Exits non-zero if any check fails.
  */
-const { readFileSync } = require("node:fs");
+const { readFileSync, mkdirSync } = require("node:fs");
+const ExcelJS = require("exceljs");
 const playwright = require("playwright");
 const { totp } = require("./lib/totp.cjs");
 
@@ -141,6 +142,94 @@ async function noSidewaysScroll(page, label) {
     expect((await owner.getByRole("button", { name: "Mark sold in store" }).count()) === 0, "mark sold offered on a reserved coral");
   });
 
+  const shownCodes = (page) => page.locator("[data-coral-code]").evaluateAll((els) => els.map((e) => e.getAttribute("data-coral-code")));
+
+  await check("Category SPS, then Acropora, narrows the board and keeps the tab", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL");
+    await owner.getByRole("button", { name: /^Filter by category/ }).click();
+    await owner.getByRole("checkbox", { name: "SPS", exact: true }).check();
+    await owner.getByRole("button", { name: "Apply" }).click();
+    await owner.waitForURL(/cat=/);
+    const sps = await shownCodes(owner);
+    expect(sps.length > 0 && sps.every((c) => c.startsWith("CF-SPS-")), `not all SPS: ${sps.slice(0, 5)}`);
+    await owner.getByRole("button", { name: /^Filter by category/ }).click();
+    await owner.getByRole("checkbox", { name: "SPS", exact: true }).uncheck();
+    await owner.getByRole("checkbox", { name: "Acropora", exact: true }).check();
+    await owner.getByRole("button", { name: "Apply" }).click();
+    await owner.getByText("Category: Acropora").waitFor();
+    const acro = await shownCodes(owner);
+    expect(acro.length > 0 && acro.length <= sps.length, `Acropora ${acro.length} vs SPS ${sps.length}`);
+    await owner.getByRole("link", { name: /^Sold/ }).click();
+    await owner.waitForURL(/status=SOLD/);
+    expect(owner.url().includes("cat="), "the category was dropped when changing tab");
+    await noSidewaysScroll(owner, "filtered board on iPad");
+  });
+
+  await check("Sorting by price both ways in the table", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL&view=table");
+    const prices = () => owner.locator("tr[data-price]").evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-price"))));
+    await owner.getByRole("button", { name: "Price", exact: true }).click();
+    await owner.getByRole("button", { name: "Sort low to high" }).click();
+    await owner.waitForURL(/sort=price&dir=asc/);
+    const up = await prices();
+    expect(up.length > 2 && up.every((v, i) => i === 0 || up[i - 1] <= v), `not ascending: ${up.slice(0, 6)}`);
+    await owner.getByRole("button", { name: /^Price, sorted/ }).click();
+    await owner.getByRole("button", { name: "Sort high to low" }).click();
+    await owner.waitForURL(/sort=price&dir=desc/);
+    const down = await prices();
+    expect(
+      down.every((v, i) => i === 0 || down[i - 1] >= v),
+      `not descending: ${down.slice(0, 6)}`,
+    );
+  });
+
+  await check("A column filter shows a chip; removing it restores the list", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL&view=table");
+    const before = (await shownCodes(owner)).length;
+    await owner.getByRole("button", { name: "Price", exact: true }).click();
+    await owner.getByLabel("From (S$)").fill("80");
+    await owner.getByLabel("To (S$)").fill("90");
+    await owner.getByRole("button", { name: "Apply" }).click();
+    await owner.waitForURL((u) => u.searchParams.get("price") === "80~90");
+    await owner.getByText("Price: S$80.00 – S$90.00").waitFor();
+    const narrowed = await owner.locator("tr[data-price]").evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-price"))));
+    expect(narrowed.length < before && narrowed.every((v) => v >= 8000 && v <= 9000), `prices ${narrowed}`);
+    await owner.getByRole("button", { name: "Remove Price filter" }).click();
+    await owner.waitForURL((u) => !u.searchParams.has("price"));
+    await owner
+      .locator("[data-coral-code]")
+      .nth(before - 1)
+      .waitFor();
+    expect((await shownCodes(owner)).length === before, "the list didn't come back");
+  });
+
+  await check("Clearing the Status column filter shows every status, not just Available", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL&view=table");
+    expect((await owner.getByRole("button", { name: "Status", exact: true }).count()) === 1, "Status header looks filtered on All");
+    await owner.getByRole("button", { name: "Status", exact: true }).click();
+    await owner.getByRole("checkbox", { name: "Sold", exact: true }).check();
+    await owner.getByRole("button", { name: "Apply" }).click();
+    await owner.waitForURL((u) => u.searchParams.get("status") === "SOLD");
+    await owner.getByRole("button", { name: /^Status, filtered/ }).click();
+    await owner.getByRole("button", { name: "Clear" }).click();
+    await owner.waitForURL((u) => u.searchParams.get("status") === "ALL");
+    await owner.locator('nav[aria-label="Status"] a[aria-current="page"]', { hasText: "All" }).waitFor();
+  });
+
+  await check("Export downloads the rows shown", async () => {
+    await owner.goto(BASE + "/admin/livestock?status=ALL&view=table&sort=price&dir=desc");
+    const shown = await shownCodes(owner);
+    const [download] = await Promise.all([owner.waitForEvent("download"), owner.getByRole("link", { name: "Export to Excel" }).click()]);
+    expect(/^coral-fanatics-corals-\d{4}-\d{2}-\d{2}\.xlsx$/.test(download.suggestedFilename()), `file name ${download.suggestedFilename()}`);
+    mkdirSync("test-results", { recursive: true });
+    const file = `test-results/${BROWSER}-export.xlsx`;
+    await download.saveAs(file);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(file);
+    const ids = wb.worksheets[0].getColumn(1).values.slice(2);
+    expect(JSON.stringify(ids) === JSON.stringify(shown), `sheet ${ids.slice(0, 4)} vs screen ${shown.slice(0, 4)}`);
+  });
+
   const staff = await fresh(phone);
   await signIn(staff, "staff@e2e.test");
 
@@ -172,6 +261,19 @@ async function noSidewaysScroll(page, label) {
     await noSidewaysScroll(staff, "board on a phone");
     await staff.goto(BASE + "/admin/livestock/new");
     await noSidewaysScroll(staff, "new coral on a phone");
+  });
+
+  await check("On a phone, the Filters panel sets a filter and a sort", async () => {
+    await staff.goto(BASE + "/admin/livestock?status=ALL&view=table");
+    await noSidewaysScroll(staff, "table on a phone");
+    await staff.getByRole("button", { name: /^Filters/ }).click();
+    const panel = staff.getByRole("dialog");
+    await panel.getByLabel("Sort by").selectOption({ label: "Price, low to high" });
+    await panel.getByLabel("Price from (S$)").fill("50");
+    await panel.getByRole("button", { name: "Show results" }).click();
+    await staff.waitForURL((u) => u.searchParams.get("sort") === "price" && u.searchParams.get("price") === "50~");
+    await staff.getByText("Price: from S$50.00").waitFor();
+    await noSidewaysScroll(staff, "filtered table on a phone");
   });
 
   await check("Photos aren't reachable signed out", async () => {
