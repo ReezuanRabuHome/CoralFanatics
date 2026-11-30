@@ -36,7 +36,7 @@ The shop needs real admin screens for building its catalogue: unique corals with
 
 ### Goals
 
-1. **Categories screen** (Products → Categories).
+1. **Categories screen** (Products → Categories). *(My call on the shape)* At most three levels: a group (Corals, Marine life, Equipment, Additives) → a category (SPS, LPS, SFT; Fish, Invertebrates…) → a sub-category (Acropora, Montipora; Mushrooms, Leathers…). Mushroom kinds (Ricordea, Rhodactis, Discosoma) aren't a fourth level: they're species under Mushrooms. The ID code lives only on the categories directly under Corals (and later, optionally, Fish and Invertebrates). A coral takes the code of its species' category.
    - A tree: top-level groups, then sub-categories (SPS → Acropora, Montipora…; SFT → Mushrooms, Leathers…).
    - Create, rename, reorder (up/down buttons, no dragging, so it works on iPad), hide.
    - Coral categories (under Corals) carry the three-letter ID code: three capital letters, unique, and locked after first use. Codes can't be reused across categories.
@@ -58,6 +58,8 @@ The shop needs real admin screens for building its catalogue: unique corals with
    4. Save as draft, or publish.
    - The ID is assigned on first save, drafts included.
    - Publishing needs at least one photo.
+   - *(My call)* Photos upload as they're taken, into a holding area tied to the signed-in user (not yet to a coral), so a weak connection at the tank doesn't lose them and no ID is used up by an abandoned attempt. Saving attaches them to the new coral. Unattached uploads are deleted after 24 hours.
+   - *(My call)* A draft that was never published can be discarded. Its ID is then simply skipped, never reused; gaps in the numbering are fine (Deliverable 8: "gap-tolerant"). Anything ever published can't be deleted, only marked unavailable.
 5. **Coral detail and edit.**
    - Photos: add, reorder, set the main photo, alt text, delete.
    - Price, size, notes and status actions.
@@ -65,7 +67,7 @@ The shop needs real admin screens for building its catalogue: unique corals with
 6. **Statuses and quick actions** (Deliverable 6 §4 table):
    - **Publish:** Draft → Available. Needs a photo and `catalog.publish`.
    - **Unpublish:** Available → Draft. Needs `catalog.publish`.
-   - **Mark sold in store:** Available → Sold, with an optional sale price (defaults to the listed price) and a note. Refused while Reserved, showing which checkout holds it.
+   - **Mark sold in store:** Available → Sold, with an optional sale price (defaults to the listed price) and a note. Refused while Reserved, showing which checkout holds it. *(My call)* The sale price is stored on the coral (`soldPriceCents`) and on its `SALE_IN_STORE` movement (`amountCents`), so Phase 6 reports can count in-store sales alongside online orders without a data migration.
    - **Mark unavailable** with a reason: Hold, Quarantine, Lost, Not for sale. Available or Draft → Unavailable.
    - **Make available:** Unavailable → Available.
    - **Duplicate as new coral:** same species, new photos, price and ID. Starts as a draft.
@@ -75,13 +77,15 @@ The shop needs real admin screens for building its catalogue: unique corals with
    - Creating and editing needs `catalog.edit`.
    - Publishing and unpublishing need `catalog.publish` (Staff: on by default).
    - Status actions need `livestock.status`.
-   - *(My call)* Staff may set the price when **creating** a coral. **Changing** it afterwards needs `catalog.price` (off for Staff by default). The server checks this, not just the form.
+   - *(My call)* Staff may set and change the price while a coral is a draft that has never been published. Once it has been published, changing the price needs `catalog.price` (off for Staff by default). The server checks this, not just the form.
    - Archiving a species needs `catalog.archive`.
 8. **Photos.**
    - Accepted: JPEG, PNG and WebP, up to 25 MB each, up to 8 per coral. iPhone and iPad camera uploads arrive as JPEG.
+   - *(My call, departs from the photography spec's "reject under minimum")* The shop's own photos are 1254–2560 px, so photos under 2400 px get a warning ("smaller than recommended for zoom"), not a refusal. Under 1000 px on the long edge is refused.
+   - *(My call)* Photos are **not cropped** when processed: they keep their shape, and the storefront crops at display time, as it does today (square cards, 4:5 in the homepage scroll). Sizes are made by width, only up to the photo's own width (never enlarged).
    - For each photo the app:
      - keeps the original;
-     - makes the specimen sizes from the photography spec (2400, 1600, 1000, 600, 400 px, square) as WebP and JPEG;
+     - makes the specimen widths from the photography spec (2400, 1600, 1000, 600, 400 px, those not larger than the original) as WebP and JPEG;
      - strips EXIF, including any GPS;
      - converts to sRGB from the embedded profile;
      - records width, height, the main colour and a tiny blurred preview.
