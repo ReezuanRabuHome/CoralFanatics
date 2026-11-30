@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { PrototypeMarker } from "@/components/admin/PrototypeMarker";
 import { notFound } from "next/navigation";
 import type { Permission } from "@/modules/auth/permissions";
 import { requirePermission } from "@/modules/auth/session";
@@ -39,29 +41,37 @@ const sections: Record<string, { title: string; what: string[]; permission: Perm
     title: "Settings",
     permission: "settings.manage",
     phase: 6,
-    what: ["Store details and opening hours", "Collection and delivery rules", "Policies and checkout text", "Users and roles"],
+    what: ["Store details and opening hours", "Collection and delivery rules", "Policies and checkout text", "Staff permissions (what Staff may change)"],
   },
 };
+
+export async function generateMetadata({ params }: { params: Promise<{ section: string }> }): Promise<Metadata> {
+  return { title: sections[(await params).section]?.title ?? "Not found" };
+}
 
 export default async function AdminSection({ params }: { params: Promise<{ section: string }> }) {
   const s = sections[(await params).section];
   if (!s) notFound();
   await requirePermission(s.permission);
   return (
-    <div className="mx-auto max-w-[720px] py-10">
-      <h1 className="font-display text-2xl font-semibold">{s.title}</h1>
-      <div className="mt-6 rounded-lg border border-pearl-300 bg-pearl-50 p-6">
-        <p className="font-semibold">This screen is designed and will be built with the real database.</p>
-        <p className="mt-1 text-ink-600">The prototype includes Overview, Orders and Livestock. {s.title} will let staff:</p>
+    <div className="mx-auto max-w-[720px]">
+      <PrototypeMarker phase={s.phase} />
+      <h1 className="font-heading text-[30px] leading-tight font-medium">{s.title}</h1>
+      <div className="mt-6 rounded-[10px] border border-line bg-surface-2 p-6">
+        <p className="font-semibold">This screen is designed and is built in Phase {s.phase}.</p>
+        <p className="mt-1 text-fg-2">{s.title} will let staff:</p>
         <ul className="mt-4 space-y-2">
           {s.what.map((w) => (
             <li key={w} className="flex gap-3">
-              <span className="text-ink-400">–</span>
+              <span className="text-fg-3">–</span>
               {w}
             </li>
           ))}
         </ul>
-        <Link href="/admin/livestock" className="mt-6 inline-flex h-9 items-center rounded-md bg-ocean-900 px-3 font-semibold text-pearl-50 hover:bg-ocean-700">
+        <Link
+          href="/admin/livestock"
+          className="mt-6 inline-flex h-9 items-center rounded-[6px] bg-accent px-3 font-semibold text-accent-fg hover:bg-[color-mix(in_oklab,var(--color-accent)_88%,var(--color-fg))]"
+        >
           Open the livestock board
         </Link>
       </div>

@@ -144,6 +144,85 @@ async function signIn(page, email, { code } = {}) {
     expect(/noindex/.test(h["x-robots-tag"] || ""), "noindex missing");
   });
 
+  // ── Roles on the prototype screens (Task 12) ──
+  await check("Staff overview has no revenue figures in the page at all", async () => {
+    await staffPage.goto(BASE + "/admin");
+    expect((await staffPage.locator("[data-revenue]").count()) === 0, "revenue elements present for staff");
+    const html = await staffPage.content();
+    expect(!html.includes("Today&#x27;s sales") && !html.includes("Today's sales") && !html.includes("Sales, last 14 days"), "revenue text in staff HTML");
+  });
+
+  await check("Staff don't see Reports or Users & roles in the menu", async () => {
+    const nav = staffPage.getByRole("navigation", { name: "Admin" });
+    expect((await nav.getByRole("link", { name: "Reports" }).count()) === 0, "Reports link shown to staff");
+    expect((await nav.getByRole("link", { name: "Users & roles" }).count()) === 0, "Users & roles link shown to staff");
+    expect((await nav.getByRole("link", { name: "Orders" }).count()) === 1, "Orders link missing for staff");
+  });
+
+  await check("Staff are refused Reports and Settings at the URL", async () => {
+    for (const path of ["/admin/reports", "/admin/settings", "/admin/system"]) {
+      const res = await staffPage.goto(BASE + path);
+      expect(res.status() === 404, `${path} returned ${res.status()}`);
+    }
+  });
+
+  let ownerPage;
+  await check("Owner overview shows revenue", async () => {
+    ownerPage = await fresh({ viewport: { width: 1440, height: 900 } });
+    await signIn(ownerPage, "owner@e2e.test", { code: secrets["owner@e2e.test"] });
+    await ownerPage.waitForURL(BASE + "/admin");
+    expect((await ownerPage.locator("[data-revenue]").count()) > 0, "no revenue for owner");
+  });
+
+  const screens = [
+    ["/admin", 6],
+    ["/admin/orders", 6],
+    ["/admin/orders/CF-10042", 6],
+    ["/admin/livestock", 3],
+    ["/admin/products", 3],
+    ["/admin/inventory", 3],
+    ["/admin/customers", 6],
+    ["/admin/reports", 6],
+    ["/admin/settings", 6],
+    ["/admin/system", 7],
+  ];
+
+  await check("Every prototype screen shows which phase builds it", async () => {
+    for (const [path, phase] of screens) {
+      await ownerPage.goto(BASE + path);
+      const marker = ownerPage.locator("[data-prototype-screen]");
+      expect((await marker.count()) === 1, `${path}: phase marker missing`);
+      expect((await marker.innerText()).includes(`Phase ${phase}`), `${path}: expected Phase ${phase}`);
+    }
+  });
+
+  await check("Admin screens are Deep sea throughout (no leftover white panels)", async () => {
+    for (const [path] of screens) {
+      await ownerPage.goto(BASE + path);
+      const white = await ownerPage.evaluate(() =>
+        [...document.querySelectorAll("main *")]
+          .filter((el) => !["IMG", "svg", "path"].includes(el.tagName))
+          .filter((el) => {
+            const bg = getComputedStyle(el).backgroundColor;
+            const r = el.getBoundingClientRect();
+            return /^rgba?\((2[3-5]\d), (2[3-5]\d), (2[3-5]\d)(, 1)?\)$/.test(bg) && r.width * r.height > 2000;
+          })
+          .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)}`),
+      );
+      expect(white.length === 0, `${path}: light panels ${white.slice(0, 2).join(" | ")}`);
+      const h1 = await ownerPage
+        .locator("main h1")
+        .first()
+        .evaluate((el) => getComputedStyle(el).fontFamily);
+      expect(/Newsreader/.test(h1), `${path}: title font is ${h1}`);
+    }
+  });
+
+  await check("Unknown admin sections are 404", async () => {
+    const res = await ownerPage.goto(BASE + "/admin/not-a-section");
+    expect(res.status() === 404, `status ${res.status()}`);
+  });
+
   await check("Phone: sign-in page fits without sideways scrolling", async () => {
     const p = await fresh({ ...devices["iPhone 13"] });
     await p.goto(BASE + "/admin/sign-in");

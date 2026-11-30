@@ -1,5 +1,5 @@
 /**
- * Admin screenshots for the owner (sign-in, two-factor setup, Overview), desktop and phone.
+ * Admin screenshots (sign-in, two-factor setup, Overview, orders, livestock, a section page), desktop and phone.
  * Needs a freshly prepared TEST database (npm run e2e:setup) and a server on it.
  *
  *   BASE_URL=http://localhost:3000 OUT=docs/design/admin-rev4 node tests/e2e/admin-screenshots.cjs
@@ -65,6 +65,15 @@ async function signIn(page, email) {
     await page.getByRole("button", { name: "Verify" }).click();
     await page.waitForURL(BASE + "/admin");
     await shot(page, "overview-owner", ctxName);
+    for (const [name, url] of [
+      ["orders", "/admin/orders"],
+      ["order-detail", "/admin/orders/CF-10042"],
+      ["livestock", "/admin/livestock"],
+      ["section-reports", "/admin/reports"],
+    ]) {
+      await page.goto(BASE + url);
+      await shot(page, name, ctxName);
+    }
     await page.context().close();
   }
   await browser.close();
