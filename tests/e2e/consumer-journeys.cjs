@@ -465,6 +465,26 @@ function expect(cond, msg) {
     expect(txt === "255,255,255", `button text is ${txt}`);
   });
 
+  await check("New Arrivals wording is gold, and stays readable on light pages", async () => {
+    const rgb = (loc) => loc.evaluate((el) => {
+      const c = document.createElement("canvas").getContext("2d");
+      c.fillStyle = getComputedStyle(el).color;
+      c.fillRect(0, 0, 1, 1);
+      return Array.from(c.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(",");
+    });
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    const nav = await rgb(d.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "New Arrivals" }));
+    expect(nav === "235,196,85", `nav link on a dark page is ${nav}`);
+    const h1 = await rgb(d.locator("main h1"));
+    expect(h1 === "235,196,85", `page heading is ${h1}`);
+    const foot = await rgb(d.locator("footer").getByRole("link", { name: "New Arrivals" }));
+    expect(foot === "235,196,85", `footer link is ${foot}`);
+    await d.goto(BASE + "/policies/delivery", { waitUntil: "load" });
+    await d.waitForTimeout(400);
+    const navLight = await rgb(d.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "New Arrivals" }));
+    expect(navLight === "122,92,12", `nav link on a light page is ${navLight}`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));

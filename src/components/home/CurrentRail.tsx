@@ -49,7 +49,7 @@ export function CurrentRail({ items }: { items: Specimen[] }) {
           </h2>
           <p className="t-sub mt-3 max-w-[40ch] text-fg-2">The newest pieces in the shop. Each one is the actual coral.</p>
         </div>
-        <Link href="/new-arrivals" className="link text-[17px]">
+        <Link href="/new-arrivals" className="link text-[17px] !text-gold-text">
           All new arrivals
         </Link>
       </div>

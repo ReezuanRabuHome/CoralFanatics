@@ -51,7 +51,7 @@ export function Footer() {
               <h2 className="mb-3 font-semibold text-fg">{c.title}</h2>
               <ul className="space-y-2.5">
                 {c.links.map(([label, href]) => (
-                  <li key={href}><Link href={href} className="hover:text-fg hover:underline">{label}</Link></li>
+                  <li key={href}><Link href={href} className={`hover:underline ${href === "/new-arrivals" ? "text-gold-text" : "hover:text-fg"}`}>{label}</Link></li>
                 ))}
               </ul>
             </div>

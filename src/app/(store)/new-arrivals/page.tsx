@@ -18,7 +18,7 @@ export default function NewArrivalsPage() {
     <div className="bg-surface">
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-14">
-          <h1 className="t-section"><WordsIn text="New arrivals" /></h1>
+          <h1 className="t-section text-gold-text"><WordsIn text="New arrivals" /></h1>
           <p className="t-sub mt-3 max-w-[46ch] text-fg-2">The newest corals and marine life in the shop. Every coral is the exact piece you&rsquo;ll receive.</p>
         </header>
         {groups.map((g) => (
