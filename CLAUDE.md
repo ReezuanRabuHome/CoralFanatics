@@ -4,7 +4,7 @@ Premium custom e-commerce site for **Coral Fanatics**, a marine reef aquarium sh
 The developer works with Claude Code; the shop owner is the client. **Read `docs/HANDOVER.md` first** for current status, open items and next steps.
 
 ## Current stage
-**Phase 2: foundations, built** (database, staff logins and roles, admin restyle, CI); next is Phase 3 (catalogue management in the admin), to be brainstormed first. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
+**Phase 3 Part 1 (corals) built, awaiting the owner's sign-off** (categories with coral ID codes, species, the livestock board, the new-coral flow, photos, statuses with Owner-only undo). Part 2 (counted products: fish, inverts, equipment, additives, stock) starts after the owner's answer. Design: `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
 Design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
 The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. The storefront keeps sample data until Phase 4.
 
@@ -23,6 +23,8 @@ node scripts/check-contrast.mjs   # WCAG contrast of the storefront colour token
 npm run check:security   # after npm run build: no source maps or secrets in .next/static, no tracked .env
 DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup   # test DB + test users for the admin journeys (re-run before each run)
 BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs   # admin checks (server started with DATABASE_URL=$DATABASE_URL_TEST)
+BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs   # coral checks on iPad + phone (BROWSER=webkit for Safari's engine)
+BASE_URL=http://localhost:3000 OUT=docs/design/phase3 node tests/e2e/phase3-screenshots.cjs   # Phase 3 screens (desktop, iPad, phone) + iPad recording
 BASE_URL=http://localhost:3000 OUT=docs/design/admin-rev4 node tests/e2e/admin-screenshots.cjs   # admin screens, desktop + phone
 BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.cjs   # key pages, desktop + phone
 npm run admin:create-owner -- --email <email>   # one-time first Owner invite link
@@ -36,7 +38,8 @@ Prisma refuses `migrate reset` from an AI agent without the user's explicit cons
 - `src/app/(store)/`: storefront. `src/app/admin/(auth)/`: sign-in, two-factor, invite, reset. `src/app/admin/(app)/`: signed-in admin (every page calls `requirePermission`; prototype screens show their build phase)
 - `src/modules/auth/`: Better Auth config, `permissions.ts` (role matrix, ownership rules), `rate-limit.ts`, `session.ts` (`getActor`/`requireActor`/`requirePermission`). `src/modules/users/`: tokens (invites, resets), service (rules + audit), actions. `src/modules/audit/`
 - `prisma/`: schema v1, migrations (the `*_integrity` one is hand-written SQL), TEST seed. `src/lib/db.ts`: Prisma client (server-only). `src/env.ts`: validated env
-- `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions)
+- `src/modules/catalog/` (categories, species, safe descriptions), `src/modules/livestock/` (coral IDs, status rules, service), `src/modules/media/` (storage, sharp processing, uploads); photos in `MEDIA_DIR` (`.media/`, gitignored) until R2 in Phase 7
+- `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions, photo storage)
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (address, hours, fees, policies, siteUrl)
 - `src/data/sample.ts`: SAMPLE products/specimens/orders the storefront still reads (moves to the database in Phase 4; the seed mirrors it)
 - `src/lib/motion.ts`, `src/lib/{decode,depth,hold}.ts` + `src/components/motion/`, `src/components/home/`, `src/components/story/`: the eight rev 4 motions
@@ -47,7 +50,7 @@ Prisma refuses `migrate reset` from an AI agent without the user's explicit cons
 ## Rules that matter
 - **Real photography only** for stock and shop. Never AI-generated or stock images for corals/livestock. Missing photos use `PhotoPlaceholder`. Never alter photo colour (resize/encode only).
 - **Money is integer cents (SGD).** Prices are server-authoritative in production.
-- **Unique specimens** (`CF-SPS-0142` etc.) must never be sold twice. See Deliverable 8 for the reservation/transaction design.
+- **Unique specimens** (`CF-SPS-0142` etc.) must never be sold twice. See Deliverable 8 for the reservation/transaction design. Coral IDs come from the coral category's three-letter code (SPS, LPS, SFT) and a per-code counter taken inside the create transaction; an ID is never reused or changed, and a category's code locks once a coral uses it. Status changes are single conditional updates that write an `InventoryMovement` and an `AuditLog` row; only an Owner can undo an in-store sale or a loss.
 - **Payments:** HitPay hosted checkout. Only the verified webhook marks an order paid.
 - **Security:** security headers (CSP, no framing, HSTS, nosniff, Referrer/Permissions-Policy, noindex) are defined once in `security-headers.mjs`: `next.config.ts` sends them on production builds; the journeys check them on live responses. Never put secrets, keys or private data in client code (anything sent to the browser is readable via Inspect); no source maps in production; no anti-inspect tricks (they don't protect anything and hurt accessibility). Server-side protections for Phase 2 are in Deliverable 9 §10.
 - **Admin access:** every admin page calls `requirePermission(...)` and every server action calls `requireActor()` then a service that re-checks `canManageUser`/`can` and writes `AuditLog` (`tests/unit/guards.test.ts` enforces the pattern). Never rely on hiding menu items. Role/status/grant fields are `input: false` in Better Auth; never make them client-settable. No secrets in seeds, logs or the browser (`check:security` searches browser files for the real secret values).

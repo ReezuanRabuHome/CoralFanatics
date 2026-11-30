@@ -5,11 +5,14 @@
  *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup
  *   npm run build && DATABASE_URL=$DATABASE_URL_TEST npm start
  *   BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
- * Re-run e2e:setup before each run (journeys change users). Exits non-zero if any check fails.
+ * Re-run e2e:setup before each run (journeys change users). BROWSER=webkit runs it in Safari's engine.
+ * Exits non-zero if any check fails.
  */
 const { readFileSync } = require("node:fs");
 const { execSync } = require("node:child_process");
-const { chromium, devices } = require("playwright");
+const playwright = require("playwright");
+const { devices } = playwright;
+const BROWSER = process.env.BROWSER || "chromium";
 const { totp } = require("./lib/totp.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
@@ -48,7 +51,7 @@ async function signIn(page, email, { code } = {}) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await playwright[BROWSER].launch();
   const errors = [];
   const fresh = async (opts = {}) => {
     const ctx = await browser.newContext(opts);
@@ -378,6 +381,6 @@ async function signIn(page, email, { code } = {}) {
   await browser.close();
   for (const [s, n] of results) console.log(`${s === "PASS" ? "✓" : "✗"} ${n}`);
   const failed = results.filter((r) => r[0] === "FAIL").length;
-  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  console.log(`\n${results.length - failed}/${results.length} checks passed (${BROWSER})`);
   process.exit(failed ? 1 : 0);
 })();

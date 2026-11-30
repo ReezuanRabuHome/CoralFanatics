@@ -5,6 +5,7 @@ Premium custom e-commerce website for Coral Fanatics, a marine reef aquarium sho
 **Current stage: Phase 2 — foundations.** The owner approved the Phase 1 design (30 Nov 2026).
 The app now has a PostgreSQL database with the agreed data model, invite-only staff logins with
 two-factor login and roles enforced on the server, and the admin in the storefront's Deep sea look.
+Phase 3 Part 1 adds the coral catalogue in the admin (categories with ID codes, species, the livestock board, photos, statuses).
 The storefront still shows SAMPLE data (it moves to the database in Phase 4); payments come in Phase 5.
 
 - Planning and design documents: [`docs/planning/`](docs/planning/README.md)
@@ -67,6 +68,8 @@ BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
 | `/new-arrivals`, `/search`, `/our-story`, `/policies/*` | `/admin/orders` list |
 | `/checkout` → `/checkout/confirmation` (simulated HitPay hand-off with the 15-minute hold), `/order-lookup` | `/admin/users` Users & roles (working) |
 | | `/admin/sign-in`, two-factor, invite and reset pages (working) |
+| | `/admin/livestock` board, `/admin/livestock/new`, `/admin/livestock/CF-SPS-0142` (working) |
+| | `/admin/species`, `/admin/categories` (working) |
 | | Other sections: prototype pages marked with the phase that builds them |
 
 ## Where things live

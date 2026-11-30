@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LayoutGrid, Plus, Rows3 } from "lucide-react";
-import { CoralCard, mediaUrl } from "@/components/admin/CoralCard";
-import { PhotoPlaceholder } from "@/components/PhotoPlaceholder";
+import { LayoutGrid, Rows3 } from "lucide-react";
+import { CoralCard, mediaUrl, NoPhoto } from "@/components/admin/CoralCard";
 import { SpecimenStatusPill } from "@/components/StatusBadge";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
-import { isActorAllowed, requirePermission } from "@/modules/auth/session";
+import { requirePermission } from "@/modules/auth/session";
 import { listCorals } from "@/modules/livestock/service";
 import type { SpecimenStatus } from "@/modules/livestock/transitions";
 
@@ -40,7 +39,6 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
     if ((p.view ?? view) === "table") q.set("view", "table");
     return `/admin/livestock?${q}`;
   };
-  const canAdd = await isActorAllowed(actor, "catalog.edit");
 
   return (
     <div className="mx-auto max-w-[1280px]">
@@ -49,15 +47,6 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
           <h1 className="font-heading text-[30px] leading-tight font-medium">Livestock</h1>
           <p className="mt-1 text-fg-2">Unique corals. Each one is a single physical piece with its own ID.</p>
         </div>
-        {canAdd && (
-          <Link
-            href="/admin/livestock/new"
-            className="inline-flex h-10 items-center gap-2 rounded-[6px] bg-accent px-4 text-[14px] font-semibold text-accent-fg"
-          >
-            <Plus className="size-4" aria-hidden />
-            New coral
-          </Link>
-        )}
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -156,7 +145,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
                         // eslint-disable-next-line @next/next/no-img-element -- admin-only photo from our own media route
                         <img src={mediaUrl(c.primaryImageKey)} alt="" className="size-full object-cover" loading="lazy" />
                       ) : (
-                        <PhotoPlaceholder label={c.code} tone="specimen" compact rounded={false} />
+                        <NoPhoto small />
                       )}
                     </div>
                   </td>

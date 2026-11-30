@@ -63,6 +63,7 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
           {canAddSpecimen && (
             <Link
               href="/admin/livestock/new"
+              aria-label="New coral"
               className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-accent px-3 text-sm font-semibold text-accent-fg hover:bg-[color-mix(in_oklab,var(--color-accent)_88%,var(--color-fg))]"
             >
               <Plus className="size-4" aria-hidden /> <span className="hidden sm:inline">New coral</span>

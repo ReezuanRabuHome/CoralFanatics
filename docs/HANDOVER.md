@@ -23,6 +23,21 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **To start locally:** `docker compose up -d`, `cp .env.example .env` (set the secret), `npm install`, `npm run db:migrate`, `npm run db:seed`, `npm run admin:create-owner -- --email …`, `npm run dev`.
    - **Phase 7 checklist (before the site is public):** set `TRUSTED_IP_HEADER=cf-connecting-ip` and make the server accept traffic only from Cloudflare (or have Caddy set one header from `{client_ip}` with `trusted_proxies`), otherwise the login limits see the wrong IP; set a fresh 48-character `BETTER_AUTH_SECRET` (never the `.env.example` value); run `npm run admin:create-owner` once; confirm the security headers on the live site.
    - **Known:** `npm audit` reports a dev-only issue in the Prisma CLI's `effect` dependency (no fix without downgrading to Prisma 6); recheck on the next Prisma update.
+8. **Phase 3 Part 1: corals (30 Nov):** design `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`, plan `docs/superpowers/plans/2026-11-30-phase3-part1-corals.md`, ADR 0005.
+   - **Categories:** coral categories are SPS, LPS and SFT (Soft corals, with Mushrooms as a sub-category). Each carries the three-letter code used in coral IDs, which locks once a coral uses it. Reordering uses buttons, not dragging.
+   - **Species:** templates with care details and a safe description format.
+   - **Livestock board:** tabs, search across all statuses, board and table views.
+   - **New coral flow** for phone and iPad: photos upload as they're taken into a holding area, then species, then price. Save as draft or publish.
+   - **Coral detail:**
+     - photos (reorder, describe, delete) and edits;
+     - status actions with confirmation;
+     - in-store sale price recorded;
+     - Owner-only undo of an in-store sale or a loss, keeping the same ID;
+     - duplicate, discard never-published drafts, and a history.
+   - **Removed by request:** rack or tank location, and printed labels. The storefront's "Tank" row goes in Phase 4.
+   - **Photos:** kept in `.media/` until R2 (Phase 7), never recoloured or cropped, with no EXIF or GPS, viewable only by signed-in admin users for now.
+   - **Checks:** the coral journeys run on iPad and phone sizes, and CI also runs the admin journeys in Safari's engine.
+   - **Owner checkpoint:** screenshots and an iPad recording in `docs/design/phase3/`. Part 2 (counted products) starts after the owner's answer.
 
 ## Domain, DNS and hosting state (check these first)
 Details: `docs/planning/domain-and-dns.md`.
@@ -39,7 +54,7 @@ Details: `docs/planning/domain-and-dns.md`.
 2. **Zone Active (30 Nov):** the developer confirmed the zone is Active and that testing is done. If not already covered by that testing, check the follow-ups: SPF without `+a`, `www` as a custom domain, email both ways and webmail, Cloudflare DMARC Management.
 3. **Owner sign-off: done (30 Nov 2026).** The owner approved the Phase 1 design as deployed on Cloudflare: commit `6220c0c` on `claude/coral-fanatics-planning-6vlqq6`. That branch is **frozen** until the Phase 7 staging server; Phase 2 runs on `claude/magical-mayer-s0l9n4`. The approved commit is tagged `Phase1-Approved` on GitHub (a published release, pushed by the developer on 30 Nov). If Cloudflare also builds non-production branches, those builds now fail (the static export is retired on the work branch); the live preview is unaffected, and the owner can turn off non-production branch builds in Cloudflare to stop the emails. The owner approved the new admin look (sign-in, two-factor setup, Overview; screenshots in `docs/design/admin-rev4/`) on 30 Nov. Phase 2 design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
 4. **Owner answers still needed** (`docs/planning/placeholders.md`): delivery days/fees, collection hours, livestock/DOA policy, address/hours/phone, POS, staff permissions, HitPay account, brand story copy (including the Our Story torch caption), and where real order and specimen numbering should start (Q13). GST is resolved: not GST-registered.
-5. **Next: Phase 3 (catalogue management in the admin)** per `docs/planning/10-roadmap.md`: products, variants, specimens with photos (R2 upload), categories, stock adjustments, in the real admin. Brainstorm it first, as for Phase 2.
+5. **Next:** the owner's answer on Phase 3 Part 1 (screenshots in `docs/design/phase3/`), then Part 2: counted products (fish, inverts, equipment, additives) with sizes and options, stock adjustments with reasons, history and low-stock warnings (design already approved). Phase 7 adds R2 for photos.
 6. **Photos still needed:** wide high-res hero/display tank, an unwatermarked skimmer image (and usage permission if it's a manufacturer image), more dry goods, shop interior/team.
 
 ## Prompt to start the next session

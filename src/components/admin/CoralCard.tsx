@@ -1,10 +1,20 @@
 import Link from "next/link";
-import { PhotoPlaceholder } from "@/components/PhotoPlaceholder";
+import { Camera } from "lucide-react";
 import { SpecimenStatusPill } from "@/components/StatusBadge";
 import { formatPrice } from "@/lib/money";
 import type { CoralListItem } from "@/modules/livestock/service";
 
 export const mediaUrl = (keyBase: string, width: 400 | 600 | 1000 | 1600 = 400) => `/api/media/${keyBase}/${width}.webp`;
+
+/** Shown where a coral has no photo yet (never a stock or made-up image). */
+export function NoPhoto({ small = false }: { small?: boolean }) {
+  return (
+    <div className="flex size-full flex-col items-center justify-center gap-1.5 text-fg-3">
+      <Camera className={small ? "size-4" : "size-6"} aria-hidden />
+      {!small && <span className="text-[12px]">No photo yet</span>}
+    </div>
+  );
+}
 
 /** One coral on the livestock board: main photo, ID, species, price and status. */
 export function CoralCard({ c }: { c: CoralListItem }) {
@@ -15,7 +25,7 @@ export function CoralCard({ c }: { c: CoralListItem }) {
           // eslint-disable-next-line @next/next/no-img-element -- admin-only photo from our own media route
           <img src={mediaUrl(c.primaryImageKey)} alt={`${c.species} ${c.code}`} className="size-full object-cover" loading="lazy" />
         ) : (
-          <PhotoPlaceholder label={c.code} tone="specimen" compact rounded={false} />
+          <NoPhoto />
         )}
       </div>
       <div className="space-y-1 p-3">
