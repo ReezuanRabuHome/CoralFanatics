@@ -9,6 +9,7 @@ import { archiveProductAction, publishProductAction, restoreProductAction, unpub
 import { formatPrice } from "@/lib/money";
 import type { SizeChange } from "@/modules/catalog/products";
 import type { EditorCan, EditorHistory, EditorProduct } from "./types";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 const STATUS = { DRAFT: "Draft", PUBLISHED: "Published", ARCHIVED: "Archived" } as const;
 const when = (d: Date) =>
@@ -91,11 +92,15 @@ export function VisibilityPanel({ product, can, dirty }: { product: EditorProduc
     setError(undefined);
     setDone(undefined);
     start(async () => {
-      const r = await fn({ id: product.id });
-      if (!r.ok) return setError(r.error);
-      setConfirmArchive(false);
-      setDone(message);
-      router.refresh();
+      try {
+        const r = await fn({ id: product.id });
+        if (!r.ok) return setError(r.error);
+        setConfirmArchive(false);
+        setDone(message);
+        router.refresh();
+      } catch {
+        setError(ACTION_FAILED);
+      }
     });
   }
   const s = product.status;

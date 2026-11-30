@@ -14,6 +14,7 @@ import { parseDollars } from "@/lib/money";
 import { createCoralAction } from "@/modules/livestock/actions";
 import type { CategoryOption } from "../../species/unique-category-options";
 import { SpeciesForm } from "../../species/SpeciesForm";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 type SpeciesOption = { id: string; name: string; scientificName: string | null; categoryPath: string };
 
@@ -43,19 +44,24 @@ export function NewCoralFlow({ species: initial, categories, canPublish }: { spe
     if (priceCents === null) return setError("Enter the price in dollars, e.g. 85 or 85.50.");
     setSaving(true);
     setError(undefined);
-    const r = await createCoralAction({
-      speciesId: chosen.id,
-      priceCents,
-      sizeNote: String(f.get("size") ?? ""),
-      notes: String(f.get("notes") ?? ""),
-      uploadIds: uploads.ids,
-      publish,
-    });
-    if (!r.ok) {
+    try {
+      const r = await createCoralAction({
+        speciesId: chosen.id,
+        priceCents,
+        sizeNote: String(f.get("size") ?? ""),
+        notes: String(f.get("notes") ?? ""),
+        uploadIds: uploads.ids,
+        publish,
+      });
+      if (!r.ok) {
+        setSaving(false);
+        return setError(r.error);
+      }
+      router.push(`/admin/livestock/${(r as unknown as { code: string }).code}`);
+    } catch {
       setSaving(false);
-      return setError(r.error);
+      setError(ACTION_FAILED);
     }
-    router.push(`/admin/livestock/${(r as unknown as { code: string }).code}`);
   }
 
   const submitter = (e: React.FormEvent<HTMLFormElement>) => ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "publish";

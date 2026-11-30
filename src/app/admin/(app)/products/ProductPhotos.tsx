@@ -18,6 +18,7 @@ import {
   setRepresentativeAction,
 } from "@/modules/catalog/actions";
 import type { EditorPhoto } from "./types";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 const MAX = 8;
 
@@ -37,11 +38,15 @@ export function ProductPhotos({ productId, photos, livestock, editable }: { prod
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) {
     setError(undefined);
     start(async () => {
-      const r = await fn();
-      if (!r.ok) return setError(r.error);
-      setAlt(undefined);
-      after?.();
-      router.refresh();
+      try {
+        const r = await fn();
+        if (!r.ok) return setError(r.error);
+        setAlt(undefined);
+        after?.();
+        router.refresh();
+      } catch {
+        setError(ACTION_FAILED);
+      }
     });
   }
   const move = (i: number, d: -1 | 1) => {

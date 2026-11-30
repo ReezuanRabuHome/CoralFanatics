@@ -313,7 +313,11 @@ describe("archived sizes and products", () => {
     const old = await mk("Old stocked", { onHand: 2, threshold: 5 });
     await archive(old.variant.id);
     await mk("Published gone", { onHand: 0 });
-    expect(ok(await lowStockSummary(actorOf(staff)))).toMatchObject({ low: 0, out: 1 });
+    const summary = ok(await lowStockSummary(actorOf(staff)));
+    expect(summary).toMatchObject({ low: 0, out: 1 });
+    // The Overview links to the list with the same filter, and the rows match its count.
+    const listed = ok(await listStock(actorOf(staff), { state: ["low", "out"], published: true })).rows;
+    expect(listed.map((r) => r.productName)).toEqual(["Published gone"]);
   });
 });
 

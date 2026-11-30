@@ -387,6 +387,43 @@ async function signIn(page, email, { code } = {}) {
     expect(res.status() === 404, `status ${res.status()}`);
   });
 
+  await check("Products and Inventory can be reached by tapping on iPad and phone", async () => {
+    for (const [label, device] of [
+      ["iPad portrait", devices["iPad Pro 11"]],
+      ["iPhone", devices["iPhone 13"]],
+    ]) {
+      const p = await fresh({ ...device });
+      await signIn(p, "staff@e2e.test");
+      await p.waitForURL(BASE + "/admin");
+      const tabs = p.getByRole("navigation", { name: "Admin mobile" });
+      const openMore = async () => {
+        await p.waitForFunction(() => document.querySelector('nav[aria-label="Admin mobile"] [data-hydrates][data-ready="true"]'));
+        await tabs.getByRole("button", { name: "More" }).tap();
+        await p.getByRole("dialog").waitFor();
+      };
+      const via = async (name, url) => {
+        await openMore();
+        const link = p.getByRole("dialog").getByRole("link", { name, exact: true });
+        const box = await link.boundingBox();
+        expect(box && box.height >= 44, `${label}: the ${name} row is ${box?.height}px tall`);
+        await link.tap();
+        await p.waitForURL(url);
+        await p.getByRole("heading", { level: 1 }).first().waitFor();
+        expect((await p.getByRole("dialog").count()) === 0, `${label}: the More sheet stayed open after opening ${name}`);
+      };
+      await via("Products", /\/admin\/products$/);
+      await via("Inventory", /\/admin\/inventory$/);
+      await p.getByRole("link", { name: "Receive stock" }).tap();
+      await p.waitForURL(/\/admin\/inventory\/receive$/);
+      await p.getByRole("heading", { level: 1, name: "Receive stock" }).waitFor();
+      // The first three tabs stay as they were.
+      for (const name of ["Overview", "Orders", "Livestock"])
+        expect((await tabs.getByRole("link", { name, exact: true }).count()) === 1, `${label}: no ${name} tab`);
+      const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow <= 0, `${label}: ${overflow}px wider than the screen`);
+    }
+  });
+
   await check("Phone: sign-in page fits without sideways scrolling", async () => {
     const p = await fresh({ ...devices["iPhone 13"] });
     await p.goto(BASE + "/admin/sign-in");

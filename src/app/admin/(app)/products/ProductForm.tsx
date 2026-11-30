@@ -26,6 +26,7 @@ import {
   type EditorVariant,
 } from "./types";
 import { blankRow, rowsFrom, VariantRows, type Row } from "./VariantRows";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 const selectClass = "h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-fg focus:border-focus focus:outline-none disabled:opacity-50";
 /** Options collapse plain spaces, so each level of the category tree is indented with non-breaking spaces. */
@@ -167,13 +168,18 @@ export function ProductForm({
       variants: sizes.variants,
     };
     setBusy(true);
-    const r = product ? await updateProductAction({ id: product.id, ...input }) : await createProductAction({ ...input, uploadIds: uploads.ids });
-    setBusy(false);
-    if (!r.ok) return setError(r.error);
-    if (!product) return router.push(`/admin/products/${(r as unknown as { id: string }).id}`);
-    setSaved(["Saved.", ...((r as unknown as { notes?: string[] }).notes ?? [])]);
-    setDirty(false);
-    router.refresh();
+    try {
+      const r = product ? await updateProductAction({ id: product.id, ...input }) : await createProductAction({ ...input, uploadIds: uploads.ids });
+      if (!r.ok) return setError(r.error);
+      if (!product) return router.push(`/admin/products/${(r as unknown as { id: string }).id}`);
+      setSaved(["Saved.", ...((r as unknown as { notes?: string[] }).notes ?? [])]);
+      setDirty(false);
+      router.refresh();
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -325,11 +331,20 @@ export function ProductForm({
                 type="button"
                 variant="ghost"
                 className="mt-4 h-11"
+                disabled={busy}
                 onClick={async () => {
-                  const r = await setInventoryModelAction({ id: product.id, model: "SPECIMEN" });
-                  if (!r.ok) return setError(r.error);
-                  // Unique species are managed on their own page; this product page no longer exists.
-                  router.push(`/admin/species/${product.id}?changed=unique`);
+                  setBusy(true);
+                  setError(undefined);
+                  try {
+                    const r = await setInventoryModelAction({ id: product.id, model: "SPECIMEN" });
+                    if (!r.ok) return setError(r.error);
+                    // Unique species are managed on their own page; this product page no longer exists.
+                    router.push(`/admin/species/${product.id}?changed=unique`);
+                  } catch {
+                    setError(ACTION_FAILED);
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
               >
                 Sell as unique pieces

@@ -11,6 +11,8 @@ export type StockQuery = {
   categoryIds?: string[];
   productIds?: string[];
   state?: StockState[];
+  /** Only sizes of published products (what the Overview counts). */
+  published?: boolean;
   sort?: Sort<StockSortKey>;
 };
 
@@ -82,6 +84,7 @@ export function parseStockQuery(sp: SearchParams): StockQuery {
     categoryIds: parseList(first(sp.cat), isId),
     productIds: parseList(first(sp.product), isId),
     state: parseList(first(sp.state), oneOf(STOCK_STATES)) as StockState[] | undefined,
+    published: first(sp.published) === "1" ? true : undefined,
     sort: parseSort(first(sp.sort), first(sp.dir), STOCK_SORTS),
   });
 }
@@ -93,6 +96,7 @@ export function stockQueryToParams(q: Partial<StockQuery>): URLSearchParams {
   set("cat", q.categoryIds?.join(","));
   set("product", q.productIds?.join(","));
   set("state", q.state?.join(","));
+  set("published", q.published ? "1" : undefined);
   if (q.sort) {
     p.set("sort", q.sort.key);
     p.set("dir", q.sort.dir);
@@ -133,6 +137,7 @@ export function describeStockFilters(
   if (q.categoryIds?.length) out.push({ param: "cat", text: `Category: ${list(q.categoryIds, names.categories)}` });
   if (q.productIds?.length) out.push({ param: "product", text: `Product: ${list(q.productIds, names.products)}` });
   if (q.state?.length) out.push({ param: "state", text: `Stock: ${q.state.map((s) => STATE_LABEL[s]).join(", ")}` });
+  if (q.published) out.push({ param: "published", text: "Published products only" });
   return out;
 }
 

@@ -23,6 +23,9 @@ Collected while the developer was asleep (night of 30 Nov – 1 Dec 2026). Nothi
 16. **Phone products list.** The table scrolls sideways inside its box, and the status tabs (Archived, All) run off the edge. It works, but should the phone list be cards like the stock table?
 17. **Phone Categories.** Sub-category counts wrap onto three lines ("1 / product") because the arrows and Rename sit beside them. Should the buttons go on their own row?
 18. **"New piece" heading.** The new-coral screen says "New piece" when the chosen species is a fish or invert. The page title and the header button still say "New coral".
+19. **More sheet on iPad and phone.** Below 1024 px the bottom tabs are Overview, Orders, Livestock and More. More opens a centred box listing every other page (Species, Categories, Products, Brands, Inventory and so on) with its icon, plus "View store". The owner may prefer a sheet that slides up from the bottom, or a different choice of the three tabs that stay in view.
+20. **Archived sizes in Inventory.** An archived size (or a size of an archived product) that still has stock stays in the stock list with a small "Archived" label. Staff can sell, write off or count it, but "Received delivery" and "Return" are hidden for it. The owner may prefer them in a separate list.
+21. **Overview low-stock count.** It counts published products only, so a new draft with no stock yet is not "Out". Its link adds a "Published products only" filter chip to the Inventory table so the numbers match.
 
 ## Storefront (Phase 4)
 

@@ -7,6 +7,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createBrandAction } from "@/modules/catalog/actions";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 /** Adds a brand without leaving the product. It sits inside the product's form, so its submit must not reach it. */
 export function NewBrandDialog({
@@ -28,10 +29,15 @@ export function NewBrandDialog({
     const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
     setBusy(true);
     setError(undefined);
-    const r = await createBrandAction({ name });
-    setBusy(false);
-    if (!r.ok) return setError(r.error);
-    onCreated({ id: (r as unknown as { id: string }).id, name });
+    try {
+      const r = await createBrandAction({ name });
+      if (!r.ok) return setError(r.error);
+      onCreated({ id: (r as unknown as { id: string }).id, name });
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

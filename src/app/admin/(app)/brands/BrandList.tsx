@@ -9,6 +9,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createBrandAction, deleteBrandAction, renameBrandAction } from "@/modules/catalog/actions";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 type Brand = { id: string; name: string; productCount: number };
 
@@ -22,10 +23,14 @@ export function BrandList({ brands }: { brands: Brand[] }) {
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) {
     setError(undefined);
     start(async () => {
-      const r = await fn();
-      if (!r.ok) return setError(r.error);
-      after?.();
-      router.refresh();
+      try {
+        const r = await fn();
+        if (!r.ok) return setError(r.error);
+        after?.();
+        router.refresh();
+      } catch {
+        setError(ACTION_FAILED);
+      }
     });
   }
 

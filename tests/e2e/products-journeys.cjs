@@ -319,6 +319,28 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     expect(staff.url() === needUrl(), "the page moved after adding a brand");
   });
 
+  /** Makes every server action request fail the way a dropped connection does. */
+  const dropActions = (page) =>
+    page.route("**/*", (route) => (route.request().method() === "POST" && route.request().headers()["next-action"] ? route.abort() : route.continue()));
+
+  await check("A dropped connection shows a message and the buttons come back (save, new brand)", async () => {
+    await go(staff, needUrl());
+    await dropActions(staff);
+    try {
+      await staff.getByRole("button", { name: "Save changes" }).click();
+      await staff.getByText("Something went wrong. Check your connection and try again.").first().waitFor({ timeout: 8000 });
+      expect(await staff.getByRole("button", { name: "Save changes" }).isEnabled(), "Save changes stayed disabled after the failure");
+      await staff.getByRole("button", { name: "New brand" }).click();
+      const dialog = staff.getByRole("dialog");
+      await dialog.getByLabel("Brand name").fill("Dropped Brand");
+      await dialog.getByRole("button", { name: "Add brand" }).click();
+      await dialog.getByText("Something went wrong. Check your connection and try again.").waitFor({ timeout: 8000 });
+      expect(await dialog.getByRole("button", { name: "Add brand" }).isEnabled(), "Add brand stayed disabled after the failure");
+    } finally {
+      await staff.unroute("**/*");
+    }
+  });
+
   // ── The products list ──
   const lister = await fresh(ipad);
   await signIn(lister, "owner@e2e.test");
@@ -665,6 +687,16 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await staff.getByRole("button", { name: "Create product" }).click();
     await staff.waitForURL(/\/admin\/products\/(?!new$)[^/]+$/);
     const id = staff.url().split("/").pop();
+    await staff.getByRole("heading", { level: 1, name: "Journey Single Tang" }).waitFor();
+    // With the connection down, the button reports it and comes back.
+    await dropActions(staff);
+    try {
+      await staff.getByRole("button", { name: "Sell as unique pieces" }).click();
+      await staff.getByText("Something went wrong. Check your connection and try again.").first().waitFor({ timeout: 8000 });
+      expect(await staff.getByRole("button", { name: "Sell as unique pieces" }).isEnabled(), "Sell as unique pieces stayed disabled after the failure");
+    } finally {
+      await staff.unroute("**/*");
+    }
     await staff.getByRole("button", { name: "Sell as unique pieces" }).click();
     await staff.waitForURL(new RegExp(`/admin/species/${id}`));
     await staff.getByText("This product is now sold as unique pieces. Add pieces on the Livestock page.").waitFor();

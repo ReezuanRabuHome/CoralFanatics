@@ -27,6 +27,16 @@ describe("stock list address", () => {
     expect(parseStockQuery(Object.fromEntries(stockQueryToParams(q)))).toEqual(q);
   });
 
+  test("the published-only filter round trips, and only 1 turns it on", () => {
+    const q = parseStockQuery({ state: "low,out", published: "1" });
+    expect(q.published).toBe(true);
+    expect(stockQueryToParams(q).toString()).toBe("state=low%2Cout&published=1");
+    expect(parseStockQuery({ published: "yes" }).published).toBeUndefined();
+    expect(describeStockFilters({ published: true }, { categories: new Map(), products: new Map() })).toEqual([
+      { param: "published", text: "Published products only" },
+    ]);
+  });
+
   test("unknown values are dropped, known ones kept", () => {
     const q = parseStockQuery({ state: "low,bogus,ok", cat: `${ID},not an id!` });
     expect(q.state).toEqual(["low", "ok"]);

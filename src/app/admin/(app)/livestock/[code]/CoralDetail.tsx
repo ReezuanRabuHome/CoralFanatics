@@ -25,6 +25,7 @@ import {
   updateCoralAction,
 } from "@/modules/livestock/actions";
 import type { CoralAction, SpecimenStatus } from "@/modules/livestock/transitions";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 type Coral = {
   code: string;
@@ -84,12 +85,16 @@ export function CoralDetail({
     setError(undefined);
     setStatus(undefined);
     start(async () => {
-      const r = await fn();
-      if (!r.ok) return setError(r.error);
-      setAsk(undefined);
-      setStatus(done);
-      after?.(r as { ok: true } & Record<string, unknown>);
-      router.refresh();
+      try {
+        const r = await fn();
+        if (!r.ok) return setError(r.error);
+        setAsk(undefined);
+        setStatus(done);
+        after?.(r as { ok: true } & Record<string, unknown>);
+        router.refresh();
+      } catch {
+        setError(ACTION_FAILED);
+      }
     });
   }
   const act = (action: CoralAction, extra: Record<string, unknown> = {}, done = "Saved.") =>

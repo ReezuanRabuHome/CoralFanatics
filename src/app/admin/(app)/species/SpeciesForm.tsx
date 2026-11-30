@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { archiveSpeciesAction, createSpeciesAction, updateSpeciesAction } from "@/modules/catalog/actions";
 import type { CategoryOption } from "./unique-category-options";
+import { ACTION_FAILED } from "@/lib/action-failed";
 
 export const CARE: { key: string; label: string; options: readonly string[] }[] = [
   { key: "lighting", label: "Lighting", options: ["Low", "Low–Medium", "Medium", "Medium–High", "High"] },
@@ -80,17 +81,22 @@ export function SpeciesForm({
     setBusy(true);
     setError(undefined);
     setStatus(undefined);
-    const r = species ? await updateSpeciesAction({ id: species.id, ...input }) : await createSpeciesAction(input);
-    setBusy(false);
-    if (!r.ok) return setError(r.error);
-    if (!species) {
-      const id = (r as unknown as { id: string }).id;
-      if (onCreated) return onCreated({ id, name: input.name, categoryId: input.categoryId, scientificName: input.scientificName });
-      router.push(`/admin/species/${id}`);
-      return;
+    try {
+      const r = species ? await updateSpeciesAction({ id: species.id, ...input }) : await createSpeciesAction(input);
+      if (!r.ok) return setError(r.error);
+      if (!species) {
+        const id = (r as unknown as { id: string }).id;
+        if (onCreated) return onCreated({ id, name: input.name, categoryId: input.categoryId, scientificName: input.scientificName });
+        router.push(`/admin/species/${id}`);
+        return;
+      }
+      setStatus("Saved.");
+      router.refresh();
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setBusy(false);
     }
-    setStatus("Saved.");
-    router.refresh();
   }
 
   return (
@@ -212,11 +218,18 @@ export function SpeciesForm({
             size="lg"
             disabled={busy}
             onClick={async () => {
-              const r = await archiveSpeciesAction({ id: species.id });
-              if (!r.ok) setError(r.error);
-              else {
-                setStatus("Archived.");
-                router.refresh();
+              setBusy(true);
+              try {
+                const r = await archiveSpeciesAction({ id: species.id });
+                if (!r.ok) setError(r.error);
+                else {
+                  setStatus("Archived.");
+                  router.refresh();
+                }
+              } catch {
+                setError(ACTION_FAILED);
+              } finally {
+                setBusy(false);
               }
             }}
           >

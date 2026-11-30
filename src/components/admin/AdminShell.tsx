@@ -77,7 +77,7 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
         </main>
       </div>
 
-      <MobileTabs items={allowed.slice(0, 4)} />
+      <MobileTabs items={allowed} />
     </div>
   );
 }

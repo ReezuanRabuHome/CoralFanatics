@@ -375,6 +375,7 @@ async function stockRows(query: StockQuery): Promise<StockList> {
     };
   });
   if (query.state?.length) rows = rows.filter((r) => query.state!.includes(r.state));
+  if (query.published) rows = rows.filter((r) => !r.archived && r.productStatus === "PUBLISHED");
 
   const keyOf: Record<NonNullable<StockQuery["sort"]>["key"], (r: StockRow) => string | number> = {
     product: (r) => r.productName,
@@ -481,7 +482,7 @@ export function lowStockSummary(actor: Actor): Promise<Result<{ low: number; out
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
     // Published products' active sizes only: a draft that was never stocked, or old stock, isn't a shortage.
-    const rows = (await stockRows({})).rows.filter((r) => !r.archived && r.productStatus === "PUBLISHED");
+    const { rows } = await stockRows({ published: true });
     const flagged = rows.filter((r) => r.state !== "ok").sort((a, b) => a.available - b.available || cmp(a.productName, b.productName));
     return {
       low: rows.filter((r) => r.state === "low").length,

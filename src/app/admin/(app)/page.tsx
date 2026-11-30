@@ -53,7 +53,7 @@ export default async function AdminOverview() {
                       ? "Every size is above its low-stock number"
                       : stock.items.map((i) => `${i.name}, ${i.size} (${i.available} available)`).join(" · ") +
                         (flagged > stock.items.length ? ` · and ${flagged - stock.items.length} more` : ""),
-                    "/admin/inventory?state=low,out",
+                    "/admin/inventory?state=low,out&published=1",
                   ],
                 ]
               : []),
