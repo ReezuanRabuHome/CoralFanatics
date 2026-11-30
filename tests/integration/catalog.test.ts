@@ -1,13 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { seed } from "../../prisma/seed";
-import {
-  createCategory,
-  listCategoryTree,
-  moveCategory,
-  renameCategory,
-  setCategoryCode,
-  setCategoryHidden,
-} from "@/modules/catalog/categories";
+import { createCategory, listCategoryTree, moveCategory, renameCategory, setCategoryCode, setCategoryHidden } from "@/modules/catalog/categories";
+import { archiveSpecies, createSpecies, listSpecies, updateSpecies } from "@/modules/catalog/species";
 import { actorOf, createUser, db, resetData } from "./helpers";
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -32,7 +26,10 @@ describe("categories", () => {
 
   test("a fourth level is refused", async () => {
     const acropora = await cat({ name: "Acropora" });
-    expect(await createCategory(actorOf(owner), { parentId: acropora.id, name: "Too deep" })).toEqual({ ok: false, error: "Categories go at most three levels deep." });
+    expect(await createCategory(actorOf(owner), { parentId: acropora.id, name: "Too deep" })).toEqual({
+      ok: false,
+      error: "Categories go at most three levels deep.",
+    });
   });
 
   test("a new coral category needs a valid, unused code", async () => {
@@ -74,6 +71,8 @@ describe("categories", () => {
     expect(sft).toMatchObject({ name: "Soft corals", codeLocked: true });
     expect(sft.children.map((c) => c.name)).toContain("Mushrooms");
     expect(sft.specimenCount).toBe(5);
+    const fish = r.groups.find((g) => g.slug === "marine-life")!.children.find((c) => c.name === "Fish")!;
+    expect(fish.productCount).toBe(6); // counts products in its sub-categories
   });
 
   test("moving up and down reorders siblings only", async () => {
@@ -108,5 +107,75 @@ describe("categories", () => {
     await renameCategory(actorOf(staff), { id: sps.id, name: "SPS corals" });
     const actions = (await db.auditLog.findMany({ orderBy: { createdAt: "asc" } })).map((a) => a.action);
     expect(actions).toEqual(["category.created", "category.renamed"]);
+  });
+});
+
+describe("species", () => {
+  const input = async (extra: Record<string, unknown> = {}) => ({
+    name: "Tricolour Valida",
+    scientificName: "Acropora valida",
+    categoryId: (await cat({ name: "Acropora" })).id,
+    care: { lighting: "High", flow: "High", placement: "Upper", difficulty: "Expert", growth: "Moderate", reefSafe: true, temperament: "Peaceful" },
+    colourTags: ["Purple", "Green"],
+    description: "A **striking** colony.\n\n- Needs stable alkalinity",
+    highlights: ["Grown in house"],
+    ...extra,
+  });
+
+  test("create and update round-trip every field", async () => {
+    const r = await createSpecies(actorOf(staff), await input());
+    if (!r.ok) throw new Error(r.error);
+    const row = await db.product.findUniqueOrThrow({ where: { id: r.id } });
+    expect(row).toMatchObject({
+      name: "Tricolour Valida",
+      slug: "tricolour-valida",
+      scientificName: "Acropora valida",
+      inventoryModel: "SPECIMEN",
+      isLivestock: true,
+      colourTags: ["Purple", "Green"],
+      highlights: ["Grown in house"],
+      descriptionJson: { text: "A **striking** colony.\n\n- Needs stable alkalinity" },
+    });
+    expect(row.careProfile).toMatchObject({ lighting: "High", reefSafe: true });
+    expect((await updateSpecies(actorOf(staff), { id: r.id, ...(await input({ name: "Tricolour Valida (WWC)" })) })).ok).toBe(true);
+    expect((await db.product.findUniqueOrThrow({ where: { id: r.id } })).name).toBe("Tricolour Valida (WWC)");
+  });
+
+  test("a species must sit in a coral category", async () => {
+    const pumps = await cat({ name: "Pumps" });
+    expect(await createSpecies(actorOf(staff), await input({ categoryId: pumps.id }))).toEqual({
+      ok: false,
+      error: "Choose a coral category or sub-category.",
+    });
+  });
+
+  test("a duplicate name gets its own slug", async () => {
+    const r = await createSpecies(actorOf(staff), await input({ name: "Fox Flame Acropora" }));
+    if (!r.ok) throw new Error(r.error);
+    expect((await db.product.findUniqueOrThrow({ where: { id: r.id } })).slug).toBe("fox-flame-acropora-2");
+  });
+
+  test("archiving is refused while a coral is on sale, and Staff can't archive", async () => {
+    const fox = await db.product.findUniqueOrThrow({ where: { slug: "fox-flame-acropora" } });
+    expect(await archiveSpecies(actorOf(owner), { id: fox.id })).toEqual({ ok: false, error: "This species still has corals on sale or in a checkout." });
+    const r = await createSpecies(actorOf(staff), await input());
+    if (!r.ok) throw new Error(r.error);
+    expect(await archiveSpecies(actorOf(staff), { id: r.id })).toEqual({ ok: false, error: "You don't have permission to archive." });
+    expect((await archiveSpecies(actorOf(owner), { id: r.id })).ok).toBe(true);
+    expect((await db.product.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("ARCHIVED");
+  });
+
+  test("the list searches names and shows coral counts", async () => {
+    const r = await listSpecies(actorOf(staff), { q: "fox" });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.species.map((s) => s.name)).toEqual(["Fox Flame Acropora"]);
+    expect(r.species[0]).toMatchObject({ categoryPath: "SPS › Acropora", counts: { AVAILABLE: 2, RESERVED: 1 } });
+  });
+
+  test("changes are audited", async () => {
+    const r = await createSpecies(actorOf(staff), await input());
+    if (!r.ok) throw new Error(r.error);
+    await updateSpecies(actorOf(staff), { id: r.id, ...(await input()) });
+    expect((await db.auditLog.findMany({ orderBy: { createdAt: "asc" } })).map((a) => a.action)).toEqual(["species.created", "species.updated"]);
   });
 });

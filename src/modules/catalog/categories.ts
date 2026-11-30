@@ -69,6 +69,7 @@ export type CategoryNode = {
   specimenCode: string | null;
   codeLocked: boolean;
   specimenCount: number;
+  /** Products in this category and its sub-categories. */
   productCount: number;
   depth: number;
   children: CategoryNode[];
@@ -88,6 +89,7 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
         .map((c) => {
           const children = build(c.id, depth + 1);
           const specimenCount = (own.get(c.id) ?? 0) + children.reduce((n, k) => n + k.specimenCount, 0);
+          const productCount = c._count.products + children.reduce((n, k) => n + k.productCount, 0);
           return {
             id: c.id,
             name: c.name,
@@ -96,7 +98,7 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
             specimenCode: c.specimenCode,
             codeLocked: c.specimenCode !== null && specimenCount > 0,
             specimenCount,
-            productCount: c._count.products,
+            productCount,
             depth,
             children,
           };

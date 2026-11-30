@@ -3,7 +3,22 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowUpRight, BarChart3, Boxes, Diamond, FolderTree, LayoutDashboard, LogOut, Package, Receipt, Server, Settings, UserCog, Users } from "lucide-react";
+import {
+  ArrowUpRight,
+  BarChart3,
+  Boxes,
+  Diamond,
+  FolderTree,
+  Leaf,
+  LayoutDashboard,
+  LogOut,
+  Package,
+  Receipt,
+  Server,
+  Settings,
+  UserCog,
+  Users,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/modules/auth/auth-client";
 import { cn } from "@/lib/cn";
@@ -14,7 +29,9 @@ const ICONS = {
   overview: LayoutDashboard,
   orders: Receipt,
   livestock: Diamond,
+  species: Leaf,
   categories: FolderTree,
+  Leaf,
   products: Package,
   inventory: Boxes,
   customers: Users,

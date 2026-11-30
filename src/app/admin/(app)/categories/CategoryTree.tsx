@@ -62,7 +62,7 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
             {node.specimenCount > 0
               ? `${node.specimenCount} ${node.specimenCount === 1 ? "coral" : "corals"}`
               : node.productCount > 0
-                ? `${node.productCount} products`
+                ? `${node.productCount} ${node.productCount === 1 ? "product" : "products"}`
                 : "Empty"}
           </p>
         </div>

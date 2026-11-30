@@ -10,6 +10,7 @@ const NAV: (NavItem & { permission: Permission })[] = [
   { label: "Overview", href: "/admin", icon: "overview", permission: "dashboard.view" },
   { label: "Orders", href: "/admin/orders", icon: "orders", permission: "orders.view" },
   { label: "Livestock", href: "/admin/livestock", icon: "livestock", permission: "livestock.status" },
+  { label: "Species", href: "/admin/species", icon: "species", permission: "catalog.edit" },
   { label: "Categories", href: "/admin/categories", icon: "categories", permission: "catalog.edit" },
   { label: "Products", href: "/admin/products", icon: "products", permission: "catalog.edit" },
   { label: "Inventory", href: "/admin/inventory", icon: "inventory", permission: "inventory.adjust" },

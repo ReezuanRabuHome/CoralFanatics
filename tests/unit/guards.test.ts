@@ -37,7 +37,10 @@ describe("guards", () => {
   test("server actions export nothing but async functions", () => {
     for (const file of actionFiles) {
       const exports = readFileSync(file, "utf8").match(/^export .*/gm) ?? [];
-      expect(exports.every((l) => l.startsWith("export async function ")), file).toBe(true);
+      expect(
+        exports.every((l) => l.startsWith("export async function ")),
+        file,
+      ).toBe(true);
     }
   });
 });
