@@ -6,12 +6,10 @@ import { formatPrice } from "@/lib/money";
 import { PhotoPlaceholder } from "@/components/PhotoPlaceholder";
 import { FulfilmentPill, PaymentPill } from "../../pills";
 import { fulfilment } from "@/config/placeholders";
-
-export function generateStaticParams() {
-  return sampleOrders.map((o) => ({ number: o.number }));
-}
+import { requirePermission } from "@/modules/auth/session";
 
 export default async function OrderDetail({ params }: { params: Promise<{ number: string }> }) {
+  await requirePermission("orders.view");
   const { number } = await params;
   const order = sampleOrders.find((o) => o.number === number);
   if (!order) notFound();

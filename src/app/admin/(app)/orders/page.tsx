@@ -2,8 +2,10 @@ import Link from "next/link";
 import { sampleOrders } from "@/data/sample";
 import { formatPrice } from "@/lib/money";
 import { FulfilmentPill, PaymentPill } from "../pills";
+import { requirePermission } from "@/modules/auth/session";
 
-export default function OrdersList() {
+export default async function OrdersList() {
+  await requirePermission("orders.view");
   return (
     <div className="mx-auto max-w-[1280px]">
       <h1 className="font-display text-2xl font-semibold">Orders</h1>

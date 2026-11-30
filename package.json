@@ -20,7 +20,8 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "postinstall": "prisma generate",
     "admin:create-owner": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-create-owner.ts",
-    "admin:reset-two-factor": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-reset-two-factor.ts"
+    "admin:reset-two-factor": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-reset-two-factor.ts",
+    "e2e:setup": "tsx --env-file-if-exists=.env --conditions=react-server scripts/e2e-setup.ts"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "5.3.0",
@@ -30,19 +31,25 @@
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "better-auth": "1.7.29",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
     "lucide-react": "1.81.0",
     "next": "16.4.6",
     "pg": "8.23.1",
+    "qrcode": "1.5.4",
+    "radix-ui": "1.8.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "0.0.1",
     "sharp": "0.35.5",
+    "tailwind-merge": "3.7.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
+    "@types/qrcode": "1.5.6",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "eslint": "10.16.0",

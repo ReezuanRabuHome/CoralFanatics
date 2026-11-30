@@ -8,7 +8,17 @@ const walk = (dir: string): string[] =>
   existsSync(dir) ? readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)])) : [];
 
 describe("guards", () => {
-  test.todo("every admin page calls requirePermission (enabled in Task 11)");
+  test("every signed-in admin page calls requirePermission", () => {
+    const pages = walk("src/app/admin/(app)").filter((f) => f.endsWith("page.tsx"));
+    expect(pages.length).toBeGreaterThan(4);
+    for (const page of pages) expect(readFileSync(page, "utf8"), page).toMatch(/await requirePermission\(/);
+  });
+
+  test("signed-in admin pages are server components (a client page can't check permissions)", () => {
+    for (const page of walk("src/app/admin/(app)").filter((f) => f.endsWith("page.tsx"))) {
+      expect(readFileSync(page, "utf8").trimStart().startsWith('"use client"'), page).toBe(false);
+    }
+  });
 
   test("every exported server action calls requireActor first", () => {
     const src = readFileSync("src/modules/users/actions.ts", "utf8");
@@ -26,6 +36,4 @@ describe("guards", () => {
     const exports = src.match(/^export .*/gm) ?? [];
     expect(exports.every((l) => l.startsWith("export async function "))).toBe(true);
   });
-
-  test("helper", () => expect(walk("src/app/admin").length).toBeGreaterThan(0));
 });

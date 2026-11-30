@@ -11,3 +11,5 @@ npm-debug.log*
 
 .superpowers/
 src/generated/
+.e2e/
+test-results/
