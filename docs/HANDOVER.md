@@ -1,6 +1,6 @@
-# Handover: project status (30 Nov 2026)
+# Handover: project status (30 Nov 2026, updated after the rev 4 restyle)
 
-Written when moving the work to a new Claude account. Everything is on branch **`claude/coral-fanatics-planning-6vlqq6`** (the only branch; there is no `main` yet).
+The owner's preview builds from **`claude/coral-fanatics-planning-6vlqq6`**. The rev 4 "Actinic" restyle (below) is on **`claude/magical-mayer-s0l9n4`** and is **not yet merged** into the preview branch; merge it when the developer wants the owner to see it. There is no `main` yet.
 
 ## Done so far
 1. **Planning (Deliverables 1–10)**, approved by the developer: `docs/planning/README.md`.
@@ -13,6 +13,7 @@ Written when moving the work to a new Claude account. Everything is on branch **
    - `tests/e2e/consumer-journeys.cjs`: 18/18 pass on the server build and the static preview build.
 4. **Cost estimate:** about S$20–25/month infrastructure (DigitalOcean 2 GB SGP1 + optional backups + GST; Cloudflare/R2/Resend free tiers) plus HitPay per-transaction fees. The shop's existing Vodien hosting (for email) is a separate existing cost.
 5. **Client deliverables sent:** UI screenshot set and walkthrough videos. These were not committed; regenerate from the running site if needed.
+6. **Rev 4 "Actinic" restyle (30 Nov):** a shopper said rev 3 looked too much like Apple. The developer chose direction A, "Actinic" (dark reef-tank-under-blue-LEDs look, Archivo wide + Inter + Plex Mono), and all eight motion studies. Spec: `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`; plan: `docs/superpowers/plans/2026-11-30-actinic-restyle.md`. Rev 3 screenshots for comparison: `docs/design/rev3-reference/`; rev 4: `docs/design/rev4/`. The admin is unchanged (pixel-checked). Checkout now shows a prototype HitPay hand-off with the 15-minute hold. Journeys: 27/27 on the server and static builds.
 
 ## Domain, DNS and hosting state (check these first)
 Details: `docs/planning/domain-and-dns.md`.
@@ -25,16 +26,12 @@ Details: `docs/planning/domain-and-dns.md`.
 - **Preview hosting:** a Cloudflare **Worker** named `coralfanatics` (`coralfanatics.sam-b01.workers.dev`) builds from this repo. Custom domain `coralfanatics.com.sg` was attached; `www` still to add. If the Worker doesn't serve the static site correctly, add a `wrangler.jsonc` with `assets.directory: "./out"` and `not_found_handling: "404-page"`, with build command `npm run build:preview`.
 
 ## Open items (in order)
-1. **Lock the preview (urgent):** set up Cloudflare **Zero Trust Access** (Free) for `coralfanatics.com.sg` and `www`, and either enable Access on or turn off the two `workers.dev` URLs, which are public until then. Steps: `docs/planning/preview-deploy.md`.
-2. After the zone is **Active**:
-   - Edit SPF to remove `+a`: `v=spf1 ip4:101.100.228.12 +mx +ip4:101.100.211.41 include:_spf.vodien.com ~all`.
-   - Add `www` as a custom domain.
-   - Test email both ways and webmail.
-   - Enable Cloudflare **DMARC Management**.
-3. **Owner sign-off** on the prototype design, then **Phase 2** (roadmap, `docs/planning/10-roadmap.md`).
-4. **Owner answers still needed** (`docs/planning/placeholders.md`): GST, delivery days/fees, collection hours, livestock/DOA policy, address/hours/phone, POS, staff permissions, HitPay account, brand story copy.
+1. **Lock the preview (urgent, the owner is doing this):** Cloudflare **Zero Trust Access** (Free) for `coralfanatics.com.sg` and `www`, and either enable Access on or turn off the two `workers.dev` URLs, which are public until then. Steps: `docs/planning/preview-deploy.md`. Confirm with the owner that it is done.
+2. **Zone Active (30 Nov):** the developer confirmed the zone is Active and that testing is done. If not already covered by that testing, check the follow-ups: SPF without `+a`, `www` as a custom domain, email both ways and webmail, Cloudflare DMARC Management.
+3. **Owner sign-off** on the prototype design (now rev 4, once merged into the preview branch), then **Phase 2** (roadmap, `docs/planning/10-roadmap.md`).
+4. **Owner answers still needed** (`docs/planning/placeholders.md`): delivery days/fees, collection hours, livestock/DOA policy, address/hours/phone, POS, staff permissions, HitPay account, brand story copy (including the Our Story torch caption). GST is resolved: not GST-registered.
 5. **Photos still needed:** wide high-res hero/display tank, an unwatermarked skimmer image (and usage permission if it's a manufacturer image), more dry goods, shop interior/team.
-6. **Nice to have:** restyle the admin to match the storefront (planned with Phase 2).
+6. **Nice to have:** restyle the admin to match the rev 4 storefront (planned with Phase 2).
 
 ## Prompt to start the next session
 > Read `CLAUDE.md` and `docs/HANDOVER.md`, then check the open items with me before changing anything.

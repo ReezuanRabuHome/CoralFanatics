@@ -14,7 +14,10 @@ npm run dev              # local dev, http://localhost:3000
 npm run build && npm start
 npm run typecheck
 npm run build:preview    # static export to out/ (Cloudflare preview); pre-generates WebP photo sizes
-BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 18 shopper checks, needs Playwright
+BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 27 shopper checks, needs Playwright
+npm run test:unit        # pure motion/timing helpers (node --test)
+node scripts/check-contrast.mjs   # WCAG contrast of the storefront colour tokens
+REF_URL=http://localhost:3001 BASE_URL=http://localhost:3000 node tests/e2e/admin-unchanged.cjs   # admin pixel diff vs a reference build
 node scripts/serve-static.mjs out 4000   # serve out/ like Cloudflare (404.html with status 404)
 BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.cjs   # key pages, desktop + phone
 ```
@@ -25,8 +28,9 @@ Run the journey checks after any storefront change, against both `npm start` and
 - `src/app/(store)/`: storefront. `src/app/admin/`: admin prototype
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (address, hours, fees, policies, siteUrl)
 - `src/data/sample.ts`: SAMPLE products/specimens/orders (replaced by DB modules in Phase 2)
-- `src/lib/motion.ts` + `src/components/motion/`, `src/components/home/`: scroll-driven motion (`--p` CSS variable)
-- `src/app/globals.css`: design tokens (design system rev 2 + rev 3 motion)
+- `src/lib/motion.ts`, `src/lib/{decode,depth,hold}.ts` + `src/components/motion/`, `src/components/home/`, `src/components/story/`: the eight rev 4 motions
+- `src/app/globals.css`: design tokens. Storefront uses rev 4 "Actinic" semantic tokens (`surface`, `fg`, `accent`…) inside `.surface-actinic` / `.surface-reading`; the admin keeps the rev 2 literal tokens
+- Design rev 4 spec: `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`; rev 3 reference screenshots in `docs/design/rev3-reference/`
 - `public/photos/`: web copies of real shop photos. Originals in `assets/photography/`, logo in `assets/brand/`
 
 ## Rules that matter
@@ -34,8 +38,8 @@ Run the journey checks after any storefront change, against both `npm start` and
 - **Money is integer cents (SGD).** Prices are server-authoritative in production.
 - **Unique specimens** (`CF-SPS-0142` etc.) must never be sold twice. See Deliverable 8 for the reservation/transaction design.
 - **Payments:** HitPay hosted checkout. Only the verified webhook marks an order paid.
-- **Design:** restrained, Apple-level polish without copying Apple: Inter only, white/mist surfaces, deep ocean for cinematic sections, no badges or decoration for its own sake, plain concrete copy (avoid AI-sounding triplets). Gold only in the logo.
-- **Motion:** scroll-driven set pieces animate only transform/opacity/clip-path, and must be disabled under `prefers-reduced-motion`.
+- **Design (rev 4, "Actinic"):** the shop looks like a reef tank under blue LEDs, and must not read as Apple. Dark actinic surfaces for browsing; the light reading surface for checkout, confirmation, order lookup and policies. Archivo wide (`font-heading`) for display, Inter for body, IBM Plex Mono for specimen IDs and labels. Lime is a small accent only; gold only in the logo. Left-aligned layouts, square-cornered buttons, no centred-headline-over-black-tile pattern, no two-word headlines with full stops. No badges or decoration for its own sake, plain concrete copy (avoid AI-sounding triplets). Text contrast must pass `scripts/check-contrast.mjs`. The admin keeps its rev 2 look until Phase 2.
+- **Motion:** eight named motions, each in one place: Lights on (homepage hero), Depth dive (homepage scroll), Fluorescent hover + ID decode (product cards), Held for you (checkout hold panel), Status flip (specimen status), Dive torch (Our Story only, never on product photos), Current rail ("Just landed"), Logo bubbles (footer, 404). Animate only transform/opacity/clip-path, pause loops off screen, and give every motion its reduced-motion fallback. Never add filters, blends or overlays that change a product photo's colours.
 - **Placeholders** must stay identifiable (prototype badge, "to be confirmed" copy, `placeholders.md`).
 - **Low running cost:** no new paid services without explaining the recurring cost (target about S$20–25/month infra).
 - **Shop ownership:** all accounts (domain, Cloudflare, hosting, HitPay) belong to the shop, not the developer.

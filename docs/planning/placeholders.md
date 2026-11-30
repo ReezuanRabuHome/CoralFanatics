@@ -11,7 +11,7 @@ Rules:
 |---|---|---|---|---|
 | Q1 | Shop photography | 10 real photos received 26 Nov 2026: 6 corals, 2 fish, 1 invertebrate, 1 equipment (see mapping below). Everything else still uses a flat placeholder with a small "Photo placeholder" label. Still needed: more dry goods, shop interior/team, a wide high-resolution hero shot, an unwatermarked skimmer image | Everywhere without a real photo | Partly |
 | Q1b | Vector logo | Interim derived PNGs (`assets/brand/`) | Nav, footer, favicon | ☐ |
-| Q2 | GST registration / price display | Prices shown without a GST statement; checkout line "GST: [to be confirmed]" | PDP, checkout | ☐ |
+| Q2 | GST registration / price display | **Resolved 30 Nov 2026: not GST-registered** (developer, on behalf of the owner). No GST line; a short note says no GST is charged (`policies.priceNote`) | PDP, checkout | ✓ |
 | Q3 | Livestock delivery method, days, fees | "Delivery in Singapore: [schedule TBC]"; fee shown as `S$[TBC]`; prototype uses S$15.00 flat for layout only | Service strip, PDP, checkout | ☐ |
 | Q4 | Collection hours, cut-off, hold period | "Collect in store: [hours TBC]"; slots Tue–Sun, 12:00–20:00 for layout only | PDP, checkout, footer | ☐ |
 | Q5 | Live-arrival / DOA guarantee | Livestock terms box with "[Livestock terms to be provided by Coral Fanatics]" | Checkout, policy page | ☐ |

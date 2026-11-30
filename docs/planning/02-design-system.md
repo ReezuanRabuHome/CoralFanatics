@@ -1,5 +1,42 @@
 # Deliverable 2 — Visual Design System
 
+> ## Revision 4 (30 Nov 2026): "Actinic". Supersedes revisions 2 and 3 for the storefront
+>
+> **Why:** a shopper said the prototype looked too much like Apple's website. The developer chose direction A, "Actinic", from five options, plus all eight motion studies. Full spec: `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`. The admin keeps revision 2 until Phase 2.
+>
+> **Idea:** the site takes the colours of a reef tank under blue LEDs. The shop's coral photos are shot in that light, so they blend into the page instead of sitting on it like dark boxes.
+>
+> **Surfaces.** Semantic tokens in `globals.css`, swapped by `.surface-actinic` (browsing) and `.surface-reading` (checkout, confirmation, order lookup, policies). Contrast is checked by `scripts/check-contrast.mjs`.
+>
+> | Token | Actinic | Reading |
+> |---|---|---|
+> | `surface` / `surface-2` / `surface-3` | `#0B0820` / `#17133A` / `#211C4D` | `#F5F6FA` / `#FFFFFF` / `#ECEEF4` |
+> | `line` | `#2A2566` | `#DADDE8` |
+> | `fg` / `fg-2` / `fg-3` | `#E9EBFF` / `#A9ACDD` / `#7D80B8` | `#12142A` / `#565A78` / `#8A8DA8` |
+> | `accent` (button) / `accent-fg` | `#B1E90C` lime / `#0B0820` | `#3A35C4` / `#FFFFFF` |
+> | `link` | `#B9B5FF` | `#3A35C4` |
+> | `glow` / `glow-2` | `#8F86FF` / `#4B46D8` | same |
+> | `warn` (hold running out) | `#E2762E` | `#B5520E` |
+>
+> **Type.** Archivo variable at wide width (`font-heading`, uppercase 800 for hero and section titles), Inter for body and prices, IBM Plex Mono for specimen IDs and labels (`.eyebrow`, `.t-id`). All self-hosted from npm, no running cost.
+>
+> **Layout.** Left-aligned. Flat panels (radius 10px, 1px line border). Square-cornered buttons (radius 6px). No centred headline over a black tile, no pill buttons, no "Shop ›" chevron links under tiles, no two-word headlines with full stops. Dry-goods photos (white-background product shots) sit on a white panel inside dark cards.
+>
+> **Motion.** Only transform, opacity and clip-path animate; loops pause off screen; every motion has a reduced-motion fallback.
+>
+> | Motion | Where | Reduced motion |
+> |---|---|---|
+> | Lights on | Homepage hero, once per load: LED bar, glow, photo, name lines | Shown at once |
+> | Depth dive | Homepage: background darkens 0–30 m with scroll, depth gauge, marine snow; stops ordered by light (SPS, LPS, mushrooms, marine life) | Follows scroll, no drifting snow |
+> | Fluorescent hover + ID decode | Product cards: glow, lift, photo ease; specimen ID decodes into place | Glow without movement, no scramble |
+> | Held for you | Checkout hand-off: 15-minute hold bar, orange for the last 2 minutes | Steps once a minute |
+> | Status flip | Specimen status (checkout hand-off, confirmation; product pages once status is live in Phase 2) | Instant swap |
+> | Dive torch | Our Story only: the pointer reveals the coral; never on product photos | Whole photo shown |
+> | Current rail | Homepage "Just landed": slow sideways drift, pauses on hover/focus | Plain scrollable row |
+> | Logo bubbles | Footer and 404 logo | None |
+>
+> Retired from revision 3: the expanding hero, the word-fill statement, the pinned sideways gallery, tile parallax and the floating closing logo.
+
 > ## Revision 3 (29 Nov 2026): motion
 >
 > Owner feedback: "too dull, needs impact". Motion is now scroll-driven set pieces built on the real photography, not decoration. Progress is a CSS variable (`--p`) set once per animation frame by `src/lib/motion.ts`. Only transform, opacity and clip-path are animated, and it works in all browsers.

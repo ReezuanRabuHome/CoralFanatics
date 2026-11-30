@@ -41,19 +41,19 @@ export interface Specimen {
 export const coralTypes: Record<CoralType, { label: string; title: string; eyebrow: string; blurb: string }> = {
   sps: {
     label: "SPS",
-    title: "SPS corals.",
+    title: "SPS corals",
     eyebrow: "Small-polyp stony",
     blurb: "Small-polyp stony corals, including Acropora and Montipora. Every piece is sold individually.",
   },
   lps: {
     label: "LPS",
-    title: "LPS corals.",
+    title: "LPS corals",
     eyebrow: "Large-polyp stony",
     blurb: "Large-polyp stony corals, including hammers, torches, chalices and acans.",
   },
   mushrooms: {
     label: "Mushrooms",
-    title: "Mushrooms.",
+    title: "Mushrooms",
     eyebrow: "Corallimorphs",
     blurb: "Ricordea, Rhodactis and Discosoma mushrooms, sold piece by piece.",
   },

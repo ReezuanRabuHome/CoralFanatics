@@ -13,10 +13,10 @@ import { WordsIn } from "@/components/motion/Text";
 import { fulfilment, policies } from "@/config/placeholders";
 
 export const sectionMeta: Record<Product["section"], { title: string; blurb: string; crumb: string }> = {
-  fish: { title: "Marine fish.", blurb: "Reef fish from beginner-friendly gobies to tangs.", crumb: "Marine Fish" },
-  invertebrates: { title: "Invertebrates.", blurb: "Hermit crabs, shrimp, snails and urchins for your clean-up crew.", crumb: "Invertebrates" },
-  equipment: { title: "Equipment.", blurb: "Skimmers, lighting, pumps, salt and testing.", crumb: "Equipment" },
-  additives: { title: "Additives.", blurb: "Supplements and care products for stable parameters.", crumb: "Additives" },
+  fish: { title: "Marine fish", blurb: "Reef fish from beginner-friendly gobies to tangs.", crumb: "Marine Fish" },
+  invertebrates: { title: "Invertebrates", blurb: "Hermit crabs, shrimp, snails and urchins for your clean-up crew.", crumb: "Invertebrates" },
+  equipment: { title: "Equipment", blurb: "Skimmers, lighting, pumps, salt and testing.", crumb: "Equipment" },
+  additives: { title: "Additives", blurb: "Supplements and care products for stable parameters.", crumb: "Additives" },
 };
 
 const siblings: Record<Product["section"], Product["section"][]> = {

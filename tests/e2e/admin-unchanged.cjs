@@ -2,6 +2,8 @@
  * Compares admin screenshots between a reference build and the current build.
  *   REF_URL=http://localhost:3001 BASE_URL=http://localhost:3000 node tests/e2e/admin-unchanged.cjs
  * Exits 1 if any admin page differs by more than 0.1% of pixels.
+ * The shared "Prototype · sample data" marker is hidden in both builds: it was
+ * restyled on purpose in rev 4 and is not part of the admin itself.
  */
 const { chromium } = require("playwright");
 const REF = process.env.REF_URL || "http://localhost:3001";
@@ -15,6 +17,7 @@ const pages = ["/admin", "/admin/livestock", "/admin/orders"];
     const shots = [];
     for (const base of [REF, CUR]) {
       await page.goto(base + p, { waitUntil: "load" });
+      await page.addStyleTag({ content: "[data-prototype-marker], body > div.pointer-events-none.fixed { visibility: hidden !important; }" });
       await page.waitForTimeout(800);
       shots.push(await page.screenshot({ fullPage: false }));
     }

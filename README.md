@@ -30,8 +30,9 @@ preview on Cloudflare Pages (behind Cloudflare Access). Setup steps: [`docs/plan
 ## Checking the shopper journeys
 
 `tests/e2e/consumer-journeys.cjs` walks the site as a shopper would (browse, filter, add to bag,
-stock limits, checkout validation, payment hand-off, confirmation, order lookup, search, 404s) on
-phone and desktop, and fails on any JavaScript error.
+stock limits, checkout validation, the HitPay hand-off with its 15-minute hold, confirmation, order
+lookup, search, 404s, each rev 4 motion and its reduced-motion version) on phone and desktop, and
+fails on any JavaScript error. Pure timing helpers have unit tests: `npm run test:unit`.
 
 ```bash
 npm run build && npm start                                      # terminal 1
@@ -48,7 +49,7 @@ BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # terminal
 | `/marine-life/fish/ocellaris-clownfish` fish | |
 | `/equipment/reef-salt-mix` dry goods with variants | |
 | `/new-arrivals`, `/search`, `/our-story`, `/policies/*` | `/admin/orders` list |
-| `/checkout` → `/checkout/confirmation` (simulated payment), `/order-lookup` | Other admin sections: "built in Phase 2" pages |
+| `/checkout` → `/checkout/confirmation` (simulated HitPay hand-off with the 15-minute hold), `/order-lookup` | Other admin sections: "built in Phase 2" pages |
 
 ## Where things live
 
