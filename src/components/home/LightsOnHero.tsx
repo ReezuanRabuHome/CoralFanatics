@@ -21,7 +21,7 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
       <div className="container-wide grid items-center gap-6 pt-10 pb-6 md:grid-cols-[1fr_1.1fr] md:pt-6 md:pb-8">
         <div className="relative z-10 flex flex-col gap-4 max-md:order-2">
           <p className="eyebrow !text-accent">
-            {piece.code} · {piece.listedDaysAgo <= 1 ? "Listed today" : "Just in"}
+            <span className="t-id">{piece.code}</span> · {piece.listedDaysAgo <= 1 ? "Listed today" : "Just in"}
           </p>
           <h1 className="t-hero">
             {words.map((w, i) => (
@@ -33,6 +33,7 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
               </span>
             ))}
           </h1>
+          <p className="meta latin text-[20px] text-fg-2">{piece.scientificName}</p>
           <p className="meta t-sub max-w-[34ch] text-fg-2">
             One colony, about {piece.sizeCm} cm. This exact piece, photographed in our shop.
           </p>

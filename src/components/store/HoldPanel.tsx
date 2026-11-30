@@ -105,7 +105,7 @@ export function HoldPanel({
 
         <div className="mt-6">
           <div className="flex items-baseline justify-between gap-4">
-            <span data-hold-remaining className="font-heading font-wider tabular text-[44px] leading-none font-extrabold">
+            <span data-hold-remaining className="tabular text-[44px] leading-none font-bold tracking-[-0.02em]">
               {label}
             </span>
             <span className="t-small text-fg-2">{expired ? "Hold ended" : "minutes left"}</span>

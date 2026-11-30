@@ -18,7 +18,7 @@
 > | `glow` / `glow-2` | `#8F86FF` / `#4B46D8` | same |
 > | `warn` (hold running out) | `#E2762E` | `#B5520E` |
 >
-> **Type.** Archivo variable at wide width (`font-heading`, uppercase 800 for hero and section titles), Inter for body and prices, IBM Plex Mono for specimen IDs and labels (`.eyebrow`, `.t-id`). All self-hosted from npm, no running cost.
+> **Type (rev 4.1, 30 Nov: "field guide").** Newsreader variable (`font-heading`, weight 500, sentence case) for headlines, and in italic for Latin species names (`.latin`), the way field guides set them. Hanken Grotesk (`--font-store`) for body text, small labels (`.eyebrow`, sentence case) and prices. IBM Plex Mono for specimen IDs only (`.t-id`). Replaced the first rev 4 type (Archivo wide uppercase, Inter, mono labels), which read as a generic startup template. Options compared: https://claude.ai/artifact/WV2eoRnCnVBwYWEmuQZGuV. All self-hosted from npm, no running cost; the admin keeps Inter.
 >
 > **Layout.** Left-aligned. Flat panels (radius 10px, 1px line border). Square-cornered buttons (radius 6px). No centred headline over a black tile, no pill buttons, no "Shop ›" chevron links under tiles, no two-word headlines with full stops. Dry-goods photos (white-background product shots) sit on a white panel inside dark cards.
 >

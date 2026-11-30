@@ -24,7 +24,7 @@ function NewLabel() {
   );
 }
 
-const titleClass = "font-heading font-wide text-[16px] leading-snug font-bold tracking-[-0.005em]";
+const titleClass = "font-heading text-[19px] leading-tight font-medium tracking-[-0.01em]";
 
 export function SpecimenCard({ s, className = "", tabIndex }: { s: Specimen; className?: string; tabIndex?: number }) {
   const sold = s.status === "SOLD";
@@ -72,7 +72,7 @@ export function ProductCard({ p, className = "" }: { p: Product; className?: str
         <div className="px-4 pt-4 pb-5">
           {p.brand && <p className="eyebrow mb-1">{p.brand}</p>}
           <h3 className={titleClass}>{p.name}</h3>
-          {p.scientificName && <p className="t-small mt-0.5 text-fg-2 italic">{p.scientificName}</p>}
+          {p.scientificName && <p className="latin t-small mt-0.5 text-fg-2">{p.scientificName}</p>}
           <p className="tabular mt-3 text-[17px]">
             {multi ? "From " : ""}
             {formatPriceShort(fromPrice(p))}

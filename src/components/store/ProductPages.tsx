@@ -85,7 +85,7 @@ export function ProductDetailPage({ slug, section }: { slug: string; section: Pr
           <div className="lg:col-span-5 lg:pt-4">
             {p.brand && <p className="mb-2 text-[15px] text-fg-2">{p.brand}</p>}
             <h1 className="t-title"><WordsIn text={p.name} /></h1>
-            {p.scientificName && <p className="mt-2 text-[17px] text-fg-2 italic">{p.scientificName}</p>}
+            {p.scientificName && <p className="latin mt-2 text-[19px] text-fg-2">{p.scientificName}</p>}
             {p.highlights && <p className="mt-4 text-[17px] text-fg-2">{p.highlights.join(". ")}.</p>}
             <div className="mt-8"><BuyBox p={p} /></div>
             <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6"><FulfilmentSummary livestock={p.isLivestock} /></div>

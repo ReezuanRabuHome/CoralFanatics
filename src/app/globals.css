@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter/opsz.css";
-@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/newsreader/opsz.css";
+@import "@fontsource-variable/newsreader/opsz-italic.css";
+@import "@fontsource-variable/hanken-grotesk/wght.css";
+@import "@fontsource-variable/hanken-grotesk/wght-italic.css";
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "@fontsource/ibm-plex-mono/500.css";
 
@@ -86,7 +89,8 @@
 
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans); /* admin headings (unchanged) */
-  --font-heading: "Archivo Variable", "Arial Black", ui-sans-serif, system-ui, sans-serif; /* rev 4 storefront display */
+  --font-heading: "Newsreader Variable", Georgia, "Times New Roman", serif; /* rev 4.1 storefront headlines + Latin names */
+  --font-store: "Hanken Grotesk Variable", "Inter Variable", system-ui, sans-serif; /* rev 4.1 storefront body + prices */
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --ease-reef: cubic-bezier(0.25, 0.1, 0.25, 1);
@@ -307,47 +311,45 @@ html:has(body .surface-actinic[data-surface]) {
  * which shares .btn/.card/.field/.label/.t-* above, keeps its rev 2 look.
  */
 @layer components {
-  .font-wide {
-    font-stretch: 122%;
-  }
-  .font-wider {
-    font-stretch: 125%;
-  }
+  /* Small labels: plain body type in sentence case (mono is kept for specimen IDs only). */
   .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-family: var(--font-store);
+    font-size: 0.875rem;
     line-height: 1.4;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-weight: 600;
+    letter-spacing: 0;
     color: var(--color-fg-2);
+  }
+  /* Latin species names, set in the serif italic like a field guide. */
+  .latin {
+    font-family: var(--font-heading);
+    font-style: italic;
+    font-variation-settings: "opsz" 18;
   }
 
   :is(.surface-actinic, .surface-reading) {
-    letter-spacing: -0.006em;
+    font-family: var(--font-store);
+    letter-spacing: 0;
   }
-  :is(.surface-actinic, .surface-reading) :is(.t-hero, .t-section) {
+  :is(.surface-actinic, .surface-reading) :is(.t-hero, .t-section, .t-tile, .t-title) {
     font-family: var(--font-heading);
-    font-stretch: 125%;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: -0.005em;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: -0.02em;
   }
   :is(.surface-actinic, .surface-reading) .t-hero {
-    font-size: clamp(2.75rem, 1.2rem + 5.6vw, 5.75rem);
-    line-height: 0.94;
-  }
-  :is(.surface-actinic, .surface-reading) .t-section {
-    font-size: clamp(2rem, 1.3rem + 3vw, 3.5rem);
+    font-size: clamp(3rem, 1.4rem + 5.8vw, 6.25rem);
     line-height: 0.98;
   }
+  :is(.surface-actinic, .surface-reading) .t-section {
+    font-size: clamp(2.25rem, 1.4rem + 3.2vw, 3.75rem);
+    line-height: 1.02;
+  }
   :is(.surface-actinic, .surface-reading) :is(.t-tile, .t-title) {
-    font-family: var(--font-heading);
-    font-stretch: 122%;
-    font-weight: 750;
-    letter-spacing: -0.01em;
+    line-height: 1.06;
   }
   :is(.surface-actinic, .surface-reading) :is(.t-sub, .t-h3, .t-small) {
-    letter-spacing: -0.006em;
+    letter-spacing: 0;
   }
   :is(.surface-actinic, .surface-reading) .t-id {
     font-family: var(--font-mono);

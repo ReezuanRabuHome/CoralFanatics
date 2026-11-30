@@ -60,7 +60,7 @@ export function Header() {
           <Link href="/" aria-label="Coral Fanatics home" className="shrink-0"><Badge size={34} href={null} priority /></Link>
           <nav aria-label="Main" className="hidden items-center gap-9 md:flex">
             {navItems.map((n) => (
-              <Link key={n.href} href={n.href} className="font-heading font-wide text-[12px] font-semibold tracking-[0.1em] uppercase opacity-80 transition-opacity hover:opacity-100">
+              <Link key={n.href} href={n.href} className="text-[14px] font-medium opacity-85 transition-opacity hover:opacity-100">
                 {n.label}
               </Link>
             ))}
@@ -90,7 +90,7 @@ export function Header() {
         {/* Remounts on open so the items arrive in sequence */}
         <nav key={String(menuOpen)} aria-label="Mobile" className="container-wide flex flex-col pt-6">
           {navItems.map((n, i) => (
-            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className="hero-line font-heading font-wider py-2.5 text-[26px] font-extrabold uppercase" style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
+            <Link key={n.href} href={n.href} onClick={() => setMenuOpen(false)} className="hero-line font-heading py-2 text-[32px] font-medium tracking-[-0.02em]" style={{ "--i": i * 0.5 - 1.2 } as React.CSSProperties}>
               {n.label}
             </Link>
           ))}

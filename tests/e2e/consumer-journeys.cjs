@@ -427,6 +427,22 @@ function expect(cond, msg) {
     expect(!(fades && timed), `header still fades its colours (${t.props} / ${t.durations})`);
   });
 
+  await check("Type: Newsreader headings and Latin names, Hanken body, mono only on IDs", async () => {
+    await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+    const font = (sel) => d.locator(sel).first().evaluate((el) => getComputedStyle(el).fontFamily + " | " + getComputedStyle(el).fontStyle);
+    const h1 = await font("main h1");
+    expect(/Newsreader/.test(h1), `heading font: ${h1}`);
+    const body = await font("main p.t-small");
+    expect(/Hanken Grotesk/.test(body) && !/^"?Inter/.test(body), `body font: ${body}`);
+    const latin = await font("main .latin");
+    expect(/Newsreader/.test(latin) && /italic/.test(latin), `Latin name: ${latin}`);
+    const label = await font("main .eyebrow");
+    expect(!/Plex Mono/.test(label), `label still mono: ${label}`);
+    await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    const id = await font("main [data-specimen-id]");
+    expect(/Plex Mono/.test(id), `specimen ID font: ${id}`);
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));

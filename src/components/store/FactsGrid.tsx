@@ -7,7 +7,7 @@ export function FactsGrid({ facts }: { facts: [string, string][] }) {
     <dl className="border-t border-line">
       {facts.map(([k, v]) => (
         <div key={k} className="flex items-baseline justify-between gap-4 border-b border-line py-3 text-[15px]">
-          <dt className="font-mono text-[11px] tracking-[0.06em] text-fg-2 uppercase">{k}</dt>
+          <dt className="text-[15px] text-fg-2">{k}</dt>
           <dd className="text-right font-medium">{v}</dd>
         </div>
       ))}
