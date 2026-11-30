@@ -51,8 +51,12 @@ export function createUploadSlot(actor: Actor, input: unknown): Promise<Result<{
       input,
     );
     await purgeStaleUploads();
-    const waiting = await prisma.pendingUpload.count({ where: { userId: actor.id, status: { in: ["WAITING", "READY"] } } });
-    if (waiting >= MAX_WAITING_UPLOADS) refuse(`You have ${MAX_WAITING_UPLOADS} photos waiting. Add them to a coral or wait a day before uploading more.`);
+    // Photos that arrived, plus slots still open. A slot that ran out unused was never a photo, so it doesn't count.
+    const waiting = await prisma.pendingUpload.count({
+      where: { userId: actor.id, OR: [{ status: "READY" }, { status: "WAITING", expiresAt: { gt: new Date() } }] },
+    });
+    if (waiting >= MAX_WAITING_UPLOADS)
+      refuse(`You have ${MAX_WAITING_UPLOADS} photos waiting. Add them to a coral or product, or wait a day before uploading more.`);
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + SLOT_MINUTES * 60_000);
     const row = await prisma.pendingUpload.create({

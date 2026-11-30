@@ -53,6 +53,8 @@ async function movement(
 
 /** The ID code of a species' coral category (walking up from a sub-category). */
 async function codeForSpecies(tx: Tx, speciesId: string): Promise<{ species: { id: string; name: string }; code: string }> {
+  // Hold the species still until this coral is saved, so an archive or a type change waits for us (or goes first and we see it).
+  await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${speciesId} FOR SHARE`;
   const species = (await tx.product.findFirst({ where: { id: speciesId, inventoryModel: "SPECIMEN" } })) ?? refuse("Choose a species.");
   if (species.status === "ARCHIVED") refuse("This species is archived.");
   const coded = await codedCategory(tx, species.categoryId);

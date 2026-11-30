@@ -4,7 +4,17 @@ import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
-import { describeMovementFilters, describeStockFilters, describeStockSort, MOVEMENT_LABEL, STATE_LABEL, type MovementQuery, type StockQuery } from "./query";
+import {
+  describeMovementFilters,
+  describeStockFilters,
+  describeStockSort,
+  MOVEMENT_EXPORT_LIMIT,
+  MOVEMENT_LABEL,
+  movementExportNote,
+  STATE_LABEL,
+  type MovementQuery,
+  type StockQuery,
+} from "./query";
 import { listMovements, listStock } from "./service";
 
 type Exported = Result<{ file: Buffer; filename: string; rows: number }>;
@@ -21,6 +31,7 @@ const STOCK_COLUMNS: SheetColumn[] = [
   { header: "Available", key: "available", type: "int", width: 10 },
   { header: "Low-stock number", key: "threshold", type: "int", width: 16 },
   { header: "Stock", key: "state", type: "text", width: 10 },
+  { header: "Archived", key: "archived", type: "text", width: 10 },
 ];
 
 const MOVEMENT_COLUMNS: SheetColumn[] = [
@@ -60,6 +71,7 @@ export function stockExport(actor: Actor, query: StockQuery): Promise<Exported> 
       available: r.available,
       threshold: r.lowStockThreshold,
       state: STATE_LABEL[r.state],
+      archived: r.archived ? "Archived" : null,
     }));
     const names = {
       categories: new Map(listed.facets.categories.map((c) => [c.id, c.name])),
@@ -90,10 +102,10 @@ export function stockExport(actor: Actor, query: StockQuery): Promise<Exported> 
 }
 
 /** The stock history as an Excel sheet: exactly the rows shown, newest first. */
-export function movementsExport(actor: Actor, query: MovementQuery): Promise<Exported> {
+export function movementsExport(actor: Actor, query: MovementQuery, limit: number = MOVEMENT_EXPORT_LIMIT): Promise<Exported> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
-    const listed = await listMovements(actor, query);
+    const listed = await listMovements(actor, query, limit);
     if (!listed.ok) throw new Error(listed.error);
     const rows: Record<string, SheetValue>[] = listed.rows.map((m) => ({
       at: m.at,
@@ -123,6 +135,7 @@ export function movementsExport(actor: Actor, query: MovementQuery): Promise<Exp
       ["Filters", filters],
       ["Sort", "Newest first"],
       ["Rows", rows.length],
+      ...(listed.truncated ? ([["Note", movementExportNote(limit)]] as [string, string][]) : []),
     ]);
     await writeAudit({
       actorUserId: actor.id,
@@ -130,7 +143,7 @@ export function movementsExport(actor: Actor, query: MovementQuery): Promise<Exp
       action: "stock.movements.exported",
       entityType: "inventory",
       entityId: "export",
-      after: { filters, rows: rows.length },
+      after: { filters, rows: rows.length, ...(listed.truncated ? { cutAt: limit } : {}) },
     });
     return { file, filename: `coral-fanatics-stock-history-${sgDay(now)}.xlsx`, rows: rows.length };
   });

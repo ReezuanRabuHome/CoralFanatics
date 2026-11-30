@@ -6,6 +6,8 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { archiveProductAction, publishProductAction, restoreProductAction, unpublishProductAction } from "@/modules/catalog/actions";
+import { formatPrice } from "@/lib/money";
+import type { SizeChange } from "@/modules/catalog/products";
 import type { EditorCan, EditorHistory, EditorProduct } from "./types";
 
 const STATUS = { DRAFT: "Draft", PUBLISHED: "Published", ARCHIVED: "Archived" } as const;
@@ -45,6 +47,10 @@ export function describeChange(h: Pick<EditorHistory, "action" | "after">): stri
         ["deleted", "removed"],
       ] as const)
         if (sizes[k]?.length) parts.push(`${label} size${sizes[k]!.length === 1 ? "" : "s"} ${sizes[k]!.join(", ")}`);
+      for (const c of (sizes as unknown as { changes?: SizeChange[] }).changes ?? []) {
+        if (c.priceCents) parts.push(`${c.size} price ${formatPrice(c.priceCents.from)} to ${formatPrice(c.priceCents.to)}`);
+        if (c.sku) parts.push(`${c.size} SKU ${c.sku.from} to ${c.sku.to}`);
+      }
       if (after.photosAdded) parts.push(`${after.photosAdded} photo${after.photosAdded === 1 ? "" : "s"} added`);
       return parts.length ? `Changed: ${parts.join("; ")}` : "Saved";
     }

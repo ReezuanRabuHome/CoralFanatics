@@ -10,6 +10,7 @@ process.env.MEDIA_DIR = MEDIA;
 const { seed } = await import("../../prisma/seed");
 const svc = await import("@/modules/catalog/products");
 const { createUploadSlot, receiveUpload } = await import("@/modules/media/uploads");
+const inv = await import("@/modules/inventory/service");
 const { actorOf, createUser, db, resetData } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -407,5 +408,121 @@ describe("products", () => {
     ok(await svc.updateProduct(actorOf(staff), await inputOf(staff, line.productId)));
     expect(await db.auditLog.count()).toBe(audit0);
     expect((await db.productVariant.findMany({ where: { productId: line.productId }, orderBy: { sku: "asc" } })).map((v) => v.sku)).toEqual(skus);
+  });
+});
+
+describe("review fixes", () => {
+  const fishBase = async () => {
+    await db.category.update({ where: { id: fishId }, data: { specimenCode: "FSH" } });
+    return { ...base(), isLivestock: true, categoryId: fishId };
+  };
+  const oneSize = (name: string, extra = {}) => ({ name, priceCents: 100, lowStockThreshold: 0, ...extra });
+
+  test("switching to unique racing a receive never leaves stock on a unique product", async () => {
+    // A switch that has taken the product lock and not yet committed: a receive that read the product before
+    // it must still see the new type once it gets the lock.
+    const { id } = ok(await svc.createProduct(actorOf(owner), { ...(await fishBase()), name: "Held switch", variants: [oneSize("One")] }));
+    const item = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: id } } });
+    let receiving: ReturnType<typeof inv.receiveStock> | null = null;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${id} FOR UPDATE`;
+      await tx.product.update({ where: { id }, data: { inventoryModel: "SPECIMEN" } });
+      await tx.productVariant.updateMany({ where: { productId: id }, data: { status: "ARCHIVED" } });
+      receiving = inv.receiveStock(actorOf(staff), { lines: [{ inventoryItemId: item.id, quantity: 3 }] });
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    expect((await receiving!).ok).toBe(false);
+    expect((await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).onHand).toBe(0);
+
+    for (let round = 0; round < 10; round++) {
+      const p = ok(await svc.createProduct(actorOf(owner), { ...(await fishBase()), name: `Race ${round}`, variants: [oneSize("One")] }));
+      const it = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: p.id } } });
+      await Promise.all([
+        svc.setInventoryModel(actorOf(owner), { id: p.id, model: "SPECIMEN" }),
+        inv.receiveStock(actorOf(staff), { lines: [{ inventoryItemId: it.id, quantity: 3 }] }),
+      ]);
+      const prod = await db.product.findUniqueOrThrow({ where: { id: p.id } });
+      const stocked = (await db.inventoryItem.findUniqueOrThrow({ where: { id: it.id } })).onHand;
+      expect(prod.inventoryModel === "SPECIMEN" && stocked > 0, `round ${round}`).toBe(false);
+    }
+  });
+
+  test("an SKU can't change once a movement exists, even when the movement lands concurrently", async () => {
+    for (let round = 0; round < 10; round++) {
+      const { id } = ok(
+        await svc.createProduct(actorOf(staff), { ...base(), name: `Sku race ${round}`, variants: [oneSize("One", { sku: `RACE-${round}` })] }),
+      );
+      const input = await inputOf(staff, id);
+      const item = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: id } } });
+      const [, change] = await Promise.all([
+        // A writer that doesn't take the product lock (like a checkout will).
+        db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
+          await tx.inventoryItem.update({ where: { id: item.id }, data: { onHand: 1 } });
+          await tx.inventoryMovement.create({ data: { inventoryItemId: item.id, type: "RECEIVED", quantityDelta: 1, onHandAfter: 1 } });
+        }),
+        svc.updateProduct(actorOf(staff), { ...input, variants: [{ ...input.variants[0]!, sku: `NEW-${round}` }] }),
+      ]);
+      const v = await db.productVariant.findFirstOrThrow({ where: { productId: id } });
+      const moves = await db.inventoryMovement.count({ where: { inventoryItemId: item.id } });
+      // Invariant: a size with a movement never has a changed SKU.
+      expect(moves > 0 && v.sku !== `RACE-${round}`, `round ${round}: ${JSON.stringify(change)}`).toBe(false);
+    }
+  });
+
+  test("an SKU check waits for the stock row lock", async () => {
+    const { id } = ok(await svc.createProduct(actorOf(staff), { ...base(), name: "Sku wait", variants: [oneSize("One", { sku: "WAIT-1" })] }));
+    const input = await inputOf(staff, id);
+    const item = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: id } } });
+    let change: ReturnType<typeof svc.updateProduct> | null = null;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
+      await tx.inventoryMovement.create({ data: { inventoryItemId: item.id, type: "RECEIVED", quantityDelta: 1, onHandAfter: 1 } });
+      change = svc.updateProduct(actorOf(staff), { ...input, variants: [{ ...input.variants[0]!, sku: "WAIT-2" }] });
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    expect(fail(await change!)).toBe("This SKU is in use and can't change.");
+  });
+
+  test("moving a fish to Equipment clears its representative photo flags (edit and bulk move)", async () => {
+    const mkFish = async (name: string) => {
+      const up = await upload(owner);
+      const { id } = ok(await svc.createProduct(actorOf(owner), { ...(await fishBase()), name, uploadIds: [up], representative: [up] }));
+      expect((await db.productImage.findFirstOrThrow({ where: { productId: id } })).isRepresentative).toBe(true);
+      return id;
+    };
+    const flagged = (id: string) => db.productImage.count({ where: { productId: id, isRepresentative: true } });
+    const edited = await mkFish("Fish edit");
+    ok(await svc.updateProduct(actorOf(owner), { ...(await inputOf(owner, edited)), categoryId: equipmentId, isLivestock: false }));
+    expect(await flagged(edited)).toBe(0);
+    const moved = await mkFish("Fish move");
+    const r = ok(await svc.bulkProducts(actorOf(owner), { ids: [moved], action: "move", categoryId: equipmentId }));
+    expect(r.changed).toEqual([moved]);
+    expect(await flagged(moved)).toBe(0);
+  });
+
+  test("the audit row records each changed size's old and new price and SKU", async () => {
+    const { id } = ok(
+      await svc.createProduct(actorOf(staff), {
+        ...base(),
+        name: "Audit sizes",
+        variants: [oneSize("One", { sku: "AUD-1" }), oneSize("Two", { sku: "AUD-2" })],
+      }),
+    );
+    const input = await inputOf(staff, id);
+    ok(await svc.updateProduct(actorOf(staff), { ...input, variants: [{ ...input.variants[0]!, priceCents: 250, sku: "AUD-9" }, input.variants[1]!] }));
+    const row = (await audits(id)).find((a) => a.action === "product.updated")!;
+    const after = row.after as {
+      sizes: { changed: string[]; changes: { size: string; priceCents?: { from: number; to: number }; sku?: { from: string; to: string } }[] };
+    };
+    expect(after.sizes.changes).toEqual([{ size: "One", priceCents: { from: 100, to: 250 }, sku: { from: "AUD-1", to: "AUD-9" } }]);
+  });
+
+  test("a size added while renaming gets its SKU from the new name", async () => {
+    const { id } = ok(await svc.createProduct(actorOf(staff), { ...base(), name: "Old Name", variants: [oneSize("One")] }));
+    const input = await inputOf(staff, id);
+    ok(await svc.updateProduct(actorOf(staff), { ...input, name: "Fresh Title", variants: [...input.variants, oneSize("Big")] }));
+    const big = await db.productVariant.findFirstOrThrow({ where: { productId: id, name: "Big" } });
+    expect(big.sku).toBe("FRE-TIT-BIG");
   });
 });

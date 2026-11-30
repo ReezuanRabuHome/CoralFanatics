@@ -429,6 +429,25 @@ describe("export", () => {
     expect(aboutText).toContain("Status: Draft, Published");
   });
 
+  test("the export says how many archived sizes still have stock, and only when there are some", async () => {
+    await mk("Plain one", { variants: [{ onHand: 3 }] });
+    expect(JSON.stringify((await sheetOf({})).about.getSheetValues())).not.toContain("Archived sizes with stock");
+    await mk("Old sizes", {
+      variants: [
+        { name: "Live", onHand: 3 },
+        { name: "Old A", onHand: 2, archived: true },
+        { name: "Old B", onHand: 0, reserved: 0, archived: true },
+        { name: "Old C", onHand: 1, archived: true },
+      ],
+    });
+    const { about } = await sheetOf({});
+    expect(JSON.stringify(about.getSheetValues())).toContain("Archived sizes with stock");
+    const row = (about.getSheetValues() as unknown[][]).find((r) => r && r[1] === "Archived sizes with stock");
+    expect(row![2]).toBe(2);
+    // The list still sells from the active size only.
+    expect((await list()).products.find((p) => p.name === "Old sizes")).toMatchObject({ sizes: 1, onHand: 3, archivedWithStock: 2 });
+  });
+
   test("a filtered export has exactly the filtered rows, and is audited", async () => {
     await mk("Low one", { variants: [{ onHand: 1, threshold: 3 }] });
     await mk("Fine one", { variants: [{ onHand: 30 }] });

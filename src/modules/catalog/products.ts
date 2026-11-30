@@ -232,6 +232,12 @@ export function createProduct(actor: Actor, input: unknown): Promise<Result<{ id
 
 // ── Update ──
 
+/** Clears the "representative photo" flag on a product's photos (it only means something for livestock). Returns how many were cleared. */
+async function clearRepresentative(tx: Tx, productId: string): Promise<number> {
+  const r = await tx.productImage.updateMany({ where: { productId, isRepresentative: true }, data: { isRepresentative: false } });
+  return r.count;
+}
+
 /** How a size is used: history stops it being deleted (and, with movements or orders, its SKU changing). */
 async function usage(tx: Tx | typeof prisma, variantId: string, itemId: string | undefined, onHand: number) {
   const movements = itemId ? await tx.inventoryMovement.count({ where: { inventoryItemId: itemId } }) : 0;
@@ -241,7 +247,24 @@ async function usage(tx: Tx | typeof prisma, variantId: string, itemId: string |
   return { skuLocked: movements > 0 || orders > 0, hasHistory: movements > 0 || reservations > 0 || orders > 0 || carts > 0 || onHand > 0 };
 }
 
-type VariantChanges = { added: string[]; changed: string[]; archived: string[]; deleted: string[]; notes: string[]; priceChanged: boolean };
+type Change<T> = { from: T; to: T };
+/** What changed on one size, for the audit row: the old and new price and SKU, so the Owner can see who changed a price from what to what. */
+export type SizeChange = {
+  size: string;
+  name?: Change<string>;
+  priceCents?: Change<number>;
+  compareAtPriceCents?: Change<number | null>;
+  sku?: Change<string>;
+};
+type VariantChanges = {
+  added: string[];
+  changed: string[];
+  archived: string[];
+  deleted: string[];
+  notes: string[];
+  priceChanged: boolean;
+  changes: SizeChange[];
+};
 
 /** Brings the product's sizes in line with the list sent. Price changes are checked by the caller before anything is written. */
 async function syncVariants(
@@ -255,7 +278,7 @@ async function syncVariants(
   const byId = new Map(existing.map((v) => [v.id, v]));
   const ids = input.filter((v) => v.id).map((v) => v.id!);
   if (new Set(ids).size !== ids.length || ids.some((i) => !byId.has(i))) refuse(CHANGED);
-  const out: VariantChanges = { added: [], changed: [], archived: [], deleted: [], notes: [], priceChanged: false };
+  const out: VariantChanges = { added: [], changed: [], archived: [], deleted: [], notes: [], priceChanged: false, changes: [] };
   const taken = await takenSkus(tx);
   const kept: { v: z.infer<typeof variantSchema>; cur: (typeof existing)[number]; index: number }[] = [];
   for (const [index, v] of input.entries()) if (v.id) kept.push({ v, cur: byId.get(v.id)!, index });
@@ -294,6 +317,8 @@ async function syncVariants(
     if (!Object.keys(data).length && !thresholdChanged) continue;
     if ("priceCents" in data || "compareAtPriceCents" in data) out.priceChanged = true;
     if (data.sku) {
+      // Every stock writer updates this row, so holding it makes the movement count below final: a first movement can't land after the check.
+      if (item) await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
       const u = await usage(tx, cur.id, item?.id, item?.onHand ?? 0);
       if (u.skuLocked) refuse("This SKU is in use and can't change.");
       if (taken.has(sku)) refuse(SKU_USED);
@@ -301,6 +326,14 @@ async function syncVariants(
     }
     if (data.status === "ARCHIVED") out.archived.push(cur.name);
     else out.changed.push(cur.name);
+    const detail: SizeChange = {
+      size: v.name,
+      ...(data.name ? { name: { from: cur.name, to: data.name } } : {}),
+      ...(data.priceCents !== undefined ? { priceCents: { from: cur.priceCents, to: data.priceCents } } : {}),
+      ...("compareAtPriceCents" in data ? { compareAtPriceCents: { from: cur.compareAtPriceCents, to: data.compareAtPriceCents ?? null } } : {}),
+      ...(data.sku ? { sku: { from: cur.sku, to: data.sku } } : {}),
+    };
+    if (Object.keys(detail).length > 1) out.changes.push(detail);
     if (dry) continue;
     if (Object.keys(data).length) await tx.productVariant.update({ where: { id: cur.id }, data });
     if (thresholdChanged) {
@@ -347,7 +380,7 @@ export function updateProduct(actor: Actor, input: unknown): Promise<Result<{ no
       const changedKeys = (Object.keys(next) as (keyof Data)[]).filter((k) => !sameJson(prev[k], next[k]));
 
       // Find what would change first, so a price change can be refused before anything is written.
-      const preview = await syncVariants(tx, actor, before, d.variants, true);
+      const preview = await syncVariants(tx, actor, { ...before, name: d.name }, d.variants, true);
       // A new size carries a price too: once published, only someone who may change prices can add one.
       if ((preview.priceChanged || preview.added.length) && before.firstPublishedAt)
         await requireCan(actor, "catalog.price", "Ask the Owner to change prices.");
@@ -356,7 +389,7 @@ export function updateProduct(actor: Actor, input: unknown): Promise<Result<{ no
         return { notes: [] };
       }
 
-      const result = await syncVariants(tx, actor, before, d.variants, false);
+      const result = await syncVariants(tx, actor, { ...before, name: d.name }, d.variants, false);
       if (before.status === "PUBLISHED" && !(await tx.productVariant.count({ where: { productId: before.id, status: "ACTIVE" } }))) {
         refuse("A published product needs at least one active size.");
       }
@@ -368,14 +401,17 @@ export function updateProduct(actor: Actor, input: unknown): Promise<Result<{ no
           },
         });
       }
+      // A product that is no longer livestock can't have representative photos.
+      const unmarked = before.isLivestock && !livestock ? await clearRepresentative(tx, before.id) : 0;
       if (photosAdded) {
         const existingPhotos = await tx.productImage.count({ where: { productId: before.id } });
         await attachUploads(tx, actor, { productId: before.id }, d.uploadIds, existingPhotos, d.name, new Set(d.representative));
       }
       await audit(tx, actor, "product.updated", before.id, Object.fromEntries(changedKeys.map((k) => [k, prev[k]])), {
         ...Object.fromEntries(changedKeys.map((k) => [k, next[k]])),
-        sizes: { added: result.added, changed: result.changed, archived: result.archived, deleted: result.deleted },
+        sizes: { added: result.added, changed: result.changed, archived: result.archived, deleted: result.deleted, changes: result.changes },
         ...(photosAdded ? { photosAdded } : {}),
+        ...(unmarked ? { representativeCleared: unmarked } : {}),
       });
       return { notes: result.notes };
     });
@@ -625,6 +661,8 @@ export type ProductListItem = {
   highestPriceCents: number | null;
   /** Active sizes (counted) or pieces on sale (unique). */
   sizes: number;
+  /** Counted only: archived sizes that still have stock. The columns here count active sizes (what is on sale). */
+  archivedWithStock: number;
   /** Counted only (null for unique products, whose pieces are on the Livestock page). */
   available: number | null;
   reserved: number | null;
@@ -722,8 +760,7 @@ export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & {
           brand: { select: { name: true } },
           images: { orderBy: { sortOrder: "asc" }, select: { r2KeyBase: true, isPrimary: true } },
           variants: {
-            where: { status: "ACTIVE" },
-            select: { priceCents: true, inventoryItem: { select: { onHand: true, reserved: true, lowStockThreshold: true } } },
+            select: { status: true, priceCents: true, inventoryItem: { select: { onHand: true, reserved: true, lowStockThreshold: true } } },
           },
         },
       }),
@@ -741,8 +778,12 @@ export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & {
     const items: ProductListItem[] = found.map((p) => {
       const path = tree.path.get(p.categoryId) ?? [];
       const unique = p.inventoryModel === "SPECIMEN";
-      const prices = p.variants.map((v) => v.priceCents);
-      const roll = unique ? null : rollUpStock(p.variants.map((v) => v.inventoryItem ?? { onHand: 0, reserved: 0, lowStockThreshold: 0 }));
+      const active = p.variants.filter((v) => v.status === "ACTIVE");
+      const archivedWithStock = unique
+        ? 0
+        : p.variants.filter((v) => v.status === "ARCHIVED" && ((v.inventoryItem?.onHand ?? 0) > 0 || (v.inventoryItem?.reserved ?? 0) > 0)).length;
+      const prices = active.map((v) => v.priceCents);
+      const roll = unique ? null : rollUpStock(active.map((v) => v.inventoryItem ?? { onHand: 0, reserved: 0, lowStockThreshold: 0 }));
       const mine = onSale.get(p.id);
       return {
         id: p.id,
@@ -756,7 +797,8 @@ export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & {
         brandName: p.brand?.name ?? null,
         lowestPriceCents: unique ? (mine?._min.priceCents ?? null) : prices.length ? Math.min(...prices) : null,
         highestPriceCents: unique ? (mine?._max.priceCents ?? null) : prices.length ? Math.max(...prices) : null,
-        sizes: unique ? (mine?._count ?? 0) : p.variants.length,
+        sizes: unique ? (mine?._count ?? 0) : active.length,
+        archivedWithStock,
         available: roll?.available ?? null,
         reserved: roll?.reserved ?? null,
         onHand: roll?.onHand ?? null,
@@ -847,13 +889,20 @@ async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): 
     data: { categoryId, isLivestock, ...(care === null && p.careProfile !== null ? { careProfile: Prisma.DbNull } : {}) },
   });
   if (r.count !== 1) refuse(CHANGED);
+  const unmarked = p.isLivestock && !isLivestock ? await clearRepresentative(tx, p.id) : 0;
   await audit(
     tx,
     actor,
     "product.moved",
     p.id,
     { categoryId: p.categoryId, isLivestock: p.isLivestock },
-    { categoryId, isLivestock, ...(care === null && p.careProfile !== null ? { careProfile: null } : {}), bulk: true },
+    {
+      categoryId,
+      isLivestock,
+      ...(care === null && p.careProfile !== null ? { careProfile: null } : {}),
+      ...(unmarked ? { representativeCleared: unmarked } : {}),
+      bulk: true,
+    },
   );
 }
 

@@ -1,17 +1,25 @@
 import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import type { MovementType, Prisma } from "@/generated/prisma/client";
+import type { MovementType, Prisma, ProductStatus } from "@/generated/prisma/client";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
-import type { MovementQuery, StockQuery } from "./query";
+import { MOVEMENT_PAGE_LIMIT, type MovementQuery, type StockQuery } from "./query";
 import { ADJUST_REASONS, availableOf, stockState, type AdjustReason, type StockState } from "./stock";
 
+/**
+ * Lock order for anything that changes a size's stock (every writer, now and later):
+ *   1. the product's row, FOR SHARE (so a type change, archive or SKU change can't slip in between a check and a write);
+ *   2. then the InventoryItem rows, sorted by id (receiveStock sorts its lines; one item at a time elsewhere).
+ * Read the size's status and the product's type only after taking the product lock, never before.
+ * System writers (Phase 5 online sale, reservation expiry release, refunds) must take the same locks in the same
+ * order, but skip the staff-only refusals below (archived sizes, unique products): a customer's order, release or
+ * refund on an archived size still has to go through.
+ */
 type Tx = Prisma.TransactionClient;
 const TX = { maxWait: 15_000, timeout: 30_000 };
 const NO_PERMISSION = "You don't have permission to change stock.";
-const MOVEMENT_LIMIT = 500;
 
 const id = z.string().min(1).max(40);
 const note = z.string().trim().max(500).optional();
@@ -46,11 +54,20 @@ const thresholdSchema = z.object({
   lowStockThreshold: wholeNumber.min(0, "The low-stock number can't be negative.").max(100_000),
 });
 
+const ARCHIVED_RECEIVE = "This size is archived. Restore it before adding stock.";
+
 /**
- * Loads a size's stock row and takes a share lock on its product, so a first movement can't race a SKU change
- * (updateProduct locks the product FOR UPDATE and checks the size has no movements).
+ * Locks a size's product (share lock), then loads the size and checks it. Staff may take stock off, and count,
+ * an archived size or a size of an archived product (it can still be on the shelf); adding stock needs the size
+ * restored. A unique product's stock isn't counted here at all.
  */
-async function lockItem(tx: Tx, itemId: string) {
+async function lockItem(tx: Tx, itemId: string, use: "add" | "remove" | "edit" = "remove") {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT p.id FROM "InventoryItem" i
+    JOIN "ProductVariant" v ON v.id = i."variantId"
+    JOIN "Product" p ON p.id = v."productId"
+    WHERE i.id = ${itemId} FOR SHARE OF p`;
+  if (!locked.length) return refuse("That size no longer exists.");
   const found = await tx.inventoryItem.findUnique({
     where: { id: itemId },
     select: {
@@ -62,15 +79,16 @@ async function lockItem(tx: Tx, itemId: string) {
           priceCents: true,
           status: true,
           productId: true,
-          product: { select: { name: true, isLivestock: true, inventoryModel: true } },
+          product: { select: { name: true, isLivestock: true, inventoryModel: true, status: true } },
         },
       },
     },
   });
   if (!found) return refuse("That size no longer exists.");
   if (found.variant.product.inventoryModel !== "QUANTITY") refuse("This product is sold as unique pieces; its stock isn't counted here.");
-  if (found.variant.status === "ARCHIVED") refuse("This size is archived.");
-  await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${found.variant.productId} FOR SHARE`;
+  const archived = found.variant.status === "ARCHIVED" || found.variant.product.status === "ARCHIVED";
+  if (archived && use === "add") refuse(ARCHIVED_RECEIVE);
+  if (archived && use === "edit") refuse("This size is archived.");
   return found;
 }
 
@@ -127,7 +145,7 @@ async function adjustInTx(
 ) {
   const r = ADJUST_REASONS[d.reason];
   if (r.sign === 0) return refuse("Use a count to correct the stock.");
-  const item = await lockItem(tx, d.inventoryItemId);
+  const item = await lockItem(tx, d.inventoryItemId, r.sign > 0 ? "add" : "remove");
   if ("livestockOnly" in r && r.livestockOnly && !item.variant.product.isLivestock) refuse("Livestock loss is only for fish and inverts.");
   const delta = r.sign * d.quantity;
   const onHand = await applyOrRefuse(tx, item.id, delta);
@@ -165,7 +183,7 @@ export function countStock(actor: Actor, input: unknown): Promise<Result<{ onHan
     await requireCan(actor, "inventory.adjust", NO_PERMISSION);
     const d = parse(countSchema, input);
     return prisma.$transaction(async (tx) => {
-      const item = await lockItem(tx, d.inventoryItemId);
+      const item = await lockItem(tx, d.inventoryItemId, "remove");
       const rows = await tx.$queryRaw<{ onHand: number; reserved: number }[]>`
         SELECT "onHand", "reserved" FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
       const cur = rows[0] ?? refuse("That size no longer exists.");
@@ -206,7 +224,7 @@ export function setThreshold(actor: Actor, input: unknown): Promise<Result<{ low
     await requireCan(actor, "inventory.adjust", NO_PERMISSION);
     const d = parse(thresholdSchema, input);
     return prisma.$transaction(async (tx) => {
-      const item = await lockItem(tx, d.inventoryItemId);
+      const item = await lockItem(tx, d.inventoryItemId, "edit");
       const before = await tx.inventoryItem.findUniqueOrThrow({ where: { id: item.id }, select: { lowStockThreshold: true } });
       if (before.lowStockThreshold !== d.lowStockThreshold) {
         await tx.inventoryItem.update({ where: { id: item.id }, data: { lowStockThreshold: d.lowStockThreshold } });
@@ -230,6 +248,7 @@ export type StockRow = {
   inventoryItemId: string;
   productId: string;
   productName: string;
+  productStatus: ProductStatus;
   isLivestock: boolean;
   categoryId: string;
   /** The top category, e.g. "Fish". */
@@ -243,6 +262,8 @@ export type StockRow = {
   available: number;
   lowStockThreshold: number;
   state: StockState;
+  /** The size, or its product, is archived but still has stock (or stock in checkouts), so it stays listed. */
+  archived: boolean;
 };
 export type StockList = {
   rows: StockRow[];
@@ -280,24 +301,31 @@ const STATE_RANK: Record<StockState, number> = { out: 0, low: 1, ok: 2 };
 async function stockRows(query: StockQuery): Promise<StockList> {
   const cats = await categories();
   const text = query.q?.trim();
+  // Active sizes of live products, and any archived size (or size of an archived product) that still has stock.
+  const holdsStock: Prisma.InventoryItemWhereInput = { OR: [{ onHand: { gt: 0 } }, { reserved: { gt: 0 } }] };
   const variantWhere: Prisma.ProductVariantWhereInput = {
-    status: "ACTIVE",
     inventoryItem: { isNot: null },
     product: {
       inventoryModel: "QUANTITY",
-      status: { not: "ARCHIVED" },
       ...(query.categoryIds?.length ? { categoryId: { in: cats.within(query.categoryIds) } } : {}),
       ...(query.productIds?.length ? { id: { in: query.productIds } } : {}),
     },
-    ...(text
-      ? {
-          OR: [
-            { sku: { contains: text, mode: "insensitive" } },
-            { name: { contains: text, mode: "insensitive" } },
-            { product: { name: { contains: text, mode: "insensitive" } } },
-          ],
-        }
-      : {}),
+    AND: [
+      {
+        OR: [{ status: "ACTIVE", product: { status: { not: "ARCHIVED" } } }, { inventoryItem: holdsStock }],
+      },
+      ...(text
+        ? [
+            {
+              OR: [
+                { sku: { contains: text, mode: "insensitive" as const } },
+                { name: { contains: text, mode: "insensitive" as const } },
+                { product: { name: { contains: text, mode: "insensitive" as const } } },
+              ],
+            },
+          ]
+        : []),
+    ],
   };
   const [variants, products] = await Promise.all([
     prisma.productVariant.findMany({
@@ -307,11 +335,19 @@ async function stockRows(query: StockQuery): Promise<StockList> {
         sku: true,
         priceCents: true,
         sortOrder: true,
+        status: true,
         inventoryItem: { select: { id: true, onHand: true, reserved: true, lowStockThreshold: true } },
-        product: { select: { id: true, name: true, isLivestock: true, categoryId: true } },
+        product: { select: { id: true, name: true, status: true, isLivestock: true, categoryId: true } },
       },
     }),
-    prisma.product.findMany({ where: { inventoryModel: "QUANTITY", status: { not: "ARCHIVED" } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    prisma.product.findMany({
+      where: {
+        inventoryModel: "QUANTITY",
+        OR: [{ status: { not: "ARCHIVED" } }, { variants: { some: { inventoryItem: holdsStock } } }],
+      },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
   ]);
 
   const order = new Map(variants.map((v) => [v.inventoryItem!.id, v.sortOrder]));
@@ -322,6 +358,7 @@ async function stockRows(query: StockQuery): Promise<StockList> {
       inventoryItemId: i.id,
       productId: v.product.id,
       productName: v.product.name,
+      productStatus: v.product.status,
       isLivestock: v.product.isLivestock,
       categoryId: v.product.categoryId,
       topCategory: path[0] ?? "",
@@ -334,6 +371,7 @@ async function stockRows(query: StockQuery): Promise<StockList> {
       available: availableOf(i),
       lowStockThreshold: i.lowStockThreshold,
       state: stockState(i),
+      archived: v.status === "ARCHIVED" || v.product.status === "ARCHIVED",
     };
   });
   if (query.state?.length) rows = rows.filter((r) => query.state!.includes(r.state));
@@ -390,12 +428,12 @@ export type MovementRow = {
 };
 export type MovementList = {
   rows: MovementRow[];
-  /** True when more matched than the rows returned (the newest 500 are shown). */
+  /** True when more matched than the rows returned (the newest are shown: 500 on the page, more in the export). */
   truncated: boolean;
   facets: { products: { id: string; name: string }[]; users: { id: string; name: string }[] };
 };
 
-export function listMovements(actor: Actor, query: MovementQuery = {}): Promise<Result<MovementList>> {
+export function listMovements(actor: Actor, query: MovementQuery = {}, limit: number = MOVEMENT_PAGE_LIMIT): Promise<Result<MovementList>> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
     const ref = query.reference?.trim();
@@ -411,14 +449,14 @@ export function listMovements(actor: Actor, query: MovementQuery = {}): Promise<
       prisma.inventoryMovement.findMany({
         where,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: MOVEMENT_LIMIT + 1,
+        take: limit + 1,
         include: { inventoryItem: { select: { variant: { select: { name: true, sku: true, product: { select: { id: true, name: true } } } } } } },
       }),
       prisma.product.findMany({ where: { inventoryModel: "QUANTITY" }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
       prisma.user.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
     ]);
     const names = new Map(staff.map((u) => [u.id, u.name]));
-    const rows: MovementRow[] = found.slice(0, MOVEMENT_LIMIT).map((m) => ({
+    const rows: MovementRow[] = found.slice(0, limit).map((m) => ({
       id: m.id,
       at: m.createdAt,
       type: m.type,
@@ -434,7 +472,7 @@ export function listMovements(actor: Actor, query: MovementQuery = {}): Promise<
       userId: m.userId,
       userName: m.userId ? (names.get(m.userId) ?? null) : null,
     }));
-    return { rows, truncated: found.length > MOVEMENT_LIMIT, facets: { products, users: staff } };
+    return { rows, truncated: found.length > limit, facets: { products, users: staff } };
   });
 }
 
@@ -442,7 +480,8 @@ export function listMovements(actor: Actor, query: MovementQuery = {}): Promise<
 export function lowStockSummary(actor: Actor): Promise<Result<{ low: number; out: number; items: { name: string; size: string; available: number }[] }>> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
-    const { rows } = await stockRows({});
+    // Published products' active sizes only: a draft that was never stocked, or old stock, isn't a shortage.
+    const rows = (await stockRows({})).rows.filter((r) => !r.archived && r.productStatus === "PUBLISHED");
     const flagged = rows.filter((r) => r.state !== "ok").sort((a, b) => a.available - b.available || cmp(a.productName, b.productName));
     return {
       low: rows.filter((r) => r.state === "low").length,

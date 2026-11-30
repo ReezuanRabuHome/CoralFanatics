@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { prisma } from "@/lib/db";
 import { seed } from "../../prisma/seed";
 import { adjustStock, applyOrRefuse, countStock, listMovements, listStock, lowStockSummary, receiveStock, setThreshold } from "@/modules/inventory/service";
+import { MOVEMENT_EXPORT_LIMIT, MOVEMENT_PAGE_LIMIT, movementTruncationNote } from "@/modules/inventory/query";
 import { movementsExport, stockExport } from "@/modules/inventory/export";
 import { actorOf, createUser, db, resetData } from "./helpers";
 
@@ -11,7 +12,18 @@ let owner: U, staff: U, disabled: U;
 let equipmentId: string, fishId: string;
 
 let sku = 0;
-async function mk(name: string, o: { onHand?: number; reserved?: number; threshold?: number; price?: number; livestock?: boolean; cat?: string } = {}) {
+async function mk(
+  name: string,
+  o: {
+    onHand?: number;
+    reserved?: number;
+    threshold?: number;
+    price?: number;
+    livestock?: boolean;
+    cat?: string;
+    status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  } = {},
+) {
   const p = await db.product.create({
     data: {
       name,
@@ -19,6 +31,7 @@ async function mk(name: string, o: { onHand?: number; reserved?: number; thresho
       categoryId: o.cat ?? (o.livestock ? fishId : equipmentId),
       inventoryModel: "QUANTITY",
       isLivestock: o.livestock ?? false,
+      status: o.status ?? "PUBLISHED",
     },
   });
   const v = await db.productVariant.create({ data: { productId: p.id, name: "Standard", sku: `S-${++sku}`, priceCents: o.price ?? 2500 } });
@@ -30,6 +43,11 @@ async function mk(name: string, o: { onHand?: number; reserved?: number; thresho
 function ok<T extends object>(r: ({ ok: true } & T) | { ok: false; error: string }): { ok: true } & T {
   if (!r.ok) throw new Error(r.error);
   return r;
+}
+/** Leaves the seeded products out: archived, with nothing on their shelves. */
+async function clearSeeded() {
+  await db.product.updateMany({ data: { status: "ARCHIVED" } });
+  await db.$executeRaw`UPDATE "InventoryItem" SET "onHand" = 0, "reserved" = 0`;
 }
 const stock = async (id: string) => db.inventoryItem.findUniqueOrThrow({ where: { id } });
 const moves = (id: string) => db.inventoryMovement.findMany({ where: { inventoryItemId: id }, orderBy: { createdAt: "asc" } });
@@ -155,7 +173,7 @@ describe("adjustments", () => {
     await db.productVariant.update({ where: { id: q.variant.id }, data: { status: "ARCHIVED" } });
     expect(await adjustStock(actorOf(staff), { inventoryItemId: q.item.id, reason: "received", quantity: 1 })).toEqual({
       ok: false,
-      error: "This size is archived.",
+      error: "This size is archived. Restore it before adding stock.",
     });
     expect((await stock(u.item.id)).onHand).toBe(3);
   });
@@ -214,9 +232,129 @@ async function sheet(file: Buffer) {
   return rows;
 }
 
+async function aboutSheet(file: Buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(file as unknown as ArrayBuffer);
+  const rows: string[] = [];
+  wb.getWorksheet("About this export")!.eachRow((r) => rows.push(String((r.values as unknown[])[2] ?? "")));
+  return rows;
+}
+
+describe("archived sizes and products", () => {
+  const archive = (id: string) => db.productVariant.update({ where: { id }, data: { status: "ARCHIVED" } });
+
+  test("an archived size with stock stays in the stock list, marked archived", async () => {
+    await clearSeeded();
+    const a = await mk("Old filter", { onHand: 4 });
+    await archive(a.variant.id);
+    const empty = await mk("Empty old", { onHand: 0 });
+    await archive(empty.variant.id);
+    const held = await mk("Held old", { onHand: 0, reserved: 0 });
+    await archive(held.variant.id);
+    await db.$executeRaw`UPDATE "InventoryItem" SET "onHand" = 2, "reserved" = 2 WHERE id = ${held.item.id}`;
+    const live = await mk("Live filter", { onHand: 6 });
+
+    const rows = ok(await listStock(actorOf(staff), {})).rows;
+    expect(rows.map((r) => [r.productName, r.archived]).sort()).toEqual([
+      ["Held old", true],
+      ["Live filter", false],
+      ["Old filter", true],
+    ]);
+    expect(live.item.id).toBeTruthy();
+    const x = ok(await stockExport(actorOf(staff), {}));
+    const cols = (await sheet(x.file)).map((r) => [r[0], r[11] ?? null]);
+    expect(cols.sort()).toEqual([
+      ["Held old", "Archived"],
+      ["Live filter", null],
+      ["Old filter", "Archived"],
+    ]);
+  });
+
+  test("an archived product's stock stays listed", async () => {
+    await clearSeeded();
+    const a = await mk("Gone product", { onHand: 3, status: "ARCHIVED" });
+    await mk("Gone empty", { onHand: 0, status: "ARCHIVED" });
+    const rows = ok(await listStock(actorOf(staff), {})).rows;
+    expect(rows.map((r) => [r.productName, r.archived])).toEqual([["Gone product", true]]);
+    expect(ok(await listStock(actorOf(staff), { productIds: [a.product.id] })).rows).toHaveLength(1);
+    // The Overview only counts published, active sizes.
+    const s = ok(await lowStockSummary(actorOf(staff)));
+    expect(s).toMatchObject({ low: 0, out: 0 });
+  });
+
+  test("an in-store sale and a count work on an archived size; receiving is refused", async () => {
+    const a = await mk("Old filter", { onHand: 5 });
+    await archive(a.variant.id);
+    ok(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "in_store_sale", quantity: 2 }));
+    ok(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "damaged", quantity: 1 }));
+    ok(await countStock(actorOf(staff), { inventoryItemId: a.item.id, counted: 1 }));
+    expect((await stock(a.item.id)).onHand).toBe(1);
+    const msg = "This size is archived. Restore it before adding stock.";
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "received", quantity: 1 })).toEqual({ ok: false, error: msg });
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "return", quantity: 1 })).toEqual({ ok: false, error: msg });
+    expect(await receiveStock(actorOf(staff), { lines: [{ inventoryItemId: a.item.id, quantity: 1 }] })).toEqual({ ok: false, error: msg });
+    expect((await stock(a.item.id)).onHand).toBe(1);
+
+    // The same for a size whose product is archived.
+    const b = await mk("Old product", { onHand: 3, status: "ARCHIVED" });
+    ok(await adjustStock(actorOf(staff), { inventoryItemId: b.item.id, reason: "in_store_sale", quantity: 1 }));
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: b.item.id, reason: "received", quantity: 1 })).toEqual({ ok: false, error: msg });
+  });
+
+  test("unique products stay refused", async () => {
+    const a = await mk("Unique fish", { onHand: 0, livestock: true });
+    await db.product.update({ where: { id: a.product.id }, data: { inventoryModel: "SPECIMEN" } });
+    expect((await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "damaged", quantity: 1 })).ok).toBe(false);
+  });
+
+  test("lowStockSummary counts only published products, not drafts or archived stock", async () => {
+    await clearSeeded();
+    await mk("Draft never stocked", { onHand: 0, status: "DRAFT" });
+    const old = await mk("Old stocked", { onHand: 2, threshold: 5 });
+    await archive(old.variant.id);
+    await mk("Published gone", { onHand: 0 });
+    expect(ok(await lowStockSummary(actorOf(staff)))).toMatchObject({ low: 0, out: 1 });
+  });
+});
+
+describe("the movement export", () => {
+  async function seedMoves(n: number) {
+    const a = await mk("Busy", { onHand: 0 });
+    await db.inventoryMovement.createMany({
+      data: Array.from({ length: n }, (_, i) => ({
+        inventoryItemId: a.item.id,
+        type: "RECEIVED" as const,
+        quantityDelta: 1,
+        onHandAfter: i + 1,
+        createdAt: new Date(Date.now() - (n - i) * 1000),
+      })),
+    });
+  }
+
+  test("the page view shows the newest 500 and says so when cut", async () => {
+    await seedMoves(MOVEMENT_PAGE_LIMIT + 1);
+    const r = ok(await listMovements(actorOf(staff), {}));
+    expect(r.rows).toHaveLength(MOVEMENT_PAGE_LIMIT);
+    expect(r.truncated).toBe(true);
+    expect(movementTruncationNote(MOVEMENT_PAGE_LIMIT)).toBe("Showing the newest 500. Export or narrow the dates to see more.");
+  });
+
+  test("an export is cut at its own cap and the About sheet says so", async () => {
+    await seedMoves(8);
+    const cut = ok(await movementsExport(actorOf(staff), {}, 5));
+    expect(cut.rows).toBe(5);
+    expect(await aboutSheet(cut.file)).toContain("Only the newest 5 matching changes. Narrow the dates to see the rest.");
+    const all = ok(await movementsExport(actorOf(staff), {}, 5000));
+    expect(all.rows).toBe(8);
+    expect((await aboutSheet(all.file)).some((t) => t.startsWith("Only the newest"))).toBe(false);
+    // The real cap is higher than the page's 500, so the till sheet isn't silently cut there.
+    expect(MOVEMENT_EXPORT_LIMIT).toBe(5000);
+  });
+});
+
 describe("lists", () => {
   test("stock list filters: low, out, category, product; export matches", async () => {
-    await db.product.updateMany({ data: { status: "ARCHIVED" } }); // leave the seeded products out
+    await clearSeeded(); // leave the seeded products out
     const okp = await mk("Fine pump", { onHand: 20, threshold: 3 });
     await mk("Low pump", { onHand: 3, threshold: 3 });
     const out = await mk("Out pump", { onHand: 0 });
@@ -276,7 +414,7 @@ describe("lists", () => {
   });
 
   test("lowStockSummary counts low and out and lists the first five", async () => {
-    await db.product.updateMany({ data: { status: "ARCHIVED" } });
+    await clearSeeded();
     for (let i = 0; i < 6; i++) await mk(`Low ${i}`, { onHand: 2, threshold: 3 });
     await mk("Gone", { onHand: 0 });
     await mk("Plenty", { onHand: 50, threshold: 3 });

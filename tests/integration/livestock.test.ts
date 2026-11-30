@@ -63,6 +63,23 @@ describe("IDs", () => {
     expect(codes).toEqual(Array.from({ length: 20 }, (_, i) => `CF-SPS-${String(147 + i).padStart(4, "0")}`));
   });
 
+  test("creating a coral waits for the species' row lock, so a concurrent archive can't slip past", async () => {
+    const id = await speciesId("fox-flame-acropora");
+    let created: ReturnType<typeof svc.createCoral> | undefined;
+    let finished = false;
+    await db.$transaction(async (tx) => {
+      // What an archive's plain UPDATE holds: it doesn't block a foreign-key check, but it does block a share lock.
+      await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${id} FOR NO KEY UPDATE`;
+      created = svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 8500, uploadIds: [], publish: false }).then((r) => {
+        finished = true;
+        return r;
+      });
+      await new Promise((r) => setTimeout(r, 600));
+      expect(finished).toBe(false);
+    });
+    expect(ok(await created!).code).toMatch(/^CF-SPS-/);
+  });
+
   test("categories don't share numbers", async () => {
     const r = ok(await svc.createCoral(actorOf(staff), { speciesId: await speciesId("ricordea-yuma"), priceCents: 12000, uploadIds: [], publish: false }));
     expect(r.code).toBe("CF-SFT-0053");

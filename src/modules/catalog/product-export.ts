@@ -56,6 +56,8 @@ export function exportProducts(actor: Actor, query: Omit<ProductQuery, "view">):
       updated: p.updatedAt,
     }));
 
+    // The Stock columns count active sizes (what is on sale). Stock left on archived sizes is in Inventory.
+    const archivedWithStock = products.reduce((n, p) => n + p.archivedWithStock, 0);
     const names = {
       categories: new Map(facets.categories.map((c) => [c.id, c.name])),
       brands: new Map(facets.brands.map((b) => [b.id, b.name])),
@@ -71,6 +73,7 @@ export function exportProducts(actor: Actor, query: Omit<ProductQuery, "view">):
       ["Filters", filters],
       ["Sort", describeProductSort(query.sort)],
       ["Rows", rows.length],
+      ...(archivedWithStock ? ([["Archived sizes with stock", archivedWithStock]] as [string, number][]) : []),
     ]);
     await writeAudit({
       actorUserId: actor.id,

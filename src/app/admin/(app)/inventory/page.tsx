@@ -32,7 +32,12 @@ const target = (r: StockRow) => ({
   reserved: r.reserved,
   priceCents: r.priceCents,
   isLivestock: r.isLivestock,
+  archived: r.archived,
 });
+
+function ArchivedLabel() {
+  return <span className="text-[12px] font-semibold text-fg-2">Archived</span>;
+}
 
 function Actions({ r }: { r: StockRow }) {
   return (
@@ -188,7 +193,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                         {row.variantName} · {row.sku}
                       </p>
                     </div>
-                    <StatePill state={row.state} />
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <StatePill state={row.state} />
+                      {row.archived && <ArchivedLabel />}
+                    </div>
                   </div>
                   <dl className="tabular mt-3 grid grid-cols-3 gap-2 text-[14px]">
                     <div>
@@ -244,6 +252,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                       <td className="px-3 py-2">
                         {row.variantName}
                         <p className="text-[12px] break-all text-fg-2">{row.sku}</p>
+                        {row.archived && <ArchivedLabel />}
                       </td>
                       <td className="tabular px-3 py-2">{row.onHand}</td>
                       <td className="tabular px-3 py-2">{row.reserved}</td>

@@ -20,6 +20,8 @@ export type AdjustTarget = {
   reserved: number;
   priceCents: number;
   isLivestock: boolean;
+  /** An archived size can have stock taken off and be counted, but not added to. */
+  archived?: boolean;
 };
 
 const selectClass = "h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-fg focus:border-focus focus:outline-none";
@@ -42,7 +44,9 @@ export function AdjustDialog({ target }: { target: AdjustTarget }) {
 
   const isCount = ADJUST_REASONS[reason].sign === 0;
   const isSale = reason === "in_store_sale";
-  const reasons = (Object.keys(ADJUST_REASONS) as AdjustReason[]).filter((k) => !("livestockOnly" in ADJUST_REASONS[k]) || target.isLivestock);
+  const reasons = (Object.keys(ADJUST_REASONS) as AdjustReason[]).filter(
+    (k) => (!("livestockOnly" in ADJUST_REASONS[k]) || target.isLivestock) && !(target.archived && ADJUST_REASONS[k].sign > 0),
+  );
   const qty = WHOLE.test(quantity) ? Number(quantity) : null;
   const available = target.onHand - target.reserved;
 

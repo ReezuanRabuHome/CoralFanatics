@@ -8,7 +8,14 @@ import type { TableColumn, TableState } from "@/components/admin/table/types";
 import { Card } from "@/components/ui/card";
 import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
-import { describeMovementFilters, MOVEMENT_LABEL, MOVEMENT_TYPES, movementQueryToParams, parseMovementQuery } from "@/modules/inventory/query";
+import {
+  describeMovementFilters,
+  MOVEMENT_LABEL,
+  MOVEMENT_TYPES,
+  movementQueryToParams,
+  movementTruncationNote,
+  parseMovementQuery,
+} from "@/modules/inventory/query";
 import { listMovements } from "@/modules/inventory/service";
 
 export const metadata: Metadata = { title: "Stock history" };
@@ -92,9 +99,7 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
         ) : (
           <>
             <p className="text-[14px] text-fg-2">
-              {r.truncated
-                ? `The newest ${r.rows.length} changes. Narrow the filters to see older ones.`
-                : `${r.rows.length} ${r.rows.length === 1 ? "change" : "changes"}`}
+              {r.truncated ? movementTruncationNote(r.rows.length) : `${r.rows.length} ${r.rows.length === 1 ? "change" : "changes"}`}
             </p>
             <ul className="mt-2 space-y-3 md:hidden">
               {r.rows.map((m) => (

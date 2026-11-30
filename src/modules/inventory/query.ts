@@ -50,6 +50,12 @@ export const STOCK_SORT_LABEL: Record<StockSortKey, string> = {
   state: "Stock",
 };
 
+/** The history page shows the newest 500 changes; the Excel export (the till sheet) goes up to 5,000. */
+export const MOVEMENT_PAGE_LIMIT = 500;
+export const MOVEMENT_EXPORT_LIMIT = 5000;
+export const movementTruncationNote = (limit: number) => `Showing the newest ${limit}. Export or narrow the dates to see more.`;
+export const movementExportNote = (limit: number) => `Only the newest ${limit.toLocaleString("en")} matching changes. Narrow the dates to see the rest.`;
+
 export type MovementQuery = {
   productIds?: string[];
   types?: MovementTypeValue[];

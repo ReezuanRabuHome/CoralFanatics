@@ -19,7 +19,11 @@ export default async function ReceivePage() {
       </Link>
       <h1 className="font-heading text-[30px] leading-tight font-medium">Receive stock</h1>
       <p className="mt-1 text-fg-2">Add the sizes that arrived and how many of each. They are all added together under one reference.</p>
-      <ReceiveForm sizes={r.rows.map((s) => ({ id: s.inventoryItemId, product: s.productName, size: s.variantName, sku: s.sku, onHand: s.onHand }))} />
+      <ReceiveForm
+        sizes={r.rows
+          .filter((s) => !s.archived)
+          .map((s) => ({ id: s.inventoryItemId, product: s.productName, size: s.variantName, sku: s.sku, onHand: s.onHand }))}
+      />
     </div>
   );
 }

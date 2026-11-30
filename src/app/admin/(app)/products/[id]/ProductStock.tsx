@@ -27,7 +27,10 @@ export async function ProductStock({ actor, productId }: { actor: Actor; product
           {stock.rows.map((r) => (
             <li key={r.inventoryItemId} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
               <div className="min-w-0 flex-1 basis-48">
-                <p className="font-semibold">{r.variantName}</p>
+                <p className="font-semibold">
+                  {r.variantName}
+                  {r.archived && <span className="ml-2 text-[12px] font-semibold text-fg-2">Archived</span>}
+                </p>
                 <p className="text-[13px] text-fg-2">{r.sku}</p>
               </div>
               <p className="tabular text-[14px]">
@@ -44,6 +47,7 @@ export async function ProductStock({ actor, productId }: { actor: Actor; product
                   reserved: r.reserved,
                   priceCents: r.priceCents,
                   isLivestock: r.isLivestock,
+                  archived: r.archived,
                 }}
               />
             </li>

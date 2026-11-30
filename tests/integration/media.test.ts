@@ -272,13 +272,25 @@ describe("upload slots", () => {
       const s = await slot(staff);
       if (!s.ok) throw new Error(`slot ${i}: ${s.error}`);
     }
-    const message = "You have 40 photos waiting. Add them to a coral or wait a day before uploading more.";
+    const message = "You have 40 photos waiting. Add them to a coral or product, or wait a day before uploading more.";
     expect(await slot(staff)).toEqual({ ok: false, error: message });
     // Another user is not affected.
     expect((await slot(owner)).ok).toBe(true);
     // A photo that gets attached no longer counts.
     const one = (await db.pendingUpload.findFirstOrThrow({ where: { userId: staff.id } })).id;
     await db.pendingUpload.update({ where: { id: one }, data: { status: "ATTACHED" } });
+    expect((await slot(staff)).ok).toBe(true);
+  });
+
+  test("expired upload slots don't count toward the cap", async () => {
+    for (let i = 0; i < 40; i++) {
+      const s = await slot(staff);
+      if (!s.ok) throw new Error(`slot ${i}: ${s.error}`);
+    }
+    expect((await slot(staff)).ok).toBe(false);
+    // Ten slots run out without ever being used: they were never photos.
+    const some = await db.pendingUpload.findMany({ where: { userId: staff.id, status: "WAITING" }, take: 10 });
+    await db.pendingUpload.updateMany({ where: { id: { in: some.map((r) => r.id) } }, data: { expiresAt: new Date(Date.now() - 60_000) } });
     expect((await slot(staff)).ok).toBe(true);
   });
 
