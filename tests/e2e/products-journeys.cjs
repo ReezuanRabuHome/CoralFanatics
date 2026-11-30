@@ -18,6 +18,8 @@ const { devices } = playwright;
 
 const results = [];
 const pages = [];
+/** Per page: where it navigated and what the console said, printed when a check fails (a CI-only failure has to explain itself). */
+const pageLogs = new Map();
 async function check(name, fn) {
   try {
     await fn();
@@ -33,12 +35,43 @@ async function check(name, fn) {
         .evaluate(() => ({
           text: (document.querySelector("main") || document.body).innerText.replace(/\s+/g, " ").slice(0, 800),
           alerts: [...document.querySelectorAll("[role=alert], [aria-live]")].map((e) => e.textContent.trim()).filter(Boolean),
-          groups: [...document.querySelectorAll("[role=group]")].map((e) => e.getAttribute("aria-label")).filter(Boolean),
-          ready: document.querySelector("[data-hydrates]")?.getAttribute("data-ready") ?? "(no marker)",
+          // The size blocks are <fieldset aria-label="Size n"> (implicit role group, no explicit role attribute, no legend).
+          fieldsets: [...document.querySelectorAll("fieldset")]
+            .slice(0, 12)
+            .map((e) => e.getAttribute("aria-label") || e.querySelector("legend")?.textContent.trim() || "(unnamed)"),
+          legends: [...document.querySelectorAll("fieldset > legend")].slice(0, 12).map((e) => e.textContent.trim()),
+          category: (() => {
+            const s = document.querySelector("#p-category");
+            return s ? `value=${JSON.stringify(s.value)} text=${JSON.stringify(s.selectedOptions[0]?.textContent.trim() ?? null)}` : "(no #p-category)";
+          })(),
+          hydrates: [...document.querySelectorAll("[data-hydrates]")].slice(0, 6).map((e) => e.getAttribute("data-ready") ?? "unset"),
+          // Two inputs sharing an id would make a label point at the wrong one.
+          dupIds: (() => {
+            const seen = new Set(),
+              dup = new Set();
+            for (const e of document.querySelectorAll("[id]")) (seen.has(e.id) ? dup : seen).add(e.id);
+            return [...dup].slice(0, 10);
+          })(),
+          navType: performance.getEntriesByType("navigation")[0]?.type ?? "(none)",
         }))
-        .catch((e) => ({ text: `(couldn't read the page: ${e.message})`, alerts: [], groups: [], ready: "?" }));
+        .catch((e) => ({
+          text: `(couldn't read the page: ${e.message})`,
+          alerts: [],
+          fieldsets: [],
+          legends: [],
+          category: "?",
+          hydrates: [],
+          dupIds: [],
+          navType: "?",
+        }));
+      const log = pageLogs.get(p) ?? { navs: [], console: [] };
       console.log(
-        `--- page ${i} after "${name}": ${p.url()}\n  ready: ${seen.ready}; groups: ${seen.groups.join(" | ")}\n  alerts: ${seen.alerts.join(" | ") || "(none)"}\n  text: ${seen.text}`,
+        `--- page ${i} after "${name}": ${p.url()}\n  hydrates: ${seen.hydrates.length} [${seen.hydrates.join(",")}]; navigation type: ${seen.navType}; duplicate ids: ${seen.dupIds.join(" | ") || "(none)"}\n  fieldsets: ${seen.fieldsets.join(" | ") || "(none)"}; legends: ${seen.legends.join(" | ") || "(none)"}\n  category: ${seen.category}\n  alerts: ${seen.alerts.join(" | ") || "(none)"}\n  navigations (${log.navs.length}): ${log.navs.slice(-10).join(" ; ") || "(none)"}\n  console (last 15 of ${log.console.length}):${
+          log.console
+            .slice(-15)
+            .map((c) => `\n    ${c}`)
+            .join("") || " (none)"
+        }\n  text: ${seen.text}`,
       );
     }
   }
@@ -130,6 +163,13 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   const fresh = async (opts) => {
     const page = await (await browser.newContext(opts)).newPage();
     pages.push(page);
+    const log = { navs: [], console: [] };
+    pageLogs.set(page, log);
+    const t0 = Date.now();
+    const stamp = () => `+${((Date.now() - t0) / 1000).toFixed(1)}s`;
+    page.on("framenavigated", (f) => f === page.mainFrame() && log.navs.length < 200 && log.navs.push(`${stamp()} ${f.url().replace(BASE, "")}`));
+    page.on("console", (m) => log.console.length < 500 && log.console.push(`${stamp()} ${m.type()}: ${m.text().replace(/\s+/g, " ").slice(0, 300)}`));
+    page.on("pageerror", (e) => log.console.length < 500 && log.console.push(`${stamp()} pageerror: ${e.message.replace(/\s+/g, " ").slice(0, 300)}`));
     // THROTTLE=6 slows Chromium's CPU six times, to try the journeys the way a slow CI runner sees them.
     if (process.env.THROTTLE && BROWSER === "chromium") {
       const cdp = await page.context().newCDPSession(page);

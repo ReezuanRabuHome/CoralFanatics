@@ -85,7 +85,9 @@ export function VariantRows({
       <div className="space-y-4">
         {rows.map((r, i) => {
           const n = i + 1;
-          const id = `size-${r.key}`;
+          // Built from the position, not the row's key: keys come from a counter that differs between the server's render
+          // and the browser's, which gave the server-rendered row an id the next new row could repeat (a label then pointed at the wrong size).
+          const id = `size-${n}`;
           const locked = priceLocked && !!r.id;
           const suggestion = suggestSku(productName || "Product", r.name, taken);
           return (
