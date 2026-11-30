@@ -5,7 +5,7 @@
 
 ## Why
 
-A shopper said the prototype looks too much like Apple's website. The developer reviewed five alternative directions ([Coral Fanatics Directions](https://claude.ai/artifact/9WWMJMsoEkkYZjfvVKNzVs)) and chose **A · Actinic**. They then reviewed eight motion studies ([Actinic Motion Studies](https://claude.ai/artifact/Ru9HZGpfwxcpj2JYh25D9n)) and chose **all eight**.
+A shopper said the prototype looks too much like Apple's website. The developer reviewed five alternative directions (Coral Fanatics Directions (comparison page, since removed)) and chose **A · Actinic**. They then reviewed eight motion studies (Actinic Motion Studies (comparison page, since removed)) and chose **all eight**.
 
 Actinic gives the site the colours of a reef tank under blue LEDs. Nearly all the shop's coral photos were taken in that light (dark violet backgrounds, fluorescent lime, yellow and orange corals). On the current white site they look like dark boxes. On Actinic they blend into the page.
 

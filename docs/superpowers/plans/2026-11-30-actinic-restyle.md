@@ -8,7 +8,7 @@
 
 **Tech Stack:** Next.js 16 App Router, React 19, Tailwind 4, TypeScript, `@fontsource-variable/archivo` (`wdth.css`), `@fontsource/ibm-plex-mono`, Playwright (pre-installed) for journeys, Node 22 `node --test --experimental-strip-types` for unit tests.
 
-**Spec:** `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`. Read it before any task: the token table, the page-by-page section and the motion table are the source of truth. Reference behaviour for every motion is in the approved studies page; its source is at `/tmp/claude-0/-home-user-CoralFanatics/36906aa6-e9dc-5438-b942-d353bedb333b/scratchpad/motion/index.html` (if gone, read it with the Artifact tool from https://claude.ai/artifact/Ru9HZGpfwxcpj2JYh25D9n). Port behaviour from it; don't copy its demo copy.
+**Spec:** `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`. Read it before any task: the token table, the page-by-page section and the motion table are the source of truth. Reference behaviour for every motion is in the approved studies page; its source is at `/tmp/claude-0/-home-user-CoralFanatics/36906aa6-e9dc-5438-b942-d353bedb333b/scratchpad/motion/index.html` (if gone, read it with the Artifact tool from a comparison page (since removed)). Port behaviour from it; don't copy its demo copy.
 
 ## Global Constraints
 

@@ -6,7 +6,7 @@
 >
 > **Idea:** the site takes the colours of a reef tank under blue LEDs. The shop's coral photos are shot in that light, so they blend into the page instead of sitting on it like dark boxes.
 >
-> **Colours rev 4.2 (30 Nov): "Black actinic".** The client asked for black and blue. Of six tones compared (https://claude.ai/artifact/SqebTwJ7UTJwqfhAKD7zFz) the developer chose Black actinic. Actinic surface now: `surface` #07070C, `surface-2` #10111D, `surface-3` #181A2B, `line` #262A44, `fg` #ECEEFF, `fg-2` #A0A5CC, `fg-3` #7A7FA6, `accent` #4250F0 with white text, `link` #A9B0FF, `glow` #7A83FF / `glow-2` #4250F0. Reading surface accent #4250F0, links #3441D6. Lime is gone; small highlights use `link`. The table below shows the original rev 4 values.
+> **Colours rev 4.2 (30 Nov): "Black actinic".** The client asked for black and blue. Of six tones compared (comparison page, since removed) the developer chose Black actinic. Actinic surface now: `surface` #07070C, `surface-2` #10111D, `surface-3` #181A2B, `line` #262A44, `fg` #ECEEFF, `fg-2` #A0A5CC, `fg-3` #7A7FA6, `accent` #4250F0 with white text, `link` #A9B0FF, `glow` #7A83FF / `glow-2` #4250F0. Reading surface accent #4250F0, links #3441D6. Lime is gone; small highlights use `link`. The table below shows the original rev 4 values.
 >
 > **Surfaces.** Semantic tokens in `globals.css`, swapped by `.surface-actinic` (browsing) and `.surface-reading` (checkout, confirmation, order lookup, policies). Contrast is checked by `scripts/check-contrast.mjs`.
 >
@@ -20,7 +20,7 @@
 > | `glow` / `glow-2` | `#8F86FF` / `#4B46D8` | same |
 > | `warn` (hold running out) | `#E2762E` | `#B5520E` |
 >
-> **Type (rev 4.1, 30 Nov: "field guide").** Newsreader variable (`font-heading`, weight 500, sentence case) for headlines, and in italic for Latin species names (`.latin`), the way field guides set them. Hanken Grotesk (`--font-store`) for body text, small labels (`.eyebrow`, sentence case) and prices. IBM Plex Mono for specimen IDs only (`.t-id`). Replaced the first rev 4 type (Archivo wide uppercase, Inter, mono labels), which read as a generic startup template. Options compared: https://claude.ai/artifact/WV2eoRnCnVBwYWEmuQZGuV. All self-hosted from npm, no running cost; the admin keeps Inter.
+> **Type (rev 4.1, 30 Nov: "field guide").** Newsreader variable (`font-heading`, weight 500, sentence case) for headlines, and in italic for Latin species names (`.latin`), the way field guides set them. Hanken Grotesk (`--font-store`) for body text, small labels (`.eyebrow`, sentence case) and prices. IBM Plex Mono for specimen IDs only (`.t-id`). Replaced the first rev 4 type (Archivo wide uppercase, Inter, mono labels), which read as a generic startup template. Options compared: a comparison page (since removed). All self-hosted from npm, no running cost; the admin keeps Inter.
 >
 > **Gold = new stock (client requests, 30 Nov).** The logo, the dot next to "New" on cards and product pages, and the "New Arrivals" wording: nav link, footer link, page title and the homepage "All new arrivals" link. Token `gold-text`: `#EBC455` on the dark surface (12:1), `#7A5C0C` on the light reading surface (5.8:1), both in the contrast check. Buttons and other links stay blue.
 >
