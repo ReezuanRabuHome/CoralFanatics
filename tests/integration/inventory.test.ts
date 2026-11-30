@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { prisma } from "@/lib/db";
 import { seed } from "../../prisma/seed";
-import { adjustStock, countStock, listMovements, listStock, lowStockSummary, receiveStock, setThreshold } from "@/modules/inventory/service";
+import { adjustStock, applyOrRefuse, countStock, listMovements, listStock, lowStockSummary, receiveStock, setThreshold } from "@/modules/inventory/service";
 import { movementsExport, stockExport } from "@/modules/inventory/export";
 import { actorOf, createUser, db, resetData } from "./helpers";
 
@@ -79,8 +79,14 @@ describe("adjustments", () => {
     expect(ok(await countStock(actorOf(staff), { inventoryItemId: item.id, counted: 4, note: "Shelf count" })).onHand).toBe(4);
     const [m] = await moves(item.id);
     expect(m).toMatchObject({ type: "ADJUSTMENT", quantityDelta: -2, onHandAfter: 4, userId: staff.id });
-    expect(await countStock(actorOf(staff), { inventoryItemId: item.id, counted: 4 })).toEqual({ ok: false, error: "No change: the count matches." });
+    expect(await countStock(actorOf(staff), { inventoryItemId: item.id, counted: 4 })).toEqual({
+      ok: true,
+      onHand: 4,
+      changed: false,
+      message: "No change: the count matches.",
+    });
     expect(await moves(item.id)).toHaveLength(1);
+    expect(ok(await countStock(actorOf(staff), { inventoryItemId: item.id, counted: 3 })).changed).toBe(true);
     ok(await countStock(actorOf(staff), { inventoryItemId: item.id, counted: 0 }));
     expect((await stock(item.id)).onHand).toBe(0);
   });
@@ -129,13 +135,39 @@ describe("adjustments", () => {
     const bad = await receiveStock(actorOf(staff), {
       lines: [
         { inventoryItemId: a.item.id, quantity: 3 },
-        { inventoryItemId: "doesnotexist00000000000", quantity: 1 },
+        { inventoryItemId: "zzzzzzzzzzzzzzzzzzzzzzzz", quantity: 1 }, // sorts last: the good line is applied first, then rolled back
       ],
     });
-    expect(bad.ok).toBe(false);
+    expect(bad).toEqual({ ok: false, error: "That size no longer exists." });
     expect((await stock(a.item.id)).onHand).toBe(5);
     expect(await moves(a.item.id)).toHaveLength(1);
     expect((await receiveStock(actorOf(staff), { lines: [] })).ok).toBe(false);
+  });
+
+  test("stock can't be changed on a unique product's old sizes", async () => {
+    const u = await mk("Old unique", { onHand: 3 });
+    await db.product.update({ where: { id: u.product.id }, data: { inventoryModel: "SPECIMEN" } });
+    const msg = "This product is sold as unique pieces; its stock isn't counted here.";
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: u.item.id, reason: "received", quantity: 1 })).toEqual({ ok: false, error: msg });
+    expect((await countStock(actorOf(staff), { inventoryItemId: u.item.id, counted: 9 })).ok).toBe(false);
+    expect((await receiveStock(actorOf(staff), { lines: [{ inventoryItemId: u.item.id, quantity: 1 }] })).ok).toBe(false);
+    const q = await mk("Counted", { onHand: 3 });
+    await db.productVariant.update({ where: { id: q.variant.id }, data: { status: "ARCHIVED" } });
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: q.item.id, reason: "received", quantity: 1 })).toEqual({
+      ok: false,
+      error: "This size is archived.",
+    });
+    expect((await stock(u.item.id)).onHand).toBe(3);
+  });
+
+  test("messages: singular for one reserved; a size deleted mid-adjustment", async () => {
+    const { item } = await mk("One held", { onHand: 4, reserved: 1 });
+    expect(await countStock(actorOf(staff), { inventoryItemId: item.id, counted: 0 })).toEqual({
+      ok: false,
+      error: "1 is in a customer's checkout, so the count can't be below 1.",
+    });
+    const gone = db.$transaction((tx) => applyOrRefuse(tx, "zzzzzzzzzzzzzzzzzzzzzzzz", -1));
+    await expect(gone).rejects.toThrow("That size no longer exists.");
   });
 
   test("history can't be edited or deleted", async () => {

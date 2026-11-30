@@ -55,10 +55,21 @@ async function lockItem(tx: Tx, itemId: string) {
     where: { id: itemId },
     select: {
       id: true,
-      variant: { select: { id: true, name: true, priceCents: true, productId: true, product: { select: { name: true, isLivestock: true } } } },
+      variant: {
+        select: {
+          id: true,
+          name: true,
+          priceCents: true,
+          status: true,
+          productId: true,
+          product: { select: { name: true, isLivestock: true, inventoryModel: true } },
+        },
+      },
     },
   });
   if (!found) return refuse("That size no longer exists.");
+  if (found.variant.product.inventoryModel !== "QUANTITY") refuse("This product is sold as unique pieces; its stock isn't counted here.");
+  if (found.variant.status === "ARCHIVED") refuse("This size is archived.");
   await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${found.variant.productId} FOR SHARE`;
   return found;
 }
@@ -100,11 +111,13 @@ async function applyDelta(tx: Tx, itemId: string, delta: number): Promise<number
   return rows[0]?.onHand ?? null;
 }
 
-async function applyOrRefuse(tx: Tx, itemId: string, delta: number): Promise<number> {
+/** @internal exported for tests */
+export async function applyOrRefuse(tx: Tx, itemId: string, delta: number): Promise<number> {
   const after = await applyDelta(tx, itemId, delta);
   if (after !== null) return after;
   const now = await tx.inventoryItem.findUnique({ where: { id: itemId }, select: { onHand: true, reserved: true } });
-  return refuse(`Only ${Math.max(0, now ? availableOf(now) : 0)} available.`);
+  if (!now) return refuse("That size no longer exists.");
+  return refuse(`Only ${Math.max(0, availableOf(now))} available.`);
 }
 
 async function adjustInTx(
@@ -147,7 +160,7 @@ export function adjustStock(actor: Actor, input: unknown): Promise<Result<{ onHa
 }
 
 /** Sets the shelf count. Recorded as one adjustment for the difference; refused below what's in checkouts. */
-export function countStock(actor: Actor, input: unknown): Promise<Result<{ onHand: number }>> {
+export function countStock(actor: Actor, input: unknown): Promise<Result<{ onHand: number; changed: boolean; message?: string }>> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", NO_PERMISSION);
     const d = parse(countSchema, input);
@@ -156,13 +169,18 @@ export function countStock(actor: Actor, input: unknown): Promise<Result<{ onHan
       const rows = await tx.$queryRaw<{ onHand: number; reserved: number }[]>`
         SELECT "onHand", "reserved" FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
       const cur = rows[0] ?? refuse("That size no longer exists.");
-      if (d.counted < cur.reserved) refuse(`${cur.reserved} are in customers' checkouts, so the count can't be below ${cur.reserved}.`);
+      if (d.counted < cur.reserved)
+        refuse(
+          cur.reserved === 1
+            ? "1 is in a customer's checkout, so the count can't be below 1."
+            : `${cur.reserved} are in customers' checkouts, so the count can't be below ${cur.reserved}.`,
+        );
       const delta = d.counted - cur.onHand;
-      if (delta === 0) refuse("No change: the count matches.");
+      if (delta === 0) return { onHand: cur.onHand, changed: false, message: "No change: the count matches." };
       const onHand = await applyOrRefuse(tx, item.id, delta);
       await addMovement(tx, actor, item.id, { type: "ADJUSTMENT", delta, onHandAfter: onHand, note: d.note });
       await auditStock(tx, actor, "inventory.counted", item.id, { onHand: cur.onHand }, { onHand, counted: d.counted, item: label(item) });
-      return { onHand };
+      return { onHand, changed: true };
     }, TX);
   });
 }
