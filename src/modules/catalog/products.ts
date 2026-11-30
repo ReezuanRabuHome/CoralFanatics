@@ -156,11 +156,14 @@ async function createVariant(
   v: z.infer<typeof variantSchema>,
   sortOrder: number,
   taken: Set<string>,
+  productArchived = false,
 ) {
+  const stock = v.openingStock ?? 0;
+  if (stock > 0 && productArchived) refuse("This product is archived. Restore it before adding stock.");
+  if (stock > 0 && v.archived) refuse("An archived size can't start with stock.");
   const sku = v.sku ? normSku(v.sku) : suggestSku(productName, v.name, taken);
   if (taken.has(sku)) refuse(SKU_USED);
   taken.add(sku);
-  const stock = v.openingStock ?? 0;
   const created = await tx.productVariant.create({
     data: {
       productId,
@@ -270,7 +273,7 @@ type VariantChanges = {
 async function syncVariants(
   tx: Tx,
   actor: Actor,
-  product: { id: string; name: string; firstPublishedAt: Date | null },
+  product: { id: string; name: string; firstPublishedAt: Date | null; status: string },
   input: z.infer<typeof variantSchema>[],
   dry: boolean,
 ) {
@@ -345,7 +348,7 @@ async function syncVariants(
   for (const [index, v] of input.entries()) {
     if (v.id) continue;
     out.added.push(v.name);
-    if (!dry) await createVariant(tx, actor, product.id, product.name, v, index, taken);
+    if (!dry) await createVariant(tx, actor, product.id, product.name, v, index, taken, product.status === "ARCHIVED");
   }
   return out;
 }
@@ -457,7 +460,7 @@ export function setInventoryModel(actor: Actor, input: unknown): Promise<Result>
         const start = await tx.productVariant.count({ where: { productId: p.id } });
         for (const [i, v] of d.variants!.entries()) {
           if (v.id) refuse(CHANGED);
-          await createVariant(tx, actor, p.id, p.name, v, start + i, taken);
+          await createVariant(tx, actor, p.id, p.name, v, start + i, taken, p.status === "ARCHIVED");
         }
       }
       await tx.product.update({ where: { id: p.id }, data: { inventoryModel: d.model } });

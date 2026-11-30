@@ -101,7 +101,7 @@ export function stockExport(actor: Actor, query: StockQuery): Promise<Exported> 
   });
 }
 
-/** The stock history as an Excel sheet: exactly the rows shown, newest first. */
+/** The stock history as an Excel sheet, newest first, with the same filters as the page. The page shows the latest 500 rows; the export goes up to 5,000. */
 export function movementsExport(actor: Actor, query: MovementQuery, limit: number = MOVEMENT_EXPORT_LIMIT): Promise<Exported> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");

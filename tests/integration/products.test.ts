@@ -191,6 +191,29 @@ describe("products", () => {
     expect((await db.productVariant.findFirstOrThrow({ where: { productId: id }, orderBy: { sortOrder: "asc" } })).priceCents).toBe(1700);
   });
 
+  test("opening stock is refused on an archived product and on an archived new size", async () => {
+    const { id } = ok(await svc.createProduct(actorOf(owner), base()));
+    // A new size created archived can't start with stock.
+    const input = await inputOf(owner, id);
+    const withNew = (extra: Record<string, unknown>) => ({
+      ...input,
+      variants: [...input.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, ...extra }],
+    });
+    expect(fail(await svc.updateProduct(actorOf(owner), withNew({ openingStock: 3, archived: true })))).toBe("An archived size can't start with stock.");
+    expect(fail(await svc.createProduct(actorOf(owner), { ...base(), name: "Archived start", variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0, openingStock: 2, archived: true }] }))).toBe(
+      "An archived size can't start with stock.",
+    );
+    expect(await db.productVariant.count({ where: { productId: id } })).toBe(2);
+    // A new size on an archived product can't start with stock either, but can start empty.
+    ok(await svc.archiveProduct(actorOf(owner), { id }));
+    const again = await inputOf(owner, id);
+    const added = { ...again, variants: [...again.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, openingStock: 3 }] };
+    expect(fail(await svc.updateProduct(actorOf(owner), added))).toBe("This product is archived. Restore it before adding stock.");
+    expect(await db.productVariant.count({ where: { productId: id } })).toBe(2);
+    ok(await svc.updateProduct(actorOf(owner), { ...again, variants: [...again.variants, { name: "Huge", priceCents: 4000, lowStockThreshold: 0, openingStock: 0 }] }));
+    expect(await db.productVariant.count({ where: { productId: id } })).toBe(3);
+  });
+
   test("publishing needs a photo and an active size", async () => {
     const { id } = ok(await svc.createProduct(actorOf(owner), base()));
     expect(fail(await svc.publishProduct(actorOf(owner), { id }))).toBe("Add at least one photo before publishing.");
@@ -455,7 +478,7 @@ describe("review fixes", () => {
       const input = await inputOf(staff, id);
       const item = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: id } } });
       const [, change] = await Promise.all([
-        // A writer that doesn't take the product lock (like a checkout will).
+        // A writer that skips the product share lock. Phase 5 checkout will take it (ADR 0006); this proves the SKU check still holds without it.
         db.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
           await tx.inventoryItem.update({ where: { id: item.id }, data: { onHand: 1 } });

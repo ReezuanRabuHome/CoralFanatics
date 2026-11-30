@@ -302,9 +302,13 @@ describe("archived sizes and products", () => {
   });
 
   test("unique products stay refused", async () => {
-    const a = await mk("Unique fish", { onHand: 0, livestock: true });
+    const a = await mk("Unique fish", { onHand: 3, livestock: true });
     await db.product.update({ where: { id: a.product.id }, data: { inventoryModel: "SPECIMEN" } });
-    expect((await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "damaged", quantity: 1 })).ok).toBe(false);
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "damaged", quantity: 1 })).toEqual({
+      ok: false,
+      error: "This product is sold as unique pieces; its stock isn't counted here.",
+    });
+    expect((await stock(a.item.id)).onHand).toBe(3);
   });
 
   test("lowStockSummary counts only published products, not drafts or archived stock", async () => {

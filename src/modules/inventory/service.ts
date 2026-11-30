@@ -61,7 +61,7 @@ const ARCHIVED_RECEIVE = "This size is archived. Restore it before adding stock.
  * an archived size or a size of an archived product (it can still be on the shelf); adding stock needs the size
  * restored. A unique product's stock isn't counted here at all.
  */
-async function lockItem(tx: Tx, itemId: string, use: "add" | "remove" | "edit" = "remove") {
+async function lockItem(tx: Tx, itemId: string, use: "add" | "remove" | "edit") {
   const locked = await tx.$queryRaw<{ id: string }[]>`
     SELECT p.id FROM "InventoryItem" i
     JOIN "ProductVariant" v ON v.id = i."variantId"
