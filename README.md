@@ -25,7 +25,7 @@ npm run typecheck
 ## Private preview
 
 The Cloudflare preview shows the owner-approved Phase 1 design and is frozen at that commit
-(`6220c0c`, tag `phase1-approved`) until the Phase 7 staging server. The static export that built it
+(`6220c0c`, tag `Phase1-Approved`) until the Phase 7 staging server. The static export that built it
 is retired on the work branch, because the app now needs a server. Setup notes:
 [`docs/planning/preview-deploy.md`](docs/planning/preview-deploy.md).
 

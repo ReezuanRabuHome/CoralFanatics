@@ -1,7 +1,7 @@
 /**
  * Security headers for every response, defined once.
  * Applied by next.config.ts on production builds (next start, later the VPS).
- * The frozen Cloudflare preview (tag phase1-approved) wrote them to _headers.
+ * The frozen Cloudflare preview (tag Phase1-Approved) wrote them to _headers.
  *
  * CSP notes: 'unsafe-inline' is still needed for Next's inline bootstrap scripts
  * and React style attributes; moving scripts to nonces is planned with the

@@ -1,6 +1,6 @@
 # Private client preview on Cloudflare Pages
 
-> **Frozen (30 Nov 2026):** the preview shows the owner-approved Phase 1 design, commit `6220c0c` (tag `phase1-approved`). Phase 2 work is not pushed to the preview branch, and the static export (`npm run build:preview`) is retired on the work branch. The preview is replaced by the staging server in Phase 7.
+> **Frozen (30 Nov 2026):** the preview shows the owner-approved Phase 1 design, commit `6220c0c` (tag `Phase1-Approved`). Phase 2 work is not pushed to the preview branch, and the static export (`npm run build:preview`) is retired on the work branch. The preview is replaced by the staging server in Phase 7.
 
 **Goal:** the clickable prototype at `https://coralfanatics.com.sg`, visible only to approved people (owner, developer), redeployed automatically on every push. **Cost: S$0** (Cloudflare Pages Free and Zero Trust Free, up to 50 users). Production later moves to the DigitalOcean server per Deliverable 9; this preview is for review only.
 
