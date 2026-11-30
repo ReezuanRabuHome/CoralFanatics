@@ -96,3 +96,20 @@ export async function enableTwoFactorWithCodes(email: string): Promise<{ secret:
 }
 
 export const enableTwoFactor = async (email: string): Promise<string> => (await enableTwoFactorWithCodes(email)).secret;
+
+/** The signed-in admin a service sees, built straight from a user row (no session needed). */
+export const actorOf = (
+  u: { id: string; email: string; name: string; role: Role; status: "ACTIVE" | "DISABLED"; grantedPermissions: string[] },
+  extra: Partial<import("@/modules/auth/session").Actor> = {},
+): import("@/modules/auth/session").Actor => ({
+  id: u.id,
+  email: u.email,
+  name: u.name,
+  role: u.role,
+  status: u.status,
+  grantedPermissions: u.grantedPermissions,
+  twoFactorEnabled: true,
+  twoFactorRequired: false,
+  sessionId: "test",
+  ...extra,
+});

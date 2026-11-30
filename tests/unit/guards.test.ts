@@ -20,20 +20,24 @@ describe("guards", () => {
     }
   });
 
+  const actionFiles = walk("src/modules").filter((f) => f.endsWith("actions.ts"));
+
   test("every exported server action calls requireActor first", () => {
-    const src = readFileSync("src/modules/users/actions.ts", "utf8");
-    expect(src.startsWith('"use server"')).toBe(true);
-    const bodies = src.split(/export async function /).slice(1);
-    expect(bodies.length).toBeGreaterThan(0);
-    for (const body of bodies) {
-      const name = body.slice(0, body.indexOf("("));
-      expect(body.split("\n").slice(1, 3).join("\n"), name).toContain("await requireActor()");
+    expect(actionFiles.length).toBeGreaterThan(0);
+    for (const file of actionFiles) {
+      const src = readFileSync(file, "utf8");
+      expect(src.startsWith('"use server"'), file).toBe(true);
+      for (const body of src.split(/export async function /).slice(1)) {
+        const name = body.slice(0, body.indexOf("("));
+        expect(body.split("\n").slice(1, 3).join("\n"), `${file}: ${name}`).toContain("await requireActor()");
+      }
     }
   });
 
   test("server actions export nothing but async functions", () => {
-    const src = readFileSync("src/modules/users/actions.ts", "utf8");
-    const exports = src.match(/^export .*/gm) ?? [];
-    expect(exports.every((l) => l.startsWith("export async function "))).toBe(true);
+    for (const file of actionFiles) {
+      const exports = readFileSync(file, "utf8").match(/^export .*/gm) ?? [];
+      expect(exports.every((l) => l.startsWith("export async function ")), file).toBe(true);
+    }
   });
 });
