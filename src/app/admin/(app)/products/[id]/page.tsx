@@ -9,6 +9,7 @@ import { getProduct } from "@/modules/catalog/products";
 import { productCategoryChoices } from "../category-choices";
 import { ProductForm } from "../ProductForm";
 import type { EditorProduct } from "../types";
+import { ProductStock } from "./ProductStock";
 
 export const metadata: Metadata = { title: "Product" };
 
@@ -45,6 +46,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           price: await isActorAllowed(actor, "catalog.price"),
         }}
       />
+      {(await isActorAllowed(actor, "inventory.adjust")) && <ProductStock actor={actor} productId={p.id} />}
     </div>
   );
 }

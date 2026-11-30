@@ -160,6 +160,8 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
 (async () => {
   const browser = await playwright[BROWSER].launch();
   const errors = [];
+  const loadFailed = [];
+  const strayLoadFailed = () => loadFailed.filter((l) => !l.navAt.some((n) => Math.abs(n - l.at) <= 1500)).map(() => "Load failed");
   const fresh = async (opts) => {
     const page = await (await browser.newContext(opts)).newPage();
     pages.push(page);
@@ -178,7 +180,16 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     // Safari's engine logs "… ?_rsc=… due to access control checks" when Next.js cancels a background
     // prefetch because the page navigated first. That is browser noise, not an app error.
     const benign = (t) => /401|403|404|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
-    page.on("pageerror", (e) => !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message));
+    // WebKit words "a fetch was cut short because the page navigated" as a plain "Load failed". That is only
+    // ignored when this page navigated within 1.5 s of it (before or after); a "Load failed" with no navigation
+    // near it is a real failed request and still fails the final check.
+    const navAt = [];
+    page.on("framenavigated", (f) => f === page.mainFrame() && navAt.push(Date.now()));
+    page.on("pageerror", (e) =>
+      e.message === "Load failed"
+        ? loadFailed.push({ at: Date.now(), navAt })
+        : !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message),
+    );
     page.on("console", (m) => m.type() === "error" && !benign(m.text()) && errors.push(m.text()));
     return page;
   };
@@ -422,8 +433,220 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await noSidewaysScroll(phoneStaff, "bulk bar on a phone");
   });
 
+  // ── Inventory screens ──
+  const stockRegion = (page) => page.getByRole("region", { name: "Stock", exact: true });
+  const adjustButton = (page, product, sizeName) => page.getByRole("button", { name: `Adjust ${product}, ${sizeName}`, exact: true });
+  const CLOWN = "Journey Pair of Clownfish";
+  /** Opens the adjust dialog for a size, picks the reason by its plain name, and returns the dialog. */
+  async function openAdjust(page, sizeName, reason) {
+    await adjustButton(page, CLOWN, sizeName).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    await dialog.getByLabel("Reason").selectOption({ label: reason });
+    return dialog;
+  }
+  const sgDay = (offset = 0) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date(Date.now() + offset * 86_400_000));
+
+  const invStaff = await fresh(ipad);
+  await signIn(invStaff, "staff@e2e.test");
+
+  await check("Count a size on iPad: type the counted number, see the new on-hand and one history row", async () => {
+    await go(invStaff, needUrl());
+    await stockRegion(invStaff).waitFor();
+    const dialog = await openAdjust(invStaff, "Small", "Count correction");
+    expect((await dialog.getByLabel("Quantity").count()) === 0, "a quantity box is offered for a count");
+    await dialog.getByLabel("Counted number").fill("8");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByText("On hand is now 8.").waitFor();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await invStaff.reload();
+    await stockRegion(invStaff)
+      .getByRole("listitem")
+      .filter({ hasText: "Small" })
+      .getByText(/On hand\s*8/)
+      .first()
+      .waitFor();
+    const rows = invStaff.getByRole("region", { name: "Recent stock changes" }).getByRole("listitem").filter({ hasText: "Count correction" });
+    expect((await rows.count()) === 1, `expected one count row, saw ${await rows.count()}`);
+    await rows.first().getByText("+2").waitFor();
+    // The same number again changes nothing, and says so calmly.
+    const again = await openAdjust(invStaff, "Small", "Count correction");
+    await again.getByLabel("Counted number").fill("8");
+    await again.getByRole("button", { name: "Save" }).click();
+    await again.getByText("No change: the count matches.").waitFor();
+    expect((await again.getByRole("alert").count()) === 0, "a no-change count is shown as an error");
+    await again.getByRole("button", { name: "Done" }).click();
+    await noSidewaysScroll(invStaff, "product stock on iPad");
+  });
+
+  await check("Record an in-store sale of 2 with the price paid", async () => {
+    await go(invStaff, needUrl());
+    const dialog = await openAdjust(invStaff, "Small", "In-store sale");
+    await dialog.getByLabel("Quantity").fill("2");
+    await dialog.getByLabel("Price paid (S$)").fill("45");
+    await dialog.getByLabel("Note").fill("Walk-in");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByText("On hand is now 6.").waitFor();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await invStaff.reload();
+    const row = invStaff.getByRole("region", { name: "Recent stock changes" }).getByRole("listitem").filter({ hasText: "In-store sale" });
+    await row.first().getByText("-2").waitFor();
+    await row.first().getByText("S$45.00").waitFor();
+  });
+
+  const invOwner = await fresh(ipad);
+  await signIn(invOwner, "owner@e2e.test");
+
+  await check("Receive a delivery of three sizes with one reference", async () => {
+    await go(invOwner, BASE + "/admin/inventory/receive");
+    const search = invOwner.getByLabel("Search sizes");
+    await search.fill("Journey Pair");
+    await invOwner.getByRole("button", { name: `Add ${CLOWN}, Small`, exact: true }).click();
+    await search.fill("Journey Pair");
+    await invOwner.getByRole("button", { name: `Add ${CLOWN}, Large`, exact: true }).click();
+    await search.fill("Yellow Tang");
+    await invOwner
+      .getByRole("button", { name: /^Add Yellow Tang, / })
+      .first()
+      .click();
+    const lines = invOwner.getByRole("list", { name: "Sizes in this delivery" }).getByRole("listitem");
+    expect((await lines.count()) === 3, `expected 3 lines, saw ${await lines.count()}`);
+    const qty = [5, 4, 3];
+    for (let i = 0; i < 3; i++)
+      await lines
+        .nth(i)
+        .getByLabel(/^Quantity/)
+        .fill(String(qty[i]));
+    await invOwner.getByLabel("Reference").fill("INV-JOURNEY-1");
+    await invOwner.getByRole("button", { name: "Receive", exact: true }).click();
+    await invOwner.getByText("Received 3 sizes.").waitFor();
+    await go(invOwner, BASE + "/admin/inventory/history?ref=INV-JOURNEY-1");
+    const n = await invOwner.locator("tr[data-movement-id]").count();
+    expect(n === 3, `expected 3 history rows for the delivery, saw ${n}`);
+    const text = await invOwner.locator("tr[data-movement-id]").allInnerTexts();
+    expect(
+      text.every((t) => /Received delivery/.test(t) && /INV-JOURNEY-1/.test(t)),
+      `rows: ${text.join(" | ")}`,
+    );
+  });
+
+  await check("A sale bigger than what's available is refused in words", async () => {
+    await go(invStaff, needUrl());
+    const dialog = await openAdjust(invStaff, "Large", "In-store sale");
+    await dialog.getByLabel("Quantity").fill("999");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog
+      .getByRole("alert")
+      .filter({ hasText: /^Only \d+ available\.$/ })
+      .waitFor();
+    expect((await dialog.getByText(/On hand is now/).count()) === 0, "the refused sale reported a new on-hand");
+    await dialog.getByLabel("Quantity").fill("");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("alert").filter({ hasText: "Enter a whole number." }).waitFor();
+  });
+
+  await check("History filtered to in-store sales this week, then exported; the sheet matches", async () => {
+    await go(invOwner, BASE + "/admin/inventory/history");
+    await invOwner.getByRole("button", { name: /^Filter by type/ }).click();
+    await invOwner.getByRole("checkbox", { name: "In-store sale", exact: true }).check();
+    await invOwner.getByRole("button", { name: "Apply" }).click();
+    await invOwner.waitForURL(/type=SALE_IN_STORE/);
+    await invOwner.getByRole("button", { name: /^Filter by date/ }).click();
+    await invOwner.getByLabel("From", { exact: true }).fill(sgDay(-6));
+    await invOwner.getByLabel("To", { exact: true }).fill(sgDay(0));
+    await invOwner.getByRole("button", { name: "Apply" }).click();
+    await invOwner.waitForURL(/on=/);
+    await invOwner.getByText("Type: In-store sale").waitFor();
+    const rows = invOwner.locator("tr[data-movement-id]");
+    const n = await rows.count();
+    expect(n >= 1, "no in-store sales shown");
+    const kinds = await rows.locator("td:nth-child(4)").allInnerTexts();
+    expect(
+      kinds.every((k) => k.trim().startsWith("In-store sale")),
+      `types shown: ${kinds.join(", ")}`,
+    );
+    const shown = (await rows.locator("td:nth-child(2) a").allInnerTexts()).map((t) => t.trim());
+    const [download] = await Promise.all([invOwner.waitForEvent("download"), invOwner.getByRole("link", { name: "Export to Excel" }).click()]);
+    expect(/^coral-fanatics-stock-history-\d{4}-\d{2}-\d{2}\.xlsx$/.test(download.suggestedFilename()), `file name ${download.suggestedFilename()}`);
+    mkdirSync("test-results", { recursive: true });
+    const file = `test-results/${BROWSER}-stock-history-export.xlsx`;
+    await download.saveAs(file);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(file);
+    const sheet = wb.worksheets[0];
+    const names = sheet.getColumn(2).values.slice(2);
+    expect(JSON.stringify(names) === JSON.stringify(shown), `sheet ${names} vs screen ${shown}`);
+    expect(
+      sheet
+        .getColumn(8)
+        .values.slice(2)
+        .every((v) => typeof v === "number" && v > 0),
+      "the sheet has no price paid for a sale",
+    );
+    await noSidewaysScroll(invOwner, "history on iPad");
+  });
+
+  await check("Overview shows the low-stock count and links to it", async () => {
+    await go(invOwner, BASE + "/admin");
+    const link = invOwner.getByRole("link", { name: /\d+ low-stock sizes?/ });
+    await link.waitFor();
+    const count = Number((await link.innerText()).match(/(\d+) low-stock/)[1]);
+    expect(count >= 1, "the seeded low-stock sizes aren't counted");
+    await link.click();
+    await invOwner.waitForURL(/\/admin\/inventory\?.*state=low/);
+    await invOwner.getByRole("region", { name: "Stock levels" }).waitFor();
+    const rows = await invOwner.locator("tr[data-stock-row]").count();
+    expect(rows === count, `the Overview says ${count}, the table shows ${rows}`);
+    const states = await invOwner.locator("tr[data-stock-row] [data-stock-state]").allInnerTexts();
+    expect(
+      states.every((s) => /^(Low|Out)$/.test(s.trim())),
+      `states: ${states.join(", ")}`,
+    );
+    await invOwner.getByRole("link", { name: "Low", exact: true }).waitFor();
+  });
+
+  await check("Phone: adjust and receive without sideways scrolling", async () => {
+    await go(phoneStaff, BASE + "/admin/inventory");
+    await noSidewaysScroll(phoneStaff, "stock on a phone");
+    const vw = phoneStaff.viewportSize().width;
+    await phoneStaff
+      .getByRole("button", { name: /^Adjust / })
+      .first()
+      .click();
+    const dialog = phoneStaff.getByRole("dialog");
+    const box = await dialog.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= vw + 0.5, `adjust dialog is ${box && box.x}..${box && box.x + box.width} on a ${vw}px screen`);
+    for (const btn of await dialog.getByRole("button").all()) {
+      const bb = await btn.boundingBox();
+      expect(bb && bb.height >= 44, `an adjust button is ${bb && bb.height}px tall`);
+    }
+    await dialog.getByLabel("Reason").selectOption({ label: "Damaged" });
+    await dialog.getByLabel("Quantity").fill("1");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByText(/On hand is now \d+\./).waitFor();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await noSidewaysScroll(phoneStaff, "stock after adjusting on a phone");
+    await go(phoneStaff, BASE + "/admin/inventory/receive");
+    await phoneStaff.getByLabel("Search sizes").fill("Tang");
+    await phoneStaff
+      .getByRole("button", { name: /^Add Yellow Tang, / })
+      .first()
+      .click();
+    const line = phoneStaff.getByRole("list", { name: "Sizes in this delivery" }).getByRole("listitem").first();
+    await line.getByLabel(/^Quantity/).fill("2");
+    for (const el of [line.getByLabel(/^Quantity/), phoneStaff.getByRole("button", { name: "Receive", exact: true }), phoneStaff.getByLabel("Reference")]) {
+      const bb = await el.boundingBox();
+      expect(bb && bb.height >= 44 && bb.x >= 0 && bb.x + bb.width <= vw + 0.5, `a receive control is ${JSON.stringify(bb)} on a ${vw}px screen`);
+    }
+    await noSidewaysScroll(phoneStaff, "receive on a phone");
+    await go(phoneStaff, BASE + "/admin/inventory/history");
+    await noSidewaysScroll(phoneStaff, "history on a phone");
+  });
+
   await check("No JavaScript errors during the product journeys", async () => {
-    expect(errors.length === 0, errors.slice(0, 3).join(" | "));
+    const all = [...errors, ...strayLoadFailed()];
+    expect(all.length === 0, all.slice(0, 3).join(" | "));
   });
 
   await browser.close();

@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { products, sampleOrders, specimens, totalStock } from "@/data/sample";
+import { sampleOrders, specimens } from "@/data/sample";
 import { formatPrice } from "@/lib/money";
 import { PrototypeMarker } from "@/components/admin/PrototypeMarker";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
+import { lowStockSummary } from "@/modules/inventory/service";
 import { PaymentPill } from "./pills";
 
 export const metadata: Metadata = { title: "Overview" };
@@ -14,7 +15,9 @@ export default async function AdminOverview() {
   const actor = await requirePermission("dashboard.view");
   // Revenue is left out of the HTML entirely for roles without it (not just hidden).
   const showRevenue = await isActorAllowed(actor, "dashboard.revenue");
-  const lowStock = products.filter((p) => !p.isLivestock && totalStock(p) <= p.lowStockThreshold);
+  // The one real item on this sample page: counts from the database (Phase 6 replaces the rest).
+  const stock = (await isActorAllowed(actor, "inventory.adjust")) ? await lowStockSummary(actor) : null;
+  const flagged = stock?.ok ? stock.low + stock.out : 0;
   const avail = specimens.filter((s) => s.status === "AVAILABLE").length;
   const reserved = specimens.filter((s) => s.status === "RESERVED").length;
   const sold = specimens.filter((s) => s.status === "SOLD").length;
@@ -42,7 +45,18 @@ export default async function AdminOverview() {
           {[
             ["3 orders to fulfil", "1 collection today · 2 deliveries Sat", "/admin/orders"],
             [`${reserved} ${reserved === 1 ? "specimen" : "specimens"} reserved in checkout`, "Auto-release after 15 minutes if unpaid", "/admin/livestock"],
-            [`${lowStock.length} low-stock ${lowStock.length === 1 ? "product" : "products"}`, lowStock.map((p) => p.name).join(", "), "/admin/inventory"],
+            ...(stock?.ok
+              ? [
+                  [
+                    `${flagged} low-stock ${flagged === 1 ? "size" : "sizes"}`,
+                    flagged === 0
+                      ? "Every size is above its low-stock number"
+                      : stock.items.map((i) => `${i.name}, ${i.size} (${i.available} available)`).join(" · ") +
+                        (flagged > stock.items.length ? ` · and ${flagged - stock.items.length} more` : ""),
+                    "/admin/inventory?state=low,out",
+                  ],
+                ]
+              : []),
             ["All specimens have photos", "Placeholder report: 0 published items missing photos (prototype uses placeholders throughout)", "/admin/livestock"],
           ].map(([t, d, href]) => (
             <li key={t}>

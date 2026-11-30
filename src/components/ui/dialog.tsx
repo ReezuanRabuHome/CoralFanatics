@@ -34,7 +34,7 @@ export function DialogContent({
           {description ? <D.Description className="mt-1.5 text-fg-2">{description}</D.Description> : <D.Description className="sr-only">{title}</D.Description>}
           <div className="mt-5">{children}</div>
           <D.Close
-            className="absolute top-4 right-4 grid size-8 place-items-center rounded-[6px] text-fg-2 hover:bg-surface-3 hover:text-fg"
+            className="absolute top-2.5 right-2.5 grid size-11 place-items-center rounded-[6px] text-fg-2 hover:bg-surface-3 hover:text-fg"
             aria-label="Close"
           >
             <X className="size-4" aria-hidden />

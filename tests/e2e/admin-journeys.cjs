@@ -53,13 +53,24 @@ async function signIn(page, email, { code } = {}) {
 (async () => {
   const browser = await playwright[BROWSER].launch();
   const errors = [];
+  const loadFailed = [];
+  const strayLoadFailed = () => loadFailed.filter((l) => !l.navAt.some((n) => Math.abs(n - l.at) <= 1500)).map(() => "Load failed");
   const fresh = async (opts = {}) => {
     const ctx = await browser.newContext(opts);
     const page = await ctx.newPage();
     // Safari's engine logs "… ?_rsc=… due to access control checks" when Next.js cancels a background
     // prefetch because the page navigated first. That is browser noise, not an app error.
     const benign = (t) => /401|403|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
-    page.on("pageerror", (e) => !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message));
+    // WebKit words "a fetch was cut short because the page navigated" as a plain "Load failed". That is only
+    // ignored when this page navigated within 1.5 s of it (before or after); a "Load failed" with no navigation
+    // near it is a real failed request and still fails the final check.
+    const navAt = [];
+    page.on("framenavigated", (f) => f === page.mainFrame() && navAt.push(Date.now()));
+    page.on("pageerror", (e) =>
+      e.message === "Load failed"
+        ? loadFailed.push({ at: Date.now(), navAt })
+        : !/_rsc=.*due to access control checks/.test(e.message) && errors.push(e.message),
+    );
     page.on("console", (m) => m.type() === "error" && !benign(m.text()) && errors.push(m.text()));
     return page;
   };
@@ -185,7 +196,6 @@ async function signIn(page, email, { code } = {}) {
     ["/admin", 6],
     ["/admin/orders", 6],
     ["/admin/orders/CF-10042", 6],
-    ["/admin/inventory", 3],
     ["/admin/customers", 6],
     ["/admin/reports", 6],
     ["/admin/settings", 6],
@@ -380,7 +390,8 @@ async function signIn(page, email, { code } = {}) {
   });
 
   await check("No JavaScript errors during the admin journeys", async () => {
-    expect(errors.length === 0, errors.slice(0, 3).join(" | "));
+    const all = [...errors, ...strayLoadFailed()];
+    expect(all.length === 0, all.slice(0, 3).join(" | "));
   });
 
   await browser.close();
