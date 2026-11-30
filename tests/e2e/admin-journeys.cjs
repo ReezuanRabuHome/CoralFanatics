@@ -8,6 +8,7 @@
  * Re-run e2e:setup before each run (journeys change users). Exits non-zero if any check fails.
  */
 const { readFileSync } = require("node:fs");
+const { execSync } = require("node:child_process");
 const { chromium, devices } = require("playwright");
 const { totp } = require("./lib/totp.cjs");
 
@@ -220,6 +221,140 @@ async function signIn(page, email, { code } = {}) {
 
   await check("Unknown admin sections are 404", async () => {
     const res = await ownerPage.goto(BASE + "/admin/not-a-section");
+    expect(res.status() === 404, `status ${res.status()}`);
+  });
+
+  // ── Users & roles (Task 13) ──
+  const users = async () => {
+    await ownerPage.goto(BASE + "/admin/users");
+    await ownerPage.getByRole("heading", { level: 1, name: "Users & roles" }).waitFor();
+  };
+  const row = (name) => ownerPage.getByRole("row").filter({ hasText: name });
+  const linkFromDialog = async (page) => {
+    const dialog = page.getByRole("dialog");
+    const url = await dialog.getByLabel(/link/i).inputValue();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    return url;
+  };
+  const audit = () => {
+    try {
+      process.loadEnvFile();
+    } catch {}
+    const out = execSync("npm run -s e2e:setup -- --print-audit", { env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST }, encoding: "utf8" });
+    return JSON.parse(out.slice(out.indexOf("[")));
+  };
+
+  await check("Owner invites a staff member, who accepts and signs in", async () => {
+    await users();
+    await ownerPage.getByRole("button", { name: "Invite someone" }).click();
+    const dialog = ownerPage.getByRole("dialog");
+    await dialog.getByLabel("Email").fill("new.staff@e2e.test");
+    await dialog.getByLabel("Role").selectOption("STAFF");
+    await dialog.getByRole("button", { name: "Create invite link" }).click();
+    const url = await linkFromDialog(ownerPage);
+    expect(/\/admin\/invite\//.test(url), `unexpected link ${url}`);
+    expect(await ownerPage.getByText("new.staff@e2e.test").isVisible(), "open invite not listed");
+
+    const p = await fresh();
+    await p.goto(url);
+    await p.getByLabel("Your name").fill("New Staff");
+    await p.getByLabel("Choose a password").fill("a-long-new-password-1");
+    await p.getByLabel("Type it again").fill("a-long-new-password-1");
+    await p.getByRole("button", { name: "Create my account" }).click();
+    await p.waitForURL(/\/admin\/sign-in\?/);
+    expect((await p.getByLabel("Email").inputValue()) === "new.staff@e2e.test", "email not filled in");
+    await p.getByLabel("Password").fill("a-long-new-password-1");
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await p.waitForURL(BASE + "/admin");
+  });
+
+  await check("An invite for the Owner role leads to two-factor setup before the admin", async () => {
+    await users();
+    await ownerPage.getByRole("button", { name: "Invite someone" }).click();
+    const dialog = ownerPage.getByRole("dialog");
+    await dialog.getByLabel("Email").fill("co.owner@e2e.test");
+    await dialog.getByLabel("Role").selectOption("OWNER");
+    await dialog.getByRole("button", { name: "Create invite link" }).click();
+    const url = await linkFromDialog(ownerPage);
+    const p = await fresh();
+    await p.goto(url);
+    await p.getByLabel("Your name").fill("Co Owner");
+    await p.getByLabel("Choose a password").fill("a-long-new-password-2");
+    await p.getByLabel("Type it again").fill("a-long-new-password-2");
+    await p.getByRole("button", { name: "Create my account" }).click();
+    await p.waitForURL(/\/admin\/sign-in\?/);
+    await p.getByLabel("Password").fill("a-long-new-password-2");
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await p.waitForURL(/\/admin\/two-factor\/setup/);
+  });
+
+  await check("Five wrong passwords lock that email from this browser for 15 minutes", async () => {
+    const p = await fresh();
+    await p.goto(BASE + "/admin/sign-in");
+    for (let i = 0; i < 5; i++) {
+      await p.getByLabel("Email").fill("locked@e2e.test");
+      await p.getByLabel("Password").fill("not-the-password-" + i);
+      await p.getByRole("button", { name: "Sign in" }).click();
+      await p.locator("form").getByRole("alert").waitFor();
+    }
+    await p.getByLabel("Password").fill(PASSWORD);
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await p.locator("form").getByText("Too many attempts. Try again in 15 minutes.").waitFor();
+    expect(p.url().includes("/admin/sign-in"), "signed in despite the block");
+  });
+
+  await check("Owner changes a staff member's role and the audit log records it", async () => {
+    await users();
+    await row("Third Staff").getByLabel("Role for Third Staff").selectOption("DEVELOPER");
+    await ownerPage.getByRole("status").filter({ hasText: "Role changed" }).waitFor();
+    const entry = audit().find((a) => a.action === "user.role_changed");
+    expect(entry && entry.after.role === "DEVELOPER" && entry.before.role === "STAFF", "no role change in the audit log");
+  });
+
+  await check("Owner creates a reset link and the staff member sets a new password", async () => {
+    await users();
+    await row("Fifth Staff").getByRole("button", { name: "Reset link" }).click();
+    const url = await linkFromDialog(ownerPage);
+    const p = await fresh();
+    await p.goto(url);
+    await p.getByLabel("New password").fill("a-reset-password-123");
+    await p.getByLabel("Type it again").fill("a-reset-password-123");
+    await p.getByRole("button", { name: "Change password" }).click();
+    await p.waitForURL(/\/admin\/sign-in\?/);
+    await p.getByLabel("Password").fill("a-reset-password-123");
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await p.waitForURL(BASE + "/admin");
+  });
+
+  await check("A disabled staff member is signed out on their next click", async () => {
+    const p = await fresh({ viewport: { width: 1440, height: 900 } });
+    await signIn(p, "staff4@e2e.test");
+    await p.waitForURL(BASE + "/admin");
+    await users();
+    await row("Fourth Staff").getByRole("button", { name: "Disable" }).click();
+    await ownerPage.getByRole("dialog").getByRole("button", { name: "Disable" }).click();
+    await row("Fourth Staff").getByText("Disabled").waitFor();
+    await p.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Orders" }).click();
+    await p.waitForURL(/\/admin\/sign-in/);
+  });
+
+  await check("A developer given user management sees no controls on the owner row", async () => {
+    await users();
+    await row("Test Developer").getByLabel("Can manage Staff accounts").check();
+    await ownerPage.getByRole("status").filter({ hasText: "Saved" }).waitFor();
+    const p = await fresh({ viewport: { width: 1440, height: 900 } });
+    await signIn(p, "dev@e2e.test", { code: secrets["dev@e2e.test"] });
+    await p.waitForURL(BASE + "/admin");
+    await p.goto(BASE + "/admin/users");
+    const ownerRow = p.getByRole("row").filter({ hasText: "Test Owner" });
+    await ownerRow.waitFor();
+    expect((await ownerRow.getByRole("combobox").count()) === 0, "role control on the owner row");
+    expect((await ownerRow.getByRole("button").count()) === 0, "action buttons on the owner row");
+    expect((await p.getByRole("button", { name: "Invite someone" }).count()) === 1, "developer can't invite staff");
+  });
+
+  await check("Staff can't open Users & roles", async () => {
+    const res = await staffPage.goto(BASE + "/admin/users");
     expect(res.status() === 404, `status ${res.status()}`);
   });
 

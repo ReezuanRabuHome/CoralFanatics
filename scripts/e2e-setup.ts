@@ -22,6 +22,10 @@ const USERS: { email: string; name: string; role: Role; twoFactor: boolean }[] =
   { email: "staff@e2e.test", name: "Test Staff", role: "STAFF", twoFactor: false },
   { email: "staff2@e2e.test", name: "Second Staff", role: "STAFF", twoFactor: false },
   { email: "newowner@e2e.test", name: "New Owner", role: "OWNER", twoFactor: false },
+  { email: "staff3@e2e.test", name: "Third Staff", role: "STAFF", twoFactor: false },
+  { email: "staff4@e2e.test", name: "Fourth Staff", role: "STAFF", twoFactor: false },
+  { email: "staff5@e2e.test", name: "Fifth Staff", role: "STAFF", twoFactor: false },
+  { email: "locked@e2e.test", name: "Locked Staff", role: "STAFF", twoFactor: false },
 ];
 
 function assertTestDatabase() {

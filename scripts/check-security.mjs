@@ -4,7 +4,8 @@
  *   npm run build && npm run check:security
  *
  * 1. No source maps are published (they would expose readable source code).
- * 2. No real secrets in files sent to the browser (private keys, API keys, AWS keys, bearer tokens, database URLs).
+ * 2. No real secrets in files sent to the browser: private keys, API keys, AWS keys, bearer tokens, database URLs,
+ *    and the actual values of BETTER_AUTH_SECRET / DATABASE_URL from the environment or .env.
  * 3. No .env files are tracked in git.
  *
  * Security headers are checked on live responses by the journey check
@@ -47,8 +48,15 @@ const secretPatterns = [
   [/\bAKIA[0-9A-Z]{16}\b/, "AWS access key"],
   [/\bBearer\s+[A-Za-z0-9\-._~+/]{24,}/, "bearer token"],
   [/\b(postgres|postgresql|mysql):\/\/[^\s"']+:[^\s"']+@/, "database URL with password"],
-  [/BETTER_AUTH_SECRET/, "auth secret name"],
 ];
+// The real values of server-only settings (from the environment or .env) must never reach the browser.
+try {
+  process.loadEnvFile();
+} catch {}
+for (const name of ["BETTER_AUTH_SECRET", "DATABASE_URL", "DATABASE_URL_TEST"]) {
+  const value = process.env[name];
+  if (value && value.length >= 16) secretPatterns.push([new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `value of ${name}`]);
+}
 const hits = [];
 for (const f of files.filter((f) => /\.(js|css|json|txt|html)$/.test(f))) {
   const s = readFileSync(f, "utf8");
