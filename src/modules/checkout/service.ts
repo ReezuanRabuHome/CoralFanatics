@@ -109,8 +109,7 @@ export type CheckoutLine = z.output<typeof lineSchema>;
 type Line = CheckoutLine;
 
 /** Checks everything that needs no database, against the same rules the page shows. */
-function checkDetails(input: unknown, now: Date): Details {
-  const d = parse(inputSchema, input);
+function checkDetails(d: z.output<typeof inputSchema>, now: Date): Details {
   const phone = normalisePhone(d.phone) ?? refuse(PHONE);
   if (d.method === "DELIVERY") {
     if (!d.address || !isPostalCode(d.address.postalCode)) refuse("Please enter a 6-digit postal code.");
@@ -121,11 +120,34 @@ function checkDetails(input: unknown, now: Date): Details {
   return { ...d, phone };
 }
 
+/**
+ * A fingerprint of what is being bought and how: the lines (merged and sorted), method, date, window, email and,
+ * for delivery, the address. A reused idempotency key must come with the same fingerprint, so a shopper is never
+ * sent to pay for an older bag.
+ */
+function requestHash(d: z.output<typeof inputSchema>): string {
+  const { codes, qty } = mergeLines(d.lines);
+  const a = d.method === "DELIVERY" ? d.address : undefined;
+  return sha256(
+    JSON.stringify({
+      corals: [...codes].sort(ascending),
+      sizes: [...qty].sort(([x], [y]) => ascending(x, y)),
+      method: d.method,
+      date: d.date,
+      window: d.window,
+      email: d.email,
+      address: a ? [a.postalCode, a.street, a.unit ?? "", a.building ?? ""] : null,
+    }),
+  );
+}
+
 // ── Results ──
 
 export type GoneItems = { codes: string[]; variants: { variantId: string; available: number }[] };
 export type PlacedOrder = { number: string; checkoutUrl: string; holdEndsAt: Date; accessToken: string | null };
-export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems };
+/** `code: "BAG_CHANGED"`: the idempotency key was reused for a different request; the page makes a new key and tries again. */
+export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems; code?: "BAG_CHANGED" };
+export const BAG_CHANGED = "Your bag changed. Please try again.";
 
 type GoneLine = { key: string; message: string } & ({ code: string } | { variantId: string; available: number });
 
@@ -331,7 +353,7 @@ const isKeyClash = (e: unknown) =>
 type Reserved = { replay: true } | { replay: false; orderId: string; number: string; totalCents: number };
 
 /** The one transaction: locks, checks, reserves every line or nothing, and writes the order. */
-async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, tokenHash: string, ip: string): Promise<Reserved> {
+async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: { token: string; request: string }, ip: string): Promise<Reserved> {
   // 0. One request per idempotency key at a time; a repeat finds the first one's order.
   await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${IDEMPOTENCY_LOCK}::int, hashtext(${d.idempotencyKey}))`;
   if (await tx.order.findUnique({ where: { idempotencyKey: d.idempotencyKey }, select: { id: true } })) return { replay: true };
@@ -391,7 +413,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, tokenHas
       reservationExpiresAt: holdEndsAt,
       customerNote: d.note || null,
       idempotencyKey: d.idempotencyKey,
-      accessTokenHash: tokenHash,
+      requestHash: hashes.request,
+      accessTokenHash: hashes.token,
     },
   });
 
@@ -474,9 +497,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * The answer for a repeated idempotency key: the first request's order, without a new access token (the first
  * response set the cookie; issuing another would replace a token the shopper may already hold). Waits briefly when
- * the first request is still starting the payment. Null when there is no such order.
+ * the first request is still starting the payment. Null when there is no such order. A different request under the
+ * same key (another bag, time, email or address) is refused, never answered with the first order.
  */
-async function replay(key: string): Promise<PlaceOrderResult | null> {
+async function replay(key: string, hash: string): Promise<PlaceOrderResult | null> {
   for (let waited = 0; ; waited += 250) {
     const o = await prisma.order.findUnique({
       where: { idempotencyKey: key },
@@ -484,10 +508,12 @@ async function replay(key: string): Promise<PlaceOrderResult | null> {
         number: true,
         status: true,
         reservationExpiresAt: true,
+        requestHash: true,
         payments: { where: { checkoutUrl: { not: null } }, orderBy: { createdAt: "desc" }, take: 1, select: { checkoutUrl: true } },
       },
     });
     if (!o) return null;
+    if (o.requestHash !== hash) return { ok: false, error: BAG_CHANGED, code: "BAG_CHANGED" };
     if (o.status === "CANCELLED") return { ok: false, error: PAYMENT_FAILED };
     if (o.status === "CONFIRMED" || o.status === "COMPLETED") return { ok: false, error: ALREADY_PAID };
     if (o.status !== "PENDING_PAYMENT") return { ok: false, error: CHECKOUT_ENDED };
@@ -503,51 +529,99 @@ async function replay(key: string): Promise<PlaceOrderResult | null> {
  * every coral and every unit of stock (or nothing), then, after the commit, starts the HitPay payment.
  *
  * - A line that can't be had is named in the refusal (`gone`), and nothing is kept.
- * - The same idempotency key returns the same order (accessToken null on the repeat).
- * - If HitPay can't be reached, or isn't configured, the order is cancelled, its hold released, and the shopper
+ * - The same idempotency key with the same request returns the same order (accessToken null on the repeat); a
+ *   different request under that key is refused with code BAG_CHANGED.
+ * - With no HitPay key configured it refuses before holding anything. If HitPay can't be reached or recording the
+ *   payment fails, the order is cancelled and its hold released (or left to expire), and the shopper
  *   is told nothing was charged.
  * - The access token goes back once, for the cookie; only its SHA-256 is stored.
  */
 export async function placeOrder(input: unknown, ctx: { ip: string; origin: string }): Promise<PlaceOrderResult> {
   try {
     const now = new Date();
-    const d = checkDetails(input, now);
-    const repeated = await replay(d.idempotencyKey);
+    const parsed = parse(inputSchema, input);
+    // A repeat is answered before any time-based check: a lost response retried after the window closed (or after
+    // midnight) still gets its order.
+    const hash = requestHash(parsed);
+    const repeated = await replay(parsed.idempotencyKey, hash);
     if (repeated) return repeated;
+    const d = checkDetails(parsed, now);
+
+    // Fail closed before holding anything: no order number used, nothing reserved, no cancelled order left behind.
+    if (!env.HITPAY_API_KEY) {
+      console.error("[checkout] the payment could not start: HitPay is not configured (HITPAY_API_KEY is missing)");
+      return { ok: false, error: PAYMENT_FAILED };
+    }
 
     const holdEndsAt = new Date(now.getTime() + env.HOLD_MINUTES * 60_000);
     const token = randomBytes(32).toString("base64url");
     let placed: Reserved;
     try {
-      placed = await withDeadlockRetry(() => prisma.$transaction((tx) => reserve(tx, d, now, holdEndsAt, sha256(token), ctx.ip), TX));
+      placed = await withDeadlockRetry(() => prisma.$transaction((tx) => reserve(tx, d, now, holdEndsAt, { token: sha256(token), request: hash }, ctx.ip), TX));
     } catch (e) {
       if (!isKeyClash(e)) throw e;
       placed = { replay: true };
     }
-    if (placed.replay) return (await replay(d.idempotencyKey)) ?? { ok: false, error: PAYMENT_FAILED };
+    if (placed.replay) return (await replay(d.idempotencyKey, hash)) ?? { ok: false, error: PAYMENT_FAILED };
+    return await startPayment(placed, d, holdEndsAt, token, ctx.origin);
+  } catch (e) {
+    if (e instanceof GoneRefusal) return { ok: false, error: e.message, gone: e.gone };
+    if (e instanceof Refusal) return { ok: false, error: e.message };
+    throw e;
+  }
+}
 
-    const { orderId, number, totalCents } = placed;
-    let payment: { id: string; url: string };
-    try {
-      payment = await createPaymentRequest({
-        amountCents: totalCents,
-        email: d.email,
-        name: d.name,
-        orderNumber: number,
-        redirectUrl: `${ctx.origin.replace(/\/+$/, "")}/checkout/return?order=${encodeURIComponent(number)}`,
-        expiresAt: holdEndsAt,
-      });
-    } catch (e) {
-      // PaymentStartError messages never hold the key or HitPay's reply; anything else is logged by name only.
-      console.error(`[checkout] ${number}: the payment could not start: ${e instanceof PaymentStartError ? e.message : (e as Error)?.name}`);
-      await releaseOrder(number, "Payment couldn't start", { type: "SYSTEM" }, { status: "CANCELLED" });
-      if (e instanceof PaymentStartError) return { ok: false, error: PAYMENT_FAILED };
-      throw e;
-    }
+/** Logs a checkout failure by order number and error name only: never the shopper's details, the key or HitPay's reply. */
+const logFailure = (number: string, what: string, e: unknown) =>
+  console.error(`[checkout] ${number}: ${what}: ${e instanceof PaymentStartError ? e.message : e instanceof Error ? e.name : "unknown error"}`);
 
+/**
+ * Ends the hold at once after a failure past the commit. If even that fails (the database is down), the hold
+ * simply runs out: the worker's expiry sweep releases it. Task 5: that sweep must select orders by
+ * `reservationExpiresAt` and status alone, never by joining Payment, because an order can be left here with no
+ * Payment row at all.
+ */
+async function releaseAfterFailure(number: string): Promise<void> {
+  try {
+    await releaseOrder(number, "Payment couldn't start", { type: "SYSTEM" }, { status: "CANCELLED" });
+  } catch (e) {
+    logFailure(number, "releasing the hold failed; it will expire", e);
+  }
+}
+
+/**
+ * After the commit: starts the HitPay payment and records it. Any failure here ends in the payment-failed
+ * refusal (nothing was charged: the shopper never reached HitPay's page), never in a raw error.
+ */
+async function startPayment(
+  placed: { orderId: string; number: string; totalCents: number },
+  d: Details,
+  holdEndsAt: Date,
+  token: string,
+  origin: string,
+): Promise<PlaceOrderResult> {
+  const { orderId, number, totalCents } = placed;
+  let payment: { id: string; url: string };
+  try {
+    payment = await createPaymentRequest({
+      amountCents: totalCents,
+      email: d.email,
+      name: d.name,
+      orderNumber: number,
+      redirectUrl: `${origin.replace(/\/+$/, "")}/checkout/return?order=${encodeURIComponent(number)}`,
+      expiresAt: holdEndsAt,
+    });
+  } catch (e) {
+    logFailure(number, "the payment could not start", e);
+    await releaseAfterFailure(number);
+    return { ok: false, error: PAYMENT_FAILED };
+  }
+
+  let stillHeld: boolean;
+  try {
     // The order row first (the same order as the webhook and releaseOrder), then the payment it started.
     // The Payment row is always stored, so a webhook for this request can still find its order.
-    const stillHeld = await prisma.$transaction(async (tx) => {
+    stillHeld = await prisma.$transaction(async (tx) => {
       const moved = await tx.order.updateMany({
         where: { id: orderId, status: "PENDING_PAYMENT", paymentStatus: "UNPAID" },
         data: { paymentStatus: "PENDING" },
@@ -569,14 +643,15 @@ export async function placeOrder(input: unknown, ctx: { ip: string; origin: stri
       });
       return moved.count === 1;
     });
-    // The hold ended while HitPay was answering (only possible with a very short hold).
-    if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED };
-    return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, accessToken: token };
   } catch (e) {
-    if (e instanceof GoneRefusal) return { ok: false, error: e.message, gone: e.gone };
-    if (e instanceof Refusal) return { ok: false, error: e.message };
-    throw e;
+    // HitPay has a request the shop can't link to the order, and the shopper never saw its page. End the hold.
+    logFailure(number, "the payment could not be recorded", e);
+    await releaseAfterFailure(number);
+    return { ok: false, error: PAYMENT_FAILED };
   }
+  // The hold ended while HitPay was answering (only possible with a very short hold).
+  if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED };
+  return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, accessToken: token };
 }
 
 // ── Releasing ──

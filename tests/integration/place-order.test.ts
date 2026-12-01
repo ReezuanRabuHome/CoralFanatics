@@ -23,6 +23,14 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({ set: (name: string, value: string, options: Record<string, unknown>) => jar.set.push({ name, value, options }) }),
 }));
 
+// The env is parsed once; this wrapper lets one test run checkout with no HitPay key configured.
+const keyless = vi.hoisted(() => ({ on: false }));
+vi.mock("@/env", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/env")>();
+  const env = new Proxy(real.env, { get: (t, k) => (k === "HITPAY_API_KEY" && keyless.on ? undefined : t[k as keyof typeof t]) });
+  return { ...real, env };
+});
+
 import { checkoutDates } from "@/modules/checkout/rules";
 import { placeOrder, releaseOrder, orderFromAccessCookie, type PlaceOrderInput } from "@/modules/checkout/service";
 import { placeOrderAction } from "@/modules/checkout/actions";
@@ -216,11 +224,22 @@ describe("placeOrder", () => {
   test("the same idempotency key returns the same order", async () => {
     const input = order([coralLine(), variantLine(f.salt)]);
     const first = await placeOrder(input, CTX);
-    const second = await placeOrder({ ...input, lines: [variantLine(f.salt, 3)] }, CTX);
+    // The same key with the same request (lines in another order, email in other letters) is the same order.
+    const second = await placeOrder({ ...input, lines: [variantLine(f.salt), coralLine()], email: "SHOPPER@example.com" }, CTX);
     expect(first.ok && second.ok).toBe(true);
     if (!first.ok || !second.ok) return;
     expect(second).toEqual({ ok: true, number: first.number, checkoutUrl: first.checkoutUrl, holdEndsAt: first.holdEndsAt, accessToken: null });
     expect(first.accessToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // The same key with a different bag, time or address is refused, so nobody pays for an old bag.
+    const changed = { ok: false, error: "Your bag changed. Please try again.", code: "BAG_CHANGED" };
+    expect(await placeOrder({ ...input, lines: [variantLine(f.salt, 3)] }, CTX)).toEqual(changed);
+    expect(await placeOrder({ ...input, lines: [coralLine()] }, CTX)).toEqual(changed);
+    expect(await placeOrder({ ...input, window: "16:00 – 20:00" }, CTX)).toEqual(changed);
+    expect(await placeOrder({ ...input, email: "someone.else@example.com" }, CTX)).toEqual(changed);
+    expect(
+      await placeOrder({ ...input, method: "DELIVERY", date: deliveryDay!.value, address: { postalCode: "018956", street: "10 Bayfront Avenue" } }, CTX),
+    ).toEqual(changed);
+    expect(await db.order.count()).toBe(1);
     // Two identical requests at the same moment still make one order.
     const key = randomUUID();
     const pair = await Promise.all([
@@ -401,5 +420,93 @@ describe("placeOrder", () => {
     for (let i = 0; i < 9; i++) await placeOrderAction({});
     expect(await placeOrderAction(order([variantLine(f.salt)]))).toEqual({ ok: false, error: "Too many attempts. Please wait a minute and try again." });
     expect(await db.order.count()).toBe(1);
+  });
+  test("a lost response retried after the window has closed still gets its order", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 13:59:30 in Singapore: the 12:00 – 16:00 window can still be chosen for today, until 14:00.
+      vi.setSystemTime(new Date("2026-12-15T13:59:30+08:00"));
+      const input = order([variantLine(f.salt)], { date: "2026-12-15", window: "12:00 – 16:00" });
+      const first = await placeOrder(input, CTX);
+      if (!first.ok) throw new Error(first.error);
+      // A minute later the window has closed for new orders, but the retry finds the order it already placed.
+      vi.setSystemTime(new Date("2026-12-15T14:00:30+08:00"));
+      expect(await placeOrder(order([variantLine(f.salt)], { date: "2026-12-15", window: "12:00 – 16:00" }), CTX)).toEqual({
+        ok: false,
+        error: "Please choose a time from the list.",
+      });
+      expect(await placeOrder(input, CTX)).toEqual({
+        ok: true,
+        number: first.number,
+        checkoutUrl: first.checkoutUrl,
+        holdEndsAt: first.holdEndsAt,
+        accessToken: null,
+      });
+      expect(await db.order.count()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("with no HitPay key, checkout fails before holding anything", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    keyless.on = true;
+    try {
+      expect(await placeOrder(order([coralLine(), variantLine(f.salt)]), CTX)).toEqual({
+        ok: false,
+        error: "We couldn't start the payment. Nothing was charged. Please try again.",
+      });
+    } finally {
+      keyless.on = false;
+    }
+    expect(errors).toHaveBeenCalled();
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("shopper@example.com");
+    errors.mockRestore();
+    expect(await db.order.count()).toBe(0);
+    expect((await db.orderSequence.findUniqueOrThrow({ where: { id: 1 } })).nextValue).toBe(10_001);
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "AVAILABLE", reservedOrderId: null });
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ reserved: 0 });
+    expect(await paymentRequests()).toHaveLength(0);
+  });
+
+  /** Makes inserts into `table` fail while `run` runs (a real database error, not a mock). */
+  async function failing<T>(table: string, when: string, run: () => Promise<T>): Promise<T> {
+    await db.$executeRawUnsafe(
+      `CREATE OR REPLACE FUNCTION test_fail_insert() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END; $$ LANGUAGE plpgsql`,
+    );
+    await db.$executeRawUnsafe(`CREATE TRIGGER test_fail_insert BEFORE INSERT ON "${table}" FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION test_fail_insert()`);
+    try {
+      return await run();
+    } finally {
+      await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS test_fail_insert ON "${table}"`);
+      await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS test_fail_insert()`);
+    }
+  }
+
+  test("a failure after the commit gives the shopper the payment message, never a raw error", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const PAYMENT = { ok: false, error: "We couldn't start the payment. Nothing was charged. Please try again." };
+    // Storing the Payment row fails after HitPay answered: refused, and the hold is released at once.
+    expect(await failing("Payment", "true", () => placeOrder(order([coralLine(), variantLine(f.salt)]), CTX))).toEqual(PAYMENT);
+    expect(await db.order.findUniqueOrThrow({ where: { number: "CF-10001" } })).toMatchObject({ status: "CANCELLED" });
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "AVAILABLE" });
+    // HitPay is down and releasing the hold fails too: still the payment message; the hold stays for the worker to end.
+    await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "down" }) });
+    expect(await failing("OrderStatusHistory", `NEW."toValue" = 'CANCELLED'`, () => placeOrder(order([coralLine(), variantLine(f.salt)]), CTX))).toEqual(
+      PAYMENT,
+    );
+    const held = await db.order.findUniqueOrThrow({ where: { number: "CF-10002" } });
+    expect(held).toMatchObject({ status: "PENDING_PAYMENT" });
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "RESERVED", reservedOrderId: held.id });
+    // The worker's release (Task 5) then returns everything.
+    expect(await releaseOrder("CF-10002", "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ reserved: 0 });
+    // The logs name the order, never the shopper.
+    expect(errors).toHaveBeenCalled();
+    const logged = JSON.stringify(errors.mock.calls);
+    expect(logged).toContain("CF-10002");
+    expect(logged).not.toContain("shopper@example.com");
+    expect(logged).not.toContain("Sam Tan");
+    errors.mockRestore();
   });
 });

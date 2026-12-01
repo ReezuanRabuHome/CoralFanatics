@@ -34,3 +34,4 @@ Without one fixed order, two of these can deadlock, or one can act on a state th
 - Phase 5's `placeOrder` and paid-webhook processing take product share locks, then stock rows sorted by id, then unique pieces by id. The Phase 5 plan's Global Constraints carry this.
 - Deadlocks between staff and system writers can't form a cycle. PostgreSQL detects and aborts the rare remaining shapes, and the caller retries.
 - The code comment at the top of `src/modules/inventory/service.ts` points here.
+- System coral holds and releases (checkout, expiry) write an `InventoryMovement` (STATUS_CHANGE, with the order id) and an `OrderStatusHistory` row, but no per-coral `AuditLog` row: the order itself carries the audit row (`order.placed`). Staff coral changes keep their own audit rows.
