@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/db";
 import { ORDER_NEW_OWNER_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
 import { ANONYMISED_NAME, ANONYMISED_VALUE } from "@/modules/customers/anonymise";
-import { isOrderEmailTemplate, renderEmail } from "@/modules/email/templates";
+import { isEmailTemplate, renderOutboxEmail } from "@/modules/email/templates";
+import { SIGN_IN_ALERT_TEMPLATE } from "@/modules/email/account-email";
 import { isValidRecipient, type EmailTransport } from "@/modules/email/transport";
 
 /**
@@ -83,7 +84,8 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
   const run: OutboxRun = { sent: 0, failed: 0, retrying: 0, cancelled: 0 };
   for (const row of rows) {
     let payload = row.payload as OrderEmailPayload;
-    const order = typeof payload?.number === "string" ? payload.number : "unknown order";
+    // The order number for file names and log lines; the security email is about an account, not an order.
+    const order = typeof payload?.number === "string" ? payload.number : row.template === SIGN_IN_ALERT_TEMPLATE ? "account" : "unknown order";
     // The shop's copy goes on, stripped; a row Anonymise already cut to "anonymised" (or with no real address) is cancelled below.
     if (anonymised.has(order) && row.template === ORDER_NEW_OWNER_TEMPLATE && row.to !== ANONYMISED_VALUE && isValidRecipient(row.to)) {
       payload = withoutCustomerDetails(payload);
@@ -111,8 +113,8 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
     }
     let message;
     try {
-      if (!isOrderEmailTemplate(row.template)) throw new Error("Unknown template");
-      const mail = renderEmail(row.template, payload);
+      if (!isEmailTemplate(row.template)) throw new Error("Unknown template");
+      const mail = renderOutboxEmail(row.template, payload);
       message = { id: row.id, to: row.to, template: row.template, order, ...mail };
     } catch (e) {
       await fail(`Can't render: ${describe(e)}`);

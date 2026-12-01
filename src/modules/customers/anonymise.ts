@@ -23,7 +23,8 @@ export const customerChanges = (id: string, now: Date) => ({
 
 /**
  * Each of their orders' new values: contact, delivery and the customer's note. The order link's token hash goes, so
- * old order cookies stop working, and so does the request hash (made from the email and the address).
+ * old order cookies stop working, and so does the request hash (made from the email and the address), and the
+ * address the order was placed from.
  */
 export const orderChanges = (id: string) => ({
   contactName: ANONYMISED_NAME,
@@ -39,6 +40,8 @@ export const orderChanges = (id: string) => ({
   customerNote: null,
   accessTokenHash: null,
   requestHash: null,
+  // The visitor's rate-limit key (an IP address or IPv6 /64): only needed while the hold lasts.
+  placedIpKey: null,
 });
 
 /** Customer columns Anonymise leaves as they are. */

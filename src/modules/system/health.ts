@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { clientIp, limitRequest } from "@/modules/auth/rate-limit";
+import { clientIp, limiterKey, limitRequest } from "@/modules/auth/rate-limit";
 import { databaseHealth, type HealthDb, pendingEmails, withTimeout } from "./service";
 
 /**
@@ -24,7 +24,7 @@ export async function healthResponse(req: Request, deps: HealthDeps = {}): Promi
   const ip = clientIp(req.headers);
   let allowed: boolean;
   try {
-    allowed = (await withTimeout(limit(`health:${ip}`, 60, 60_000), timeoutMs)).ok;
+    allowed = (await withTimeout(limit(`health:${limiterKey(ip)}`, 60, 60_000), timeoutMs)).ok;
   } catch {
     return down();
   }

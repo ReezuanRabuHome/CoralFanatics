@@ -85,6 +85,27 @@ describe("public photo route", () => {
     }
   });
 
+  test("any query string is a 404 that never reads photo storage, so it can't get past the CDN cache (security review L6)", async () => {
+    const lime = await keyOfCoral("CF-SPS-0146");
+    const parts = `${lime}/1000.webp`.split("/");
+    const { LocalStorage } = await import("@/modules/media/local-storage");
+    const { vi } = await import("vitest");
+    const reads = vi.spyOn(LocalStorage.prototype, "get");
+    try {
+      for (const q of ["?n=1", "?", "?v=2&w=400", "?1"]) {
+        const res = await GET(new Request(`${SITE}/media/${parts.join("/")}${q}`), { params: Promise.resolve({ key: parts }) });
+        await expectNotFound(res, q);
+      }
+      expect(reads).not.toHaveBeenCalled();
+      expect((await get(parts)).status).toBe(200);
+    } finally {
+      reads.mockRestore();
+    }
+    // The shop's own photo addresses never carry one.
+    const { mediaUrl } = await import("@/modules/media/widths");
+    expect(mediaUrl(lime, 1000, "webp")).toBe(`/media/${lime}/1000.webp`);
+  });
+
   test("a size larger than a small original is served from the full-size copy", async () => {
     // hammer-green.jpg is 1280 px wide: no 1600 px copy was made (photos are never enlarged).
     const hammer = await keyOfCoral("CF-LPS-0089");

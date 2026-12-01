@@ -68,6 +68,16 @@ export function resendTransport(opts: { apiKey: string; from: string; baseUrl?: 
   };
 }
 
+/**
+ * One start-up line when a production worker would only write emails to files (a missing EMAIL_TRANSPORT line means
+ * log). Null otherwise. Names the settings, never their values.
+ */
+export function logTransportWarning(nodeEnv: string | undefined, transport: string): string | null {
+  return nodeEnv === "production" && transport === "log"
+    ? "[worker] EMAIL_TRANSPORT is log in production: emails are written to .emails/ files, not sent. Set EMAIL_TRANSPORT=resend and RESEND_API_KEY to send them."
+    : null;
+}
+
 export function transportFromEnv(): EmailTransport {
   if (env.EMAIL_TRANSPORT === "resend") return resendTransport({ apiKey: env.RESEND_API_KEY!, from: env.EMAIL_FROM });
   return logTransport();

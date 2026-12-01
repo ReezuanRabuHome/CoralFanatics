@@ -22,7 +22,7 @@ import { placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { handleHitPayWebhook } from "@/modules/payments/webhook";
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { pruneBadSignatureEvents } from "@/modules/worker/prune";
+import { pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
 import { withWorkerLock } from "@/modules/worker/lock";
 import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
 import { ORDER_CONFIRMATION_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
@@ -88,8 +88,10 @@ function input(lines: PlaceOrderInput["lines"]): PlaceOrderInput {
 const coral = (i = 0) => ({ kind: "specimen" as const, code: f.corals[i]!.code });
 const salt = (qty = 1) => ({ kind: "variant" as const, variantId: f.salt, qty });
 
-async function place(lines: PlaceOrderInput["lines"] = [coral(), salt(2)]) {
-  const r = await placeOrder(input(lines), CTX);
+/** `shopper` picks another visitor and email: each may hold only two unpaid orders at once (security review M1). */
+async function place(lines: PlaceOrderInput["lines"] = [coral(), salt(2)], shopper = 0) {
+  const who = shopper ? { email: `shopper${shopper}@example.com` } : {};
+  const r = await placeOrder({ ...input(lines), ...who }, shopper ? { ...CTX, ip: `203.0.113.${10 + shopper}` } : CTX);
   if (!r.ok) throw new Error(r.error);
   const o = await db.order.findUniqueOrThrow({ where: { number: r.number }, include: { payments: true } });
   return {
@@ -167,7 +169,7 @@ describe("hold expiry", () => {
     const now = new Date();
     await resetData();
     f = await fixtures(4);
-    const ps = [await place([coral(0)]), await place([coral(1)]), await place([coral(2)]), await place([coral(3)])];
+    const ps = [await place([coral(0)]), await place([coral(1)], 1), await place([coral(2)], 2), await place([coral(3)], 3)];
     // p2 expired longest ago, then p0, p3, p1
     await expireHold(ps[2]!.orderId, now, 40);
     await expireHold(ps[0]!.orderId, now, 30);
@@ -246,7 +248,7 @@ describe("hold expiry", () => {
     const now = new Date();
     await resetData();
     f = await fixtures(3);
-    const ps = [await place([coral(0)]), await place([coral(1)]), await place([coral(2)])];
+    const ps = [await place([coral(0)]), await place([coral(1)], 1), await place([coral(2)], 2)];
     for (const p of ps) await expireHold(p.orderId, now);
     const real = (await import("@/modules/checkout/service")).releaseOrder;
     let calls = 0;
@@ -321,6 +323,27 @@ const recording = (fail?: (m: EmailMessage) => Error | null) => {
 };
 
 describe("email outbox", () => {
+  test("the failed sign-ins email to the Owner is sent like the order emails", async () => {
+    const now = new Date();
+    const row = await db.emailOutbox.create({
+      data: {
+        to: "owner@example.com",
+        template: "sign-in-alert",
+        payload: { role: "Staff", account: "s***@example.com", failures: 10, minutes: 15, at: now.toISOString() },
+        sendAfter: new Date(now.getTime() - 1000),
+      },
+    });
+    const { sent, transport } = recording();
+    expect(await sendDueEmails(now, transport)).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 0 });
+    expect(sent[0]).toMatchObject({
+      id: row.id,
+      to: "owner@example.com",
+      subject: "Several failed sign-ins for the Staff account s***@example.com",
+      order: "account",
+    });
+    expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "SENT" });
+  });
+
   test("a due email is rendered, sent once and marked sent", async () => {
     const now = new Date();
     const row = await queue();
@@ -440,6 +463,22 @@ describe("email outbox", () => {
 });
 
 describe("pruning", () => {
+  test("login failures older than 30 days go, at most 1,000 a run; newer ones stay (security review L7)", async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - 31 * 86_400_000);
+    const recent = new Date(now.getTime() - 29 * 86_400_000);
+    await db.loginFailure.createMany({
+      data: [
+        ...Array.from({ length: 1_003 }, (_, i) => ({ key: `pair:10.0.0.${i % 250}|a@example.com`, createdAt: old })),
+        ...Array.from({ length: 4 }, () => ({ key: "ip:10.0.0.1", createdAt: recent })),
+      ],
+    });
+    expect(await pruneLoginFailures(now)).toBe(1_000);
+    expect(await pruneLoginFailures(now)).toBe(3);
+    expect(await pruneLoginFailures(now)).toBe(0);
+    expect(await db.loginFailure.count()).toBe(4);
+  });
+
   test("bad-signature events older than 30 days go, at most 1,000 a run; signed ones stay", async () => {
     const now = new Date();
     const old = new Date(now.getTime() - 31 * 86_400_000);

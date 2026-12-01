@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { clientIp, limitRequest } from "@/modules/auth/rate-limit";
+import { clientIp, limiterKey, limitRequest } from "@/modules/auth/rate-limit";
 import { orderStatus } from "@/modules/checkout/order-access";
 import { ORDER_COOKIE } from "@/modules/checkout/service";
 
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "cache-control": "no-store" };
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ number: string }> }) {
-  if (!(await limitRequest(`order-status:${clientIp(req.headers)}`, 60, 60_000)).ok) return new Response(null, { status: 429, headers: NO_STORE });
+  if (!(await limitRequest(`order-status:${limiterKey(clientIp(req.headers))}`, 60, 60_000)).ok) return new Response(null, { status: 429, headers: NO_STORE });
   const { number } = await params;
   const r = await orderStatus(req.cookies.get(ORDER_COOKIE)?.value, number, { check: req.nextUrl.searchParams.get("check") === "1" });
   if (!r) return new Response(null, { status: 404, headers: NO_STORE });

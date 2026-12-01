@@ -115,3 +115,85 @@ describe("login limiter", () => {
     expect(await db.loginFailure.count({ where: { key: "pair:9.9.9.9|owner@example.test" } })).toBe(1);
   });
 });
+
+/** Security review M2: rotating addresses no longer gets around the limits. */
+describe("per-email ceiling and /64 keys", () => {
+  const ALERT = "sign-in-alert";
+  const fromTen = async (email: string, password = WRONG) => {
+    for (let i = 0; i < 10; i++) expect((await signIn(email, password, `10.9.${i}.1`)).status, `attempt ${i + 1}`).toBe(401);
+  };
+
+  test("ten failures for one email from ten addresses: the next sign-in is refused from anywhere, with the usual words", async () => {
+    await createUser({ email: "staff@example.test" });
+    await createUser({ email: "other@example.test" });
+    await fromTen("staff@example.test");
+    // The right password, from a fresh address: still refused, in the same words as every other limit.
+    const blocked = await signIn("staff@example.test", undefined, "10.8.0.1");
+    expect([blocked.status, blocked.json?.message]).toEqual([429, "Too many attempts. Try again in 15 minutes."]);
+    // Other accounts, and the same address, are unaffected.
+    expect((await signIn("other@example.test", undefined, "10.8.0.1")).status).toBe(200);
+    const audit = await db.auditLog.findMany({ where: { action: "auth.login_blocked" } });
+    expect(audit.map((a) => [a.entityId, (a.after as { scope: string }).scope])).toEqual([["staff@example.test", "email"]]);
+  });
+
+  test("the ceiling lifts once the failures are older than 15 minutes", async () => {
+    await createUser({ email: "staff@example.test" });
+    await fromTen("staff@example.test");
+    await db.loginFailure.updateMany({ data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
+    expect((await signIn("staff@example.test", undefined, "10.8.0.1")).status).toBe(200);
+  });
+
+  test("an unknown email behaves exactly the same, and no email is sent for it", async () => {
+    await createUser({ email: "owner@example.test", role: "OWNER" });
+    await fromTen("nobody@example.test");
+    const blocked = await signIn("nobody@example.test", WRONG, "10.8.0.1");
+    expect([blocked.status, blocked.json?.message]).toEqual([429, "Too many attempts. Try again in 15 minutes."]);
+    expect(await db.emailOutbox.count()).toBe(0);
+  });
+
+  test("the first block emails the Owner once (masked address, role), at most once an hour per account", async () => {
+    const owner = await createUser({ email: "owner@example.test", role: "OWNER" });
+    await createUser({ email: "second.owner@example.test", role: "OWNER" });
+    await createUser({ email: "gone@example.test", role: "OWNER", status: "DISABLED" });
+    await createUser({ email: "staff@example.test" });
+    await fromTen("staff@example.test");
+    for (let i = 0; i < 3; i++) expect((await signIn("staff@example.test", WRONG, `10.7.${i}.1`)).status).toBe(429);
+    const rows = await db.emailOutbox.findMany({ where: { template: ALERT }, orderBy: { to: "asc" } });
+    // Every active Owner, nobody else.
+    expect(rows.map((r) => r.to)).toEqual(["owner@example.test", "second.owner@example.test"]);
+    expect(rows[0]!.payload).toMatchObject({ role: "Staff", account: "s***@example.test", failures: 10, minutes: 15 });
+    expect(JSON.stringify(rows[0]!.payload)).not.toContain("staff@example.test");
+
+    // Still blocked within the hour: no second email.
+    await db.loginFailure.updateMany({ data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
+    await fromTen("staff@example.test");
+    expect((await signIn("staff@example.test", WRONG, "10.6.0.1")).status).toBe(429);
+    expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(2);
+
+    // An hour on, a new block emails again.
+    await db.auditLog.updateMany({ where: { action: "auth.sign_in_alert" }, data: { createdAt: new Date(Date.now() - 61 * 60_000) } });
+    await db.loginFailure.updateMany({ data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
+    await fromTen("staff@example.test");
+    expect((await signIn("staff@example.test", WRONG, "10.5.0.1")).status).toBe(429);
+    expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(4);
+    expect(owner.id).toBeTruthy();
+  });
+
+  test("two blocked requests at once queue the Owner's email only once", async () => {
+    await createUser({ email: "owner@example.test", role: "OWNER" });
+    await createUser({ email: "staff@example.test" });
+    await fromTen("staff@example.test");
+    const r = await Promise.all(Array.from({ length: 4 }, (_, i) => signIn("staff@example.test", WRONG, `10.4.${i}.1`)));
+    expect(r.map((x) => x.status)).toEqual([429, 429, 429, 429]);
+    expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(1);
+  });
+
+  test("addresses rotated inside one IPv6 /64 count as one address", async () => {
+    await createUser({ email: "staff@example.test" });
+    for (let i = 1; i <= 5; i++) expect((await signIn("staff@example.test", WRONG, `2001:db8:1:2::${i.toString(16)}`)).status).toBe(401);
+    expect((await signIn("staff@example.test", undefined, "2001:db8:1:2:ffff:ffff:ffff:fff0")).status).toBe(429);
+    // The next /64 is someone else.
+    expect((await signIn("staff@example.test", undefined, "2001:db8:1:3::1")).status).toBe(200);
+    expect(await db.loginFailure.count({ where: { key: "pair:2001:db8:1:2::/64|staff@example.test" } })).toBe(5);
+  });
+});

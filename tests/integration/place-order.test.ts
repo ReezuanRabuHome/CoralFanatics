@@ -257,7 +257,12 @@ describe("placeOrder", () => {
   });
 
   test("twenty orders of 1 against a stock of 5: exactly five win, stock is never oversold", async () => {
-    const results = await Promise.all(Array.from({ length: 20 }, () => placeOrder(order([variantLine(f.salt)]), CTX)));
+    // Twenty shoppers (each visitor and email may hold only two orders at once).
+    const results = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        placeOrder(order([variantLine(f.salt)], { email: `buyer${i}@example.com` }), { ...CTX, ip: `203.0.113.${100 + i}` }),
+      ),
+    );
     expect(results.filter((r) => r.ok)).toHaveLength(5);
     for (const r of results.filter((r) => !r.ok)) {
       expect(r).toEqual({ ok: false, error: "Reef Salt is sold out.", gone: { codes: [], variants: [{ variantId: f.salt, available: 0 }] } });
@@ -605,5 +610,93 @@ describe("placeOrder", () => {
     expect(logged).not.toContain("shopper@example.com");
     expect(logged).not.toContain("Sam Tan");
     errors.mockRestore();
+  });
+});
+
+/**
+ * Security review M1: one visitor can't hold the board. At most two open holds (unpaid orders whose hold hasn't ended)
+ * per visitor and per email, counted under advisory locks so parallel checkouts can't all slip under; at most ten
+ * unique pieces per order.
+ */
+describe("open holds and the unique-piece cap", () => {
+  const HOLDS = "You already have two orders waiting for payment. Please pay for or cancel one of them first, or try again in a few minutes.";
+  const CAP = "You can buy up to 10 corals and other one-off pieces in one order. Please remove some from your bag.";
+  const salt = () => [variantLine(f.salt)];
+  const reservedSalt = async () => (await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).reserved;
+
+  test("a third open hold from one visitor is refused, whatever the email; nothing is held for it", async () => {
+    expect((await placeOrder(order(salt(), { email: "one@example.com" }), CTX)).ok).toBe(true);
+    expect((await placeOrder(order(salt(), { email: "two@example.com" }), CTX)).ok).toBe(true);
+    expect(await placeOrder(order(salt(), { email: "three@example.com" }), CTX)).toEqual({ ok: false, error: HOLDS });
+    expect(await db.order.count()).toBe(2);
+    expect(await reservedSalt()).toBe(2);
+    expect(await paymentRequests()).toHaveLength(2);
+    // Another visitor is unaffected.
+    expect((await placeOrder(order(salt(), { email: "three@example.com" }), { ...CTX, ip: "198.51.100.77" })).ok).toBe(true);
+    expect((await db.order.findFirstOrThrow({ where: { contactEmail: "one@example.com" } })).placedIpKey).toBe("203.0.113.9");
+  });
+
+  test("a third open hold for one email is refused, from any address", async () => {
+    expect((await placeOrder(order(salt()), { ...CTX, ip: "192.0.2.1" })).ok).toBe(true);
+    expect((await placeOrder(order(salt()), { ...CTX, ip: "192.0.2.2" })).ok).toBe(true);
+    expect(await placeOrder(order(salt(), { email: " SHOPPER@example.com " }), { ...CTX, ip: "192.0.2.3" })).toEqual({ ok: false, error: HOLDS });
+    expect(await db.order.count()).toBe(2);
+  });
+
+  test("addresses inside one IPv6 /64 are one visitor", async () => {
+    for (const [i, ip] of ["2001:db8:1:2::1", "2001:db8:1:2::2"].entries())
+      expect((await placeOrder(order(salt(), { email: `v6-${i}@example.com` }), { ...CTX, ip })).ok).toBe(true);
+    expect(await placeOrder(order(salt(), { email: "v6-3@example.com" }), { ...CTX, ip: "2001:db8:1:2:ffff::3" })).toEqual({ ok: false, error: HOLDS });
+    expect((await db.order.findFirstOrThrow({ where: { contactEmail: "v6-0@example.com" } })).placedIpKey).toBe("2001:db8:1:2::/64");
+  });
+
+  test("holds that have ended, been paid or been cancelled don't count", async () => {
+    const a = await placeOrder(order(salt()), CTX);
+    const b = await placeOrder(order(salt()), CTX);
+    if (!a.ok || !b.ok) throw new Error("setup failed");
+    // a: paid. b: its hold ran out (the worker hasn't swept it yet).
+    await db.order.update({ where: { number: a.number }, data: { status: "CONFIRMED", paymentStatus: "PAID" } });
+    await db.order.update({ where: { number: b.number }, data: { reservationExpiresAt: new Date(Date.now() - 1000) } });
+    const c = await placeOrder(order(salt()), CTX);
+    expect(c.ok).toBe(true);
+    const d = await placeOrder(order(salt()), CTX);
+    expect(d.ok).toBe(true);
+    // Two open again (c and d): the next is refused; once d is cancelled it goes through.
+    expect(await placeOrder(order(salt()), CTX)).toEqual({ ok: false, error: HOLDS });
+    if (!d.ok) throw new Error("setup failed");
+    await releaseOrder(d.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" });
+    expect((await placeOrder(order(salt()), CTX)).ok).toBe(true);
+  });
+
+  test("parallel checkouts from one visitor can't slip past the limit", async () => {
+    expect((await placeOrder(order(salt(), { email: "first@example.com" }), CTX)).ok).toBe(true);
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) => placeOrder(order(salt(), { email: `p${i}@example.com` }), CTX)));
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    for (const r of results.filter((r) => !r.ok)) expect(r).toEqual({ ok: false, error: HOLDS });
+    expect(await db.order.count({ where: { status: "PENDING_PAYMENT" } })).toBe(2);
+  });
+
+  test("a visitor with no known address is limited by email only", async () => {
+    for (let i = 0; i < 3; i++) expect((await placeOrder(order(salt(), { email: `anon${i}@example.com` }), { ...CTX, ip: "unknown" })).ok).toBe(true);
+    expect((await db.order.findFirstOrThrow({ where: { contactEmail: "anon0@example.com" } })).placedIpKey).toBeNull();
+  });
+
+  test("more than 10 unique pieces in one order is refused before anything is held; 10 is fine", async () => {
+    const species = await db.specimen.findUniqueOrThrow({ where: { code: f.coral } });
+    const codes = [f.coral];
+    for (let n = 143; codes.length < 11; n++) {
+      const s = await db.specimen.create({
+        data: { code: `CF-SPS-0${n}`, productId: species.productId, priceCents: 5_000, status: "AVAILABLE", publishedAt: new Date() },
+      });
+      codes.push(s.code);
+    }
+    const lines = codes.map((code) => ({ kind: "specimen" as const, code }));
+    expect(await placeOrder(order(lines), CTX)).toEqual({ ok: false, error: CAP });
+    expect(await db.order.count()).toBe(0);
+    expect(await db.specimen.count({ where: { status: "RESERVED" } })).toBe(0);
+    expect(await paymentRequests()).toHaveLength(0);
+    // The same coral twice is still one piece.
+    expect((await placeOrder(order([...lines.slice(0, 10), lines[0]!]), CTX)).ok).toBe(true);
+    expect(await db.specimen.count({ where: { status: "RESERVED" } })).toBe(10);
   });
 });

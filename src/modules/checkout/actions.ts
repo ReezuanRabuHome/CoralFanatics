@@ -1,7 +1,7 @@
 "use server";
 import { cookies, headers } from "next/headers";
 import { env } from "@/env";
-import { clientIp, limitRequest } from "@/modules/auth/rate-limit";
+import { clientIp, limiterKey, limitRequest } from "@/modules/auth/rate-limit";
 import { lookupOrder } from "./lookup";
 import { orderCookieSecure } from "./rules";
 import { cancelOrder, retryPayment } from "./order-access";
@@ -19,7 +19,7 @@ import { ORDER_COOKIE, ORDER_COOKIE_MAX_AGE, orderCookieValue, orderFromAccessCo
 export async function placeOrderAction(input: unknown) {
   // Public: no signed-in check (see above).
   const ip = clientIp(await headers());
-  if (!(await limitRequest(`checkout:${ip}`, 10, 60_000)).ok)
+  if (!(await limitRequest(`checkout:${limiterKey(ip)}`, 10, 60_000)).ok)
     return { ok: false as const, error: "Too many attempts. Please wait a minute and try again.", code: "TOO_MANY" as const };
   const r = await placeOrder(input, { ip, origin: env.BETTER_AUTH_URL });
   if (!r.ok) return r;
@@ -51,7 +51,7 @@ export async function placeOrderAction(input: unknown) {
 export async function lookupOrderAction(input: unknown) {
   // Public: no signed-in check (see above).
   const ip = clientIp(await headers());
-  if (!(await limitRequest(`lookup:${ip}`, 10, 15 * 60_000)).ok)
+  if (!(await limitRequest(`lookup:${limiterKey(ip)}`, 10, 15 * 60_000)).ok)
     return { ok: false as const, error: "Too many attempts. Please wait 15 minutes and try again.", code: "TOO_MANY" as const };
   return lookupOrder(input);
 }
@@ -60,7 +60,7 @@ export async function lookupOrderAction(input: unknown) {
 export async function retryPaymentAction(number: unknown) {
   // Public: no signed-in check (see above).
   const ip = clientIp(await headers());
-  if (!(await limitRequest(`retry:${ip}`, 5, 60_000)).ok)
+  if (!(await limitRequest(`retry:${limiterKey(ip)}`, 5, 60_000)).ok)
     return { ok: false as const, error: "Too many attempts. Please wait a minute and try again.", code: "TOO_MANY" as const };
   const r = await retryPayment(String(number ?? ""), (await cookies()).get(ORDER_COOKIE)?.value, { ip, origin: env.BETTER_AUTH_URL });
   if (!r.ok) return r;
@@ -71,7 +71,7 @@ export async function retryPaymentAction(number: unknown) {
 export async function cancelOrderAction(number: unknown) {
   // Public: no signed-in check (see above).
   const ip = clientIp(await headers());
-  if (!(await limitRequest(`cancel:${ip}`, 20, 60_000)).ok)
+  if (!(await limitRequest(`cancel:${limiterKey(ip)}`, 20, 60_000)).ok)
     return { ok: false as const, error: "Too many attempts. Please wait a minute and try again.", code: "TOO_MANY" as const };
   return cancelOrder(String(number ?? ""), (await cookies()).get(ORDER_COOKIE)?.value);
 }

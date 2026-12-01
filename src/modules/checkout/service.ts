@@ -7,6 +7,7 @@ import { Prisma, type ActorType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { withDeadlockRetry } from "@/lib/db-retry";
 import { paymentPageEndsAt } from "@/lib/hold";
+import { limiterKey } from "@/modules/auth/client-ip";
 import { createPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
 import { parse, Refusal, refuse } from "@/modules/shared/service";
 import { MAX_BAG_LINES, MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
@@ -19,7 +20,10 @@ import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersio
  * Placing an order (Phase 5 spec, decisions 2 to 4) and releasing its hold.
  *
  * Lock order (ADR 0006), the same in placeOrder, releaseOrder and the payment webhook:
- *   0. placeOrder only: an advisory lock on the idempotency key, so two identical requests run one after the other.
+ *   0. placeOrder only: an advisory lock on the idempotency key, so two identical requests run one after the other;
+ *      then advisory locks on the visitor's key and the email (in sorted order), under which the open holds are
+ *      counted, so two checkouts from one visitor or for one email can't both pass the limit (security review M1).
+ *      These are taken by placeOrder alone and before any row lock, so they can't form a cycle with anyone.
  *      releaseOrder and the webhook: the order row (FOR UPDATE, then a conditional UPDATE), so exactly one of
  *      "paid" and "released" wins.
  *   1. a share lock on every product in the order, in one statement, in ascending product id. It is taken through
@@ -48,6 +52,14 @@ type Tx = Prisma.TransactionClient;
 const TX = { maxWait: 15_000, timeout: 30_000 };
 /** Namespace for advisory locks taken on idempotency keys (the two-int form, so it can't meet a single-key lock). */
 const IDEMPOTENCY_LOCK = 50_001;
+/** Namespace for advisory locks on a visitor's key and an email while their open holds are counted. */
+const HOLDS_LOCK = 50_002;
+/** Unpaid orders whose hold hasn't ended, at most, per visitor (IPv4 address or IPv6 /64) and per email. */
+export const MAX_OPEN_HOLDS = 2;
+/** Corals and one-off fish and inverts, at most, in one order. */
+export const MAX_UNIQUE_PER_ORDER = 10;
+export const TOO_MANY_HOLDS = "You already have two orders waiting for payment. Please pay for or cancel one of them first, or try again in a few minutes.";
+export const TOO_MANY_UNIQUE = `You can buy up to ${MAX_UNIQUE_PER_ORDER} corals and other one-off pieces in one order. Please remove some from your bag.`;
 /** How long a repeated request waits for the first one to finish starting the payment. */
 const REPLAY_WAIT_MS = 12_000;
 
@@ -113,6 +125,7 @@ type Line = CheckoutLine;
 
 /** Checks everything that needs no database, against the same rules the page shows. */
 function checkDetails(d: z.output<typeof inputSchema>, now: Date): Details {
+  if (mergeLines(d.lines).codes.length > MAX_UNIQUE_PER_ORDER) refuse(TOO_MANY_UNIQUE);
   const phone = normalisePhone(d.phone) ?? refuse(PHONE);
   if (d.method === "DELIVERY") {
     if (!d.address || !isPostalCode(d.address.postalCode)) refuse(POSTAL_MESSAGE);
@@ -347,11 +360,30 @@ const isKeyClash = (e: unknown) =>
 
 type Reserved = { replay: true } | { replay: false; orderId: string; number: string; totalCents: number };
 
+/**
+ * Refuses a third open hold for this visitor or this email (security review M1). The counts run under advisory locks on
+ * both keys, taken in sorted order, so parallel checkouts wait for each other and each sees the ones before it once
+ * they commit (READ COMMITTED: every statement reads what was committed before it started). A hold that has run out
+ * counts no more even before the worker sweeps it; paid, expired and cancelled orders never count. A visitor with no
+ * known address ("unknown") is limited by email only: counting everyone without an address as one visitor would stop
+ * every checkout at two.
+ */
+async function checkOpenHolds(tx: Tx, ipKey: string | null, email: string, now: Date): Promise<void> {
+  const keys = [`email:${email}`, ...(ipKey ? [`ip:${ipKey}`] : [])].sort(ascending);
+  for (const key of keys) await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${HOLDS_LOCK}::int, hashtext(${key}))`;
+  const open = { status: "PENDING_PAYMENT" as const, reservationExpiresAt: { gt: now } };
+  if ((await tx.order.count({ where: { ...open, contactEmail: email } })) >= MAX_OPEN_HOLDS) refuse(TOO_MANY_HOLDS);
+  if (ipKey && (await tx.order.count({ where: { ...open, placedIpKey: ipKey } })) >= MAX_OPEN_HOLDS) refuse(TOO_MANY_HOLDS);
+}
+
 /** The one transaction: locks, checks, reserves every line or nothing, and writes the order. */
 async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: { token: string; request: string }, ip: string): Promise<Reserved> {
-  // 0. One request per idempotency key at a time; a repeat finds the first one's order.
+  // 0. One request per idempotency key at a time; a repeat finds the first one's order. Then the open-hold limit.
   await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${IDEMPOTENCY_LOCK}::int, hashtext(${d.idempotencyKey}))`;
   if (await tx.order.findUnique({ where: { idempotencyKey: d.idempotencyKey }, select: { id: true } })) return { replay: true };
+  const key = limiterKey(ip);
+  const ipKey = key === "unknown" ? null : key;
+  await checkOpenHolds(tx, ipKey, d.email, now);
 
   // 1. Product share locks, ascending, through the lines; then read product and size state.
   const { codes, qty } = mergeLines(d.lines);
@@ -416,6 +448,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       idempotencyKey: d.idempotencyKey,
       requestHash: hashes.request,
       accessTokenHash: hashes.token,
+      placedIpKey: ipKey,
     },
   });
 

@@ -11,6 +11,7 @@ import {
   type OrderEmailPayload,
   type OrderEmailTemplate,
 } from "@/modules/checkout/order-email";
+import { SIGN_IN_ALERT_TEMPLATE, type SignInAlertPayload } from "./account-email";
 
 /**
  * The order emails (Phase 5 spec, decision 8): the confirmation, the owner's new-order (or "needs a look") notice,
@@ -104,14 +105,15 @@ function itemsText(p: OrderEmailPayload): string {
 
 type Block = { heading?: string; lines: string[] } | "items";
 
-/** One layout for both emails: a title, then blocks (paragraphs, labelled blocks, the items table), written to HTML and text. */
-function layout(title: string, p: OrderEmailPayload, blocks: Block[]): { html: string; text: string } {
+/** One layout for every email: a title, then blocks (paragraphs, labelled blocks, the items table), written to HTML and text. */
+function layout(title: string, p: OrderEmailPayload | null, blocks: Block[]): { html: string; text: string } {
   const para = "margin:0 0 12px 0;";
   const heading = "margin:20px 0 6px 0;font-size:16px;";
   const parts: string[] = [];
   const texts: string[] = [title, ""];
   for (const b of blocks) {
     if (b === "items") {
+      if (!p) continue;
       parts.push(`<h2 style="${heading}">Items</h2>`, itemsHtml(p));
       texts.push("Items", itemsText(p), "");
       continue;
@@ -267,4 +269,60 @@ export const isOrderEmailTemplate = (t: string): t is OrderEmailTemplate => Obje
 export function renderEmail(template: OrderEmailTemplate, payload: OrderEmailPayload): RenderedEmail {
   if (!isOrderEmailTemplate(template)) throw new Error(`Unknown email template: ${String(template).slice(0, 40)}`);
   return RENDER[template](payload);
+}
+
+// ── The shop's security email ──
+
+const isAlert = (p: unknown): p is SignInAlertPayload => {
+  const a = p as Partial<SignInAlertPayload> | null;
+  return (
+    !!a &&
+    typeof a.role === "string" &&
+    typeof a.account === "string" &&
+    Number.isInteger(a.failures) &&
+    Number.isInteger(a.minutes) &&
+    typeof a.at === "string"
+  );
+};
+
+function signInAlert(a: SignInAlertPayload): RenderedEmail {
+  const title = `Several failed sign-ins for the ${a.role} account ${a.account}`;
+  const at = new Date(a.at);
+  const when = Number.isNaN(at.getTime())
+    ? ""
+    : ` The last one was at ${new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: "Asia/Singapore",
+      })
+        .format(at)
+        .replace(" at ", ", ")} (Singapore time).`;
+  const { html, text } = layout(title, null, [
+    {
+      lines: [
+        `Someone typed ${a.failures} wrong passwords or codes in ${a.minutes} minutes for the ${a.role} account ${a.account}.${when}`,
+        `Sign-in for this account is paused until ${a.minutes} minutes after the last failed try. Other accounts aren't affected.`,
+        "If it was someone on your team who forgot their password, send them a reset link from Users & roles. If it wasn't, someone may be guessing the password: send a reset link anyway, and for a Staff account tick Require it under two-factor. The audit log lists each block as auth.login_blocked.",
+        "We send this at most once an hour for each account.",
+      ],
+    },
+  ]);
+  return { subject: title, html, text };
+}
+
+/** Every template the outbox can send: the order emails and the security email. */
+export const isEmailTemplate = (t: string): boolean => isOrderEmailTemplate(t) || t === SIGN_IN_ALERT_TEMPLATE;
+
+/** Renders an outbox row: an order email from its order payload, or the security email from its alert payload. Throws for anything else. */
+export function renderOutboxEmail(template: string, payload: unknown): RenderedEmail {
+  if (template === SIGN_IN_ALERT_TEMPLATE) {
+    if (!isAlert(payload)) throw new Error("Unreadable sign-in alert payload");
+    return signInAlert(payload);
+  }
+  if (!isOrderEmailTemplate(template)) throw new Error(`Unknown email template: ${String(template).slice(0, 40)}`);
+  return renderEmail(template, payload as OrderEmailPayload);
 }

@@ -605,6 +605,8 @@ model Order {
   requestHash           String?
   /// SHA-256 (hex) of the random token in the customer's order link. The token itself is never stored. Unique so a link resolves by one indexed lookup.
   accessTokenHash       String?              @unique
+  /// The placing visitor's rate-limit key (IPv4 address, or IPv6 /64), so one visitor can't hold more than two unpaid orders at once (security review M1). Cleared by Anonymise.
+  placedIpKey           String?
   items                 OrderItem[]
   reservations          StockReservation[]
   reservedSpecimens     Specimen[]           @relation("SpecimenReservations")
@@ -617,6 +619,7 @@ model Order {
   @@index([paymentStatus, fulfilmentStatus, scheduledDate])
   @@index([customerId])
   @@index([createdAt(sort: Desc)])
+  @@index([status, reservationExpiresAt])
 }
 
 /// Immutable snapshot taken at checkout.

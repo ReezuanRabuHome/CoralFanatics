@@ -31,7 +31,16 @@ describe("the anonymise field list", () => {
     expect([...changed, ...KEPT_ORDER_FIELDS].sort()).toEqual(Object.values(Prisma.OrderScalarFieldEnum).sort());
     for (const money of ["subtotalCents", "deliveryFeeCents", "discountCents", "gstCents", "totalCents", "number", "status", "paymentStatus"])
       expect(KEPT_ORDER_FIELDS as readonly string[]).toContain(money);
-    for (const personal of ["contactEmail", "contactName", "contactPhone", "deliveryStreet", "deliveryPostalCode", "customerNote", "accessTokenHash"])
+    for (const personal of [
+      "contactEmail",
+      "contactName",
+      "contactPhone",
+      "deliveryStreet",
+      "deliveryPostalCode",
+      "customerNote",
+      "accessTokenHash",
+      "placedIpKey",
+    ])
       expect(changed).toContain(personal);
     expect(orderChanges("c1")).toMatchObject({ contactName: ANONYMISED_NAME, contactEmail: anonymisedEmail("c1") });
   });

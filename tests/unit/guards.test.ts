@@ -8,14 +8,32 @@ const walk = (dir: string): string[] =>
   existsSync(dir) ? readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)])) : [];
 
 describe("guards", () => {
-  test("every signed-in admin page calls requirePermission", () => {
-    const pages = walk("src/app/admin/(app)").filter((f) => f.endsWith("page.tsx"));
-    expect(pages.length).toBeGreaterThan(4);
-    for (const page of pages) expect(readFileSync(page, "utf8"), page).toMatch(/await requirePermission\(/);
+  const PAGE = /(^|\/)page\.(tsx|ts|jsx|js|mdx)$/;
+  /** Admin pages for people who aren't signed in yet. Each must stay free of admin data; any other admin page needs a permission. */
+  const SIGNED_OUT_PAGES: Record<string, string> = {
+    "src/app/admin/(auth)/sign-in/page.tsx": "The sign-in form.",
+    "src/app/admin/(auth)/two-factor/page.tsx": "The second step of sign-in: Better Auth's signed two-factor cookie is the credential.",
+    "src/app/admin/(auth)/two-factor/setup/page.tsx": "Two-factor setup: Better Auth's own endpoint checks the session and the password.",
+    "src/app/admin/(auth)/invite/[token]/page.tsx": "Accepting an invite: the one-time token in the address is the credential.",
+    "src/app/admin/(auth)/reset/[token]/page.tsx": "A password reset link: the one-time token in the address is the credential.",
+  };
+  const adminPages = walk("src/app/admin").filter((f) => PAGE.test(f));
+
+  test("every admin page calls requirePermission, wherever it is, unless it is a listed signed-out page", () => {
+    expect(adminPages.length).toBeGreaterThan(10);
+    for (const page of adminPages) {
+      if (SIGNED_OUT_PAGES[page]) continue;
+      expect(readFileSync(page, "utf8"), `${page} has no requirePermission and isn't a listed signed-out page`).toMatch(/await requirePermission\(/);
+    }
+    // No stale entries: every listed page exists, and nothing outside (auth) is listed.
+    for (const page of Object.keys(SIGNED_OUT_PAGES)) {
+      expect(adminPages, page).toContain(page);
+      expect(page.startsWith("src/app/admin/(auth)/"), page).toBe(true);
+    }
   });
 
   test("signed-in admin pages are server components (a client page can't check permissions)", () => {
-    for (const page of walk("src/app/admin/(app)").filter((f) => f.endsWith("page.tsx"))) {
+    for (const page of adminPages.filter((p) => !SIGNED_OUT_PAGES[p])) {
       expect(readFileSync(page, "utf8").trimStart().startsWith('"use client"'), page).toBe(false);
     }
   });
@@ -28,13 +46,19 @@ describe("guards", () => {
     // Shop photos: serves a photo only while its coral or product passes the shop's own visibility rule.
     "src/app/media/[...key]/route.ts": {
       reason: "Shop photos of corals and products shoppers can see; drafts and hidden items are 404.",
-      mustUse: [/from "@\/modules\/storefront\/visibility"/, /specimen: visibleSpecimenWhere/, /product: visibleProductWhere/, /isSafeKey\(key\)/],
+      mustUse: [
+        /from "@\/modules\/storefront\/visibility"/,
+        /specimen: visibleSpecimenWhere/,
+        /product: visibleProductWhere/,
+        /isSafeKey\(key\)/,
+        /if \(req\.url\.includes\("\?"\)\) return notFound\(\);/,
+      ],
     },
     // The shop's bag drawer: reads the same visibility rules as the shop pages, takes no price from the request, and is rate limited per visitor.
     "src/app/api/bag/resolve/route.ts": {
       reason: "The public bag drawer: lines in, server-read titles, prices and stock out; limited to 60 requests a minute per visitor.",
       mustUse: [
-        /await limitRequest\(`bag:\$\{clientIp\(req\.headers\)\}`, 60, 60_000\)/,
+        /await limitRequest\(`bag:\$\{limiterKey\(clientIp\(req\.headers\)\)\}`, 60, 60_000\)/,
         /resolveBag\(parseBagLines\(lines\), \{ heldOrderId: held\?\.id \?\? null \}\)/,
         /const held = await orderFromAccessCookie\(cookieValue\(req\.headers, ORDER_COOKIE\)\)/,
         /MAX_BAG_LINES/,
@@ -73,7 +97,7 @@ describe("guards", () => {
     "src/app/api/orders/[number]/status/route.ts": {
       reason: "The return page's order status poll: only with the order's own cookie (else 404), status words and hold end only, 60 a minute per visitor.",
       mustUse: [
-        /await limitRequest\(`order-status:\$\{clientIp\(req\.headers\)\}`, 60, 60_000\)/,
+        /await limitRequest\(`order-status:\$\{limiterKey\(clientIp\(req\.headers\)\)\}`, 60, 60_000\)/,
         /orderStatus\(req\.cookies\.get\(ORDER_COOKIE\)\?\.value, number,/,
         /if \(!r\) return new Response\(null, \{ status: 404, headers: NO_STORE \}\)/,
         /NextResponse\.json\(\{ status: r\.status, holdEndsAt: r\.holdEndsAt \}/,
@@ -91,7 +115,7 @@ describe("guards", () => {
       mustUse: [/return healthResponse\(req\)/, /export const dynamic = "force-dynamic"/],
       alsoCheck: {
         "src/modules/system/health.ts": [
-          /await withTimeout\(limit\(`health:\$\{ip\}`, 60, 60_000\), timeoutMs\)/,
+          /await withTimeout\(limit\(`health:\$\{limiterKey\(ip\)\}`, 60, 60_000\), timeoutMs\)/,
           /const ip = clientIp\(req\.headers\)/,
           /const \{ db = prisma, limit = limitRequest, timeoutMs = HEALTH_TIMEOUT_MS \} = deps/,
           /if \(!allowed\) return new Response\(null, \{ status: 429, headers: NO_STORE \}\)/,
@@ -103,10 +127,32 @@ describe("guards", () => {
     },
   };
 
-  test("every route outside Better Auth's own uses apiActor (signed in and two-factor set up), or is on the public list", () => {
-    const routes = walk("src/app").filter((f) => f.endsWith("route.ts") && !f.startsWith(join("src/app/api/auth")));
+  /**
+   * Signed-in routes whose permission check is in the service they call (with the actor), not an isActorAllowed in the
+   * route itself. The check must be where it says.
+   */
+  const SERVICE_CHECKED_ROUTES: Record<string, Record<string, RegExp[]>> = {
+    "src/app/api/uploads/route.ts": {
+      "src/modules/media/uploads.ts": [/export function createUploadSlot\(actor: Actor, input: unknown\)[^]*?await requireCan\(actor, "catalog\.edit", /],
+    },
+    "src/app/api/uploads/[token]/route.ts": {
+      "src/modules/media/uploads.ts": [
+        /async function waitingSlot\(actor: Actor, token: string, contentType: string\) \{\n\s+await requireCan\(actor, "catalog\.edit", /,
+        /export function checkUploadSlot\(actor: Actor[^]*?waitingSlot\(actor, token, contentType\)/,
+        /export function receiveUpload\([^]*?const slot = await waitingSlot\(actor, token, contentType\);/,
+      ],
+    },
+  };
+  /** Better Auth's own handler: its endpoints are locked down in auth.ts (deny by default). */
+  const BETTER_AUTH_ROUTE = "src/app/api/auth/[...all]/route.ts";
+  const routes = walk("src/app").filter((f) => /(^|\/)route\.(ts|tsx|js|mjs|jsx)$/.test(f));
+
+  test("every route outside Better Auth's own uses apiActor and checks a permission, or is on the public list", () => {
     expect(routes.length).toBeGreaterThan(5);
+    expect(routes).toContain(BETTER_AUTH_ROUTE);
+    expect(readFileSync("src/modules/auth/auth.ts", "utf8")).toMatch(/if \(!OPEN_PATHS\.has\(ctx\.path \?\? ""\)\) throw refuse\("NOT_FOUND"/);
     for (const r of routes) {
+      if (r === BETTER_AUTH_ROUTE) continue;
       const src = readFileSync(r, "utf8");
       const open = PUBLIC_ROUTES[r];
       if (open) {
@@ -118,9 +164,18 @@ describe("guards", () => {
       }
       expect(src, `${r} has no apiActor check and isn't on the public list`).toMatch(/await apiActor\(/);
       expect(src, r).not.toMatch(/getActor\(/);
+      const checked = SERVICE_CHECKED_ROUTES[r];
+      if (!checked) {
+        expect(src, `${r} must check a permission: if (!actor || !(await isActorAllowed(actor, "...")))`).toMatch(
+          /if \(!actor \|\| !\(await isActorAllowed\(actor, "[a-zA-Z]+\.[a-zA-Z]+"\)\)\) return/,
+        );
+        continue;
+      }
+      for (const [file, uses] of Object.entries(checked))
+        for (const use of uses) expect(readFileSync(file, "utf8"), `${file} (used by ${r}) must use ${use}`).toMatch(use);
     }
-    // No stale entries: every public route listed exists.
-    for (const r of Object.keys(PUBLIC_ROUTES)) expect(routes, r).toContain(r);
+    // No stale entries: every listed route exists.
+    for (const r of [...Object.keys(PUBLIC_ROUTES), ...Object.keys(SERVICE_CHECKED_ROUTES)]) expect(routes, r).toContain(r);
   });
 
   /**
@@ -180,7 +235,14 @@ describe("guards", () => {
     }
   });
 
-  const actionFiles = walk("src/modules").filter((f) => f.endsWith("actions.ts"));
+  /** Every file with a "use server" directive, anywhere under src (security review L2). */
+  const sourceFiles = walk("src").filter((f) => /\.(ts|tsx|js|mjs|jsx)$/.test(f) && !f.startsWith("src/generated/"));
+  const actionFiles = sourceFiles.filter((f) => /(^|\s)["']use server["']/.test(readFileSync(f, "utf8")));
+
+  test('server actions live only in files that start with "use server" (no inline server actions to miss)', () => {
+    expect(actionFiles).toContain("src/app/admin/(auth)/actions.ts");
+    for (const f of actionFiles) expect(readFileSync(f, "utf8").startsWith('"use server";'), `${f} has an inline "use server"`).toBe(true);
+  });
 
   /**
    * Server actions anyone may call, by `file#name`. Each has the reason it is safe, and what makes it safe must be in
@@ -192,7 +254,7 @@ describe("guards", () => {
       reason: "Guest checkout places an order without an account; limited to 10 attempts a minute per visitor, prices and stock read on the server.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`checkout:\$\{ip\}`, 10, 60_000\)\)\.ok\)\s+return/,
+        /if \(!\(await limitRequest\(`checkout:\$\{limiterKey\(ip\)\}`, 10, 60_000\)\)\.ok\)\s+return/,
         /placeOrder\(input, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
         /httpOnly: true/,
       ],
@@ -203,6 +265,9 @@ describe("guards", () => {
           /"status" = 'AVAILABLE'/,
           /"onHand" - "reserved" >= \$\{s\.qty\}/,
           /parse\(inputSchema, input\)/,
+          // Security review M1: two open holds per visitor and per email, ten unique pieces per order.
+          /await checkOpenHolds\(tx, ipKey, d\.email, now\);/,
+          /if \(mergeLines\(d\.lines\)\.codes\.length > MAX_UNIQUE_PER_ORDER\) refuse\(TOO_MANY_UNIQUE\);/,
         ],
       },
     },
@@ -211,7 +276,7 @@ describe("guards", () => {
       reason: "Order lookup by number and email for guests; limited to 10 lookups in 15 minutes per visitor, the same answer for any miss.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`lookup:\$\{ip\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
+        /if \(!\(await limitRequest\(`lookup:\$\{limiterKey\(ip\)\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
         /return lookupOrder\(input\)/,
       ],
       alsoCheck: { "src/modules/checkout/lookup.ts": [/timingSafeEqual\(sha256\(email\)/, /return \{ ok: false, error: NOT_FOUND, code: "NOT_FOUND" \}/] },
@@ -221,16 +286,39 @@ describe("guards", () => {
       reason: "Try again opens a new HitPay request for the shopper's own held order; needs its cf_order cookie, 5 a minute per visitor.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`retry:\$\{ip\}`, 5, 60_000\)\)\.ok\)\s+return/,
+        /if \(!\(await limitRequest\(`retry:\$\{limiterKey\(ip\)\}`, 5, 60_000\)\)\.ok\)\s+return/,
         /retryPayment\(String\(number \?\? ""\), \(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
       ],
+    },
+    // Accepting an invite and setting a password from a reset link: the person isn't signed in yet. The one-time token is
+    // the credential: 256 bits, stored as its SHA-256, expiring, claimed once inside the transaction.
+    "src/app/admin/(auth)/actions.ts#acceptInviteAction": {
+      reason: "Accepting an invite before any account exists: the one-time, expiring, hashed invite token is the only credential.",
+      mustUse: [/await acceptInvite\(\{ token: String\(input\.token\), name: String\(input\.name\), password: String\(input\.password\) \}\)/],
+      alsoCheck: {
+        "src/modules/users/tokens.ts": [
+          /findUnique\(\{ where: \{ tokenHash: hashToken\(token\) \} \}\)/,
+          /if \(row\.usedAt\) throw new TokenError/,
+          /if \(row\.expiresAt\.getTime\(\) <= Date\.now\(\)\) throw new TokenError/,
+          /const claimed = await tx\.userToken\.updateMany\(\{ where: \{ id: row\.id, usedAt: null, revokedAt: null \}/,
+        ],
+      },
+    },
+    "src/app/admin/(auth)/actions.ts#resetPasswordAction": {
+      reason: "Setting a new password from a reset link while signed out: the one-time, expiring, hashed reset token is the only credential.",
+      mustUse: [/await consumeResetLink\(\{ token: String\(input\.token\), password: String\(input\.password\) \}\)/],
+      alsoCheck: {
+        "src/modules/users/tokens.ts": [
+          /export async function consumeResetLink\([^]*?const claimed = await tx\.userToken\.updateMany\(\{ where: \{ id: row\.id, usedAt: null, revokedAt: null \}/,
+        ],
+      },
     },
     // Cancel from the hold panel: only the shopper's own unpaid order, through its cookie.
     "src/modules/checkout/actions.ts#cancelOrderAction": {
       reason: "The shopper cancels their own unpaid order from the hold panel; needs its cf_order cookie, 20 a minute per visitor.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`cancel:\$\{ip\}`, 20, 60_000\)\)\.ok\)\s+return/,
+        /if \(!\(await limitRequest\(`cancel:\$\{limiterKey\(ip\)\}`, 20, 60_000\)\)\.ok\)\s+return/,
         /cancelOrder\(String\(number \?\? ""\), \(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value\)/,
       ],
     },

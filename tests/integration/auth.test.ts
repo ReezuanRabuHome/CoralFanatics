@@ -24,11 +24,22 @@ describe("sign-in", () => {
     expect((await signIn("staff@example.test", "wrong-password-123")).status).toBe(401);
   });
 
-  test("disabled user cannot sign in", async () => {
+  test("disabled user cannot sign in; only someone with the right password learns the account is disabled", async () => {
     await createUser({ email: "gone@example.test", status: "DISABLED" });
     const r = await signIn("gone@example.test");
     expect(r.status).toBe(403);
     expect(r.json?.message).toBe("This account is disabled.");
+    expect(await db.session.count()).toBe(0);
+    // Security review L3: a wrong password gets exactly what a wrong password on an active account, or an unknown
+    // email, gets, and it counts towards the limits like any wrong password.
+    await createUser({ email: "here@example.test" });
+    const disabled = await signIn("gone@example.test", "wrong-password-123", "10.3.0.1");
+    const active = await signIn("here@example.test", "wrong-password-123", "10.3.0.2");
+    const unknown = await signIn("nobody@example.test", "wrong-password-123", "10.3.0.3");
+    expect([disabled.status, disabled.json]).toEqual([active.status, active.json]);
+    expect([unknown.status, unknown.json]).toEqual([active.status, active.json]);
+    expect(active.json).toMatchObject({ code: "INVALID_EMAIL_OR_PASSWORD" });
+    expect(await db.loginFailure.count({ where: { key: "pair:10.3.0.1|gone@example.test" } })).toBe(1);
   });
 
   test("email is case-insensitive and trimmed at sign-in", async () => {

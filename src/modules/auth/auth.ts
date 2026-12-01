@@ -41,6 +41,8 @@ async function pendingTwoFactorUser(ctx: HookCtx) {
 const attempts = new WeakMap<object, Attempt>();
 
 const refuse = (status: "TOO_MANY_REQUESTS" | "FORBIDDEN" | "UNAUTHORIZED" | "NOT_FOUND", message: string) => new APIError(status, { message });
+/** Exactly what Better Auth answers for a wrong password or an unknown email. */
+const WRONG_PASSWORD = () => new APIError("UNAUTHORIZED", { message: "Invalid email or password", code: "INVALID_EMAIL_OR_PASSWORD" });
 
 export const auth = betterAuth({
   appName: "Coral Fanatics",
@@ -91,9 +93,15 @@ export const auth = betterAuth({
       if (started.blocked) throw refuse("TOO_MANY_REQUESTS", "Too many attempts. Try again in 15 minutes.");
 
       if (email && ctx.path === SIGN_IN) {
-        const found = await ctx.context.internalAdapter.findUserByEmail(email);
+        const found = await ctx.context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
         if ((found?.user as SessionUser | undefined)?.status === "DISABLED") {
-          await settleAttempt(started.attempt, "void");
+          // Security review L3: only the right password learns that the account is disabled. A wrong one gets the
+          // answer any wrong password (or unknown email) gets, after the same one password check, and counts as one.
+          const password = (ctx.body as { password?: unknown } | undefined)?.password;
+          const hash = found!.accounts?.find((a) => a.providerId === "credential")?.password;
+          const right = typeof password === "string" && password.length <= 128 && !!hash && (await ctx.context.password.verify({ hash, password }));
+          await settleAttempt(started.attempt, right ? "void" : "failed");
+          if (!right) throw WRONG_PASSWORD();
           throw refuse("FORBIDDEN", "This account is disabled.");
         }
       }

@@ -16,13 +16,18 @@ import { visibleProductWhere, visibleSpecimenWhere } from "@/modules/storefront/
  * the full-size copy. This is intended: the copy is metadata-free like every size, and it is narrower
  * than the size asked for. In practice this is any size above the photo's width, e.g. 2400 for a photo
  * under 2400 px wide. The admin's own route (/api/media) is unchanged.
+ *
+ * Any query string is a 404 before anything is read (security review L6): the CDN caches by the whole address, so
+ * "?n=1", "?n=2"… would each miss the cache and make the server fetch the photo again. The shop's own addresses
+ * (mediaUrl in widths.ts) never carry one.
  */
 const FILE = new RegExp(`^(.+)/(${WIDTHS.join("|")})\\.(webp|jpg)$`);
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
 const notFound = () => new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
 
-export async function GET(_req: Request, { params }: { params: Promise<{ key: string[] }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ key: string[] }> }) {
+  if (req.url.includes("?")) return notFound();
   const key = (await params).key.join("/");
   const m = FILE.exec(key);
   if (!m || !isSafeKey(key)) return notFound();

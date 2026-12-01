@@ -1,4 +1,4 @@
-import { clientIp, limitRequest } from "@/modules/auth/rate-limit";
+import { clientIp, limiterKey, limitRequest } from "@/modules/auth/rate-limit";
 import { ORDER_COOKIE, orderFromAccessCookie } from "@/modules/checkout/service";
 import { resolveBag } from "@/modules/storefront/bag";
 import { MAX_BAG_LINES, parseBagLines } from "@/modules/storefront/bag-lines";
@@ -33,7 +33,7 @@ async function readText(req: Request, max: number): Promise<string | null> {
 }
 
 export async function POST(req: Request) {
-  const limit = await limitRequest(`bag:${clientIp(req.headers)}`, 60, 60_000);
+  const limit = await limitRequest(`bag:${limiterKey(clientIp(req.headers))}`, 60, 60_000);
   if (!limit.ok) return json({ error: "Too many requests. Try again shortly." }, 429, { "retry-after": String(limit.retryAfterSeconds) });
 
   // 50 lines are about 5 KB. The body is read as it arrives and dropped once it passes the limit, whether or

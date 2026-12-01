@@ -1,16 +1,16 @@
 /**
  * The background worker (Phase 5 spec, decisions 7 and 8): every WORKER_INTERVAL_SECONDS it releases expired holds,
- * sends the queued emails and prunes old junk webhook rows. One bad run is logged and the loop carries on.
+ * sends the queued emails and prunes old junk webhook rows and sign-in attempts older than 30 days. One bad run is logged and the loop carries on.
  * SIGTERM and SIGINT finish the current run, disconnect from the database and exit.
  *   npm run worker
  */
 import { prisma } from "@/lib/db";
 import { env } from "@/env";
-import { transportFromEnv } from "@/modules/email/transport";
+import { logTransportWarning, transportFromEnv } from "@/modules/email/transport";
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { WORKER_RUN_LOCK, withWorkerLock } from "@/modules/worker/lock";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { pruneBadSignatureEvents } from "@/modules/worker/prune";
+import { pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
 
 const name = (e: unknown) => (e instanceof Error ? e.name : "unknown error");
 
@@ -44,6 +44,12 @@ async function steps(transport: ReturnType<typeof transportFromEnv>, clock: () =
   } catch (e) {
     console.error(`[worker] pruning failed: ${name(e)}`);
   }
+  try {
+    const n = await pruneLoginFailures(clock());
+    if (n) parts.push(`pruned ${n} old sign-in attempts`);
+  } catch (e) {
+    console.error(`[worker] pruning sign-in attempts failed: ${name(e)}`);
+  }
   console.info(`[worker] run done: ${parts.join("; ") || "nothing to report"}`);
 }
 
@@ -62,6 +68,8 @@ async function main() {
   process.on("SIGINT", () => stop("SIGINT"));
 
   console.info(`[worker] started: every ${env.WORKER_INTERVAL_SECONDS}s, email transport ${env.EMAIL_TRANSPORT}`);
+  const warning = logTransportWarning(env.NODE_ENV, env.EMAIL_TRANSPORT);
+  if (warning) console.warn(warning);
   while (!stopping) {
     await runOnce(transport).catch((e) => console.error(`[worker] run failed: ${name(e)}`));
     if (stopping) break;

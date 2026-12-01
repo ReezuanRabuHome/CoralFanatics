@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { store } from "@/config/placeholders";
 import type { OrderEmailPayload } from "@/modules/checkout/order-email";
-import { renderEmail } from "@/modules/email/templates";
-import { isValidRecipient, logTransport, resendTransport } from "@/modules/email/transport";
+import { isEmailTemplate, renderEmail, renderOutboxEmail } from "@/modules/email/templates";
+import { isValidRecipient, logTransport, logTransportWarning, resendTransport } from "@/modules/email/transport";
 
 const payload = (over: Partial<OrderEmailPayload> = {}): OrderEmailPayload => ({
   number: "CF-10043",
@@ -280,5 +280,46 @@ describe("transports", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+/** Deliverable 9 §3's lockout notification (security review M2): to the Owners, about one admin account. */
+describe("the failed sign-ins email", () => {
+  const alert = { role: "Staff", account: "s***@example.com", failures: 10, minutes: 15, at: "2026-12-01T06:30:00.000Z" };
+
+  test("names the role and the masked account, says what happened and what to do, in plain words", () => {
+    expect(isEmailTemplate("sign-in-alert")).toBe(true);
+    const m = renderOutboxEmail("sign-in-alert", alert);
+    expect(m.subject).toBe("Several failed sign-ins for the Staff account s***@example.com");
+    expect(m.text).toContain("10 wrong passwords or codes in 15 minutes");
+    expect(m.text).toContain("1 Dec 2026, 2:30 pm (Singapore time)");
+    expect(m.text).toContain("Sign-in for this account is paused until 15 minutes after the last failed try.");
+    expect(m.html).toContain("s***@example.com");
+    expect(m.html).not.toMatch(/<a |<img |https?:/);
+  });
+
+  test("escapes what it shows and refuses a payload that isn't an alert", () => {
+    const m = renderOutboxEmail("sign-in-alert", { ...alert, role: "<b>Staff</b>" });
+    expect(m.html).not.toContain("<b>Staff</b>");
+    expect(() => renderOutboxEmail("sign-in-alert", { role: "Staff" })).toThrow(/payload/i);
+    expect(() => renderOutboxEmail("nope", alert)).toThrow(/template/i);
+  });
+
+  test("order templates still render through the outbox entry point", () => {
+    expect(renderOutboxEmail("order-new-owner", payload()).subject).toBe("New order CF-10043");
+    expect(isEmailTemplate("order-new-owner")).toBe(true);
+    expect(isEmailTemplate("nope")).toBe(false);
+  });
+});
+
+/** Final review: a production worker that would only write emails to files says so once, at start-up. */
+describe("the production start-up line for EMAIL_TRANSPORT=log", () => {
+  test("only in production, only for log, and with no setting values in it", () => {
+    expect(logTransportWarning("production", "log")).toBe(
+      "[worker] EMAIL_TRANSPORT is log in production: emails are written to .emails/ files, not sent. Set EMAIL_TRANSPORT=resend and RESEND_API_KEY to send them.",
+    );
+    expect(logTransportWarning("production", "resend")).toBeNull();
+    expect(logTransportWarning("development", "log")).toBeNull();
+    expect(logTransportWarning(undefined, "log")).toBeNull();
   });
 });
