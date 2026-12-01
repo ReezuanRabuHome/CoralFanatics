@@ -86,3 +86,21 @@ export const termsVersion = (text: string): string => createHash("sha256").updat
 
 // The contact formats live in ./contact (no Node imports) so the checkout page can use the same rules.
 export { isPostalCode, normalisePhone } from "./contact";
+
+/**
+ * Whether the `cf_order` cookie is Secure: always when the shop's address (BETTER_AUTH_URL) is https, and in any
+ * production build whose address isn't this machine (localhost, 127.0.0.1, ::1). Only a production build run locally
+ * over plain http (the journeys, CI) goes without it: Safari's engine (WebKit) won't store a Secure cookie on
+ * http://localhost, while Chromium will. Better Auth decides its own cookies from the same address.
+ */
+export function orderCookieSecure(siteUrl: string, nodeEnv: string | undefined): boolean {
+  let url: URL;
+  try {
+    url = new URL(siteUrl);
+  } catch {
+    return true;
+  }
+  if (url.protocol === "https:") return true;
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  return nodeEnv === "production" && !local;
+}

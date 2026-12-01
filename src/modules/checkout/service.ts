@@ -5,6 +5,7 @@ import { policies } from "@/config/placeholders";
 import { env } from "@/env";
 import { Prisma, type ActorType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { paymentPageEndsAt } from "@/lib/hold";
 import { createPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
 import { parse, Refusal, refuse } from "@/modules/shared/service";
 import { MAX_BAG_LINES, MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
@@ -54,7 +55,7 @@ export const TERMS_REQUIRED = "Please accept the livestock terms to continue.";
 const COLLECTION_ONLY = "Some items can only be collected in store.";
 export const CHECKOUT_ENDED = "This checkout has ended. Please check your bag and try again.";
 export const ALREADY_PAID = "This order has already been paid.";
-const STILL_STARTING = "We're still starting the payment for this order. Please try again in a moment.";
+export const STILL_STARTING = "We're still starting the payment for this order. Please try again in a moment.";
 const NO_LONGER = "is no longer available.";
 
 // ── Input ──
@@ -614,6 +615,8 @@ async function startPayment(
   origin: string,
 ): Promise<PlaceOrderResult> {
   const { orderId, number, totalCents } = placed;
+  // HitPay's page closes a little before the hold ends, so a payment can't start in the hold's last moments.
+  const pageEndsAt = paymentPageEndsAt(holdEndsAt, env.HOLD_MINUTES * 60);
   let payment: { id: string; url: string };
   try {
     payment = await createPaymentRequest({
@@ -622,7 +625,7 @@ async function startPayment(
       name: d.name,
       orderNumber: number,
       redirectUrl: `${origin.replace(/\/+$/, "")}/checkout/return?order=${encodeURIComponent(number)}`,
-      expiresAt: holdEndsAt,
+      expiresAt: pageEndsAt,
     });
   } catch (e) {
     logFailure(number, "the payment could not start", e);
@@ -651,7 +654,7 @@ async function startPayment(
           currency: "SGD",
           status: moved.count ? "PENDING" : "EXPIRED",
           checkoutUrl: payment.url,
-          expiresAt: holdEndsAt,
+          expiresAt: pageEndsAt,
         },
       });
       return moved.count === 1;
@@ -672,8 +675,9 @@ async function startPayment(
 export type ReleaseActor = { type: ActorType; userId?: string };
 
 /**
- * Ends an unpaid order's hold: its corals go back to AVAILABLE and its stock reservations are released. Shared by
- * placeOrder (payment couldn't start: CANCELLED) and the worker (hold expired: EXPIRED, the default).
+ * Ends an unpaid order's hold: its corals go back to AVAILABLE, its stock reservations are released and its open
+ * payment is closed (EXPIRED). Shared by placeOrder (payment couldn't start: CANCELLED), the shopper's cancel
+ * (CANCELLED) and the worker (hold expired: EXPIRED, the default).
  *
  * It acts only while the order is PENDING_PAYMENT and not PAID, decided on the locked order row, so against the
  * payment webhook exactly one of "paid" and "released" wins. A second call is a no-op ({ released: false }).
@@ -693,9 +697,12 @@ export async function releaseOrder(
       const [o] = await tx.$queryRaw<{ id: string; status: string; paymentStatus: string }[]>`
         SELECT id, "status"::text AS status, "paymentStatus"::text AS "paymentStatus" FROM "Order" WHERE number = ${orderNumber} FOR UPDATE`;
       if (!o || o.status !== "PENDING_PAYMENT" || o.paymentStatus === "PAID") return { released: false };
+      // The payment window closes with the hold: EXPIRED always on an expired order, and on a cancelled one whose
+      // payment had started (PENDING). A cancelled order that never reached HitPay keeps UNPAID.
+      const closePayment = to === "EXPIRED" || o.paymentStatus === "PENDING";
       const ended = await tx.order.updateMany({
         where: { id: o.id, status: "PENDING_PAYMENT", paymentStatus: { not: "PAID" } },
-        data: { status: to, ...(to === "EXPIRED" ? { paymentStatus: "EXPIRED" as const } : {}) },
+        data: { status: to, ...(closePayment ? { paymentStatus: "EXPIRED" as const } : {}) },
       });
       if (ended.count !== 1) return { released: false };
 
@@ -732,17 +739,17 @@ export async function releaseOrder(
           });
       }
 
-      // 4. History; a payment left open ends with the hold.
+      // 4. History; a payment left open ends with the hold, expired or cancelled (the schema has no CANCELLED payment
+      //    state: EXPIRED means "can no longer be paid"). A late "completed" webhook still finds the order through
+      //    the Payment row's request id and takes the late-payment path.
       await tx.orderStatusHistory.create({
         data: { orderId: o.id, field: "ORDER", fromValue: "PENDING_PAYMENT", toValue: to, actorType: actor.type, userId, note: reason },
       });
-      if (to === "EXPIRED") {
-        if (o.paymentStatus !== "EXPIRED")
-          await tx.orderStatusHistory.create({
-            data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "EXPIRED", actorType: actor.type, userId, note: reason },
-          });
-        await tx.payment.updateMany({ where: { orderId: o.id, status: { in: ["CREATED", "PENDING"] } }, data: { status: "EXPIRED" } });
-      }
+      if (closePayment && o.paymentStatus !== "EXPIRED")
+        await tx.orderStatusHistory.create({
+          data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "EXPIRED", actorType: actor.type, userId, note: reason },
+        });
+      await tx.payment.updateMany({ where: { orderId: o.id, status: { in: ["CREATED", "PENDING"] } }, data: { status: "EXPIRED" } });
       return { released: true };
     }, TX),
   );
@@ -750,7 +757,7 @@ export async function releaseOrder(
 
 // ── The order cookie ──
 
-/** `cf_order` = `<order number>.<token>`: HttpOnly, SameSite=Lax, Secure in production, Path=/, 7 days. */
+/** `cf_order` = `<order number>.<token>`: HttpOnly, SameSite=Lax, Secure as `orderCookieSecure` decides (https, or production off this machine), Path=/, 7 days. */
 export const ORDER_COOKIE = "cf_order";
 export const ORDER_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
 

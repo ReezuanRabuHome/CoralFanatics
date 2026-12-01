@@ -3,7 +3,13 @@ import { store } from "@/config/placeholders";
 import { env } from "@/env";
 import type { OrderStatus, PaymentStatus, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { ORDER_CONFIRMATION_TEMPLATE, ORDER_NEW_OWNER_TEMPLATE, orderEmailPayload } from "@/modules/checkout/order-email";
+import {
+  ORDER_CONFIRMATION_TEMPLATE,
+  ORDER_NEW_OWNER_TEMPLATE,
+  ORDER_PAID_LATE_TEMPLATE,
+  orderEmailPayload,
+  type OrderEmailPayload,
+} from "@/modules/checkout/order-email";
 import { ascending, withDeadlockRetry } from "@/modules/checkout/service";
 import { fromHitPayAmount } from "./money";
 import { verifySignature } from "./signature";
@@ -271,11 +277,66 @@ function withReason(o: LockedOrder, reason: string): string {
   return o.reviewReason;
 }
 
-async function flag(tx: Tx, o: LockedOrder, reason: string): Promise<void> {
+/** Flags the order for the owner, and queues the owner's "needs a look" email (once per order and reason). */
+async function flag(tx: Tx, o: LockedOrder, reason: string, e: HitPayEvent, now: Date): Promise<void> {
   await tx.order.update({ where: { id: o.id }, data: { needsReview: true, reviewReason: withReason(o, reason) } });
   await tx.auditLog.create({
     data: { actorType: "WEBHOOK", action: "order.review_flagged", entityType: "order", entityId: o.id, after: { number: o.number, reason } },
   });
+  await tellOwner(tx, o, reason, e, now);
+}
+
+/** What this event's payment took, in cents: the payment's own amount when the event carries one, else the request's. Null when unreadable. */
+function paidCentsOf(e: HitPayEvent): number | null {
+  const hasPayment = e.paymentId !== null || e.paymentAmount !== null || e.paymentCurrency !== null;
+  const amount = hasPayment ? e.paymentAmount : e.amount;
+  try {
+    return amount === null ? null : fromHitPayAmount(amount);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an email of this template for this order (and, for the owner, this review reason) is already queued. */
+async function alreadyQueued(tx: Tx, template: string, number: string, reviewFor: string | null): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "EmailOutbox"
+    WHERE template = ${template} AND payload->>'number' = ${number}
+      AND (${reviewFor}::text IS NULL OR payload->>'reviewFor' = ${reviewFor}::text)
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
+/**
+ * Queues the owner's email saying the order needs a look (the "New order" email with its "Needs a look" block), at
+ * most once per order and reason: the order row is locked, so two events for one order can't both queue it. Money
+ * that has to go back (paid twice, too late, the wrong amount, a closed order) never waits for someone to open the
+ * database. Sent by the worker, in the same transaction as the flag.
+ */
+async function tellOwner(tx: Tx, o: LockedOrder, reason: string, e: HitPayEvent, now: Date): Promise<void> {
+  if (await alreadyQueued(tx, ORDER_NEW_OWNER_TEMPLATE, o.number, reason)) return;
+  const payload = await emailPayload(tx, o.id, now);
+  await tx.emailOutbox.create({
+    data: { to: store.email, template: ORDER_NEW_OWNER_TEMPLATE, payload: { ...payload, reviewFor: reason, paidCents: paidCentsOf(e) } },
+  });
+}
+
+/** The order as the emails show it, read inside this transaction (lines: corals first by code, then sizes by name). */
+async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<OrderEmailPayload> {
+  const full = await tx.order.findUniqueOrThrow({
+    where: { id: orderId },
+    include: {
+      items: { select: { productName: true, specimenCode: true, variantName: true, quantity: true, unitPriceCents: true, lineTotalCents: true } },
+    },
+  });
+  full.items.sort(
+    (a, b) =>
+      Number(!a.specimenCode) - Number(!b.specimenCode) ||
+      ascending(a.specimenCode ?? "", b.specimenCode ?? "") ||
+      ascending(a.productName, b.productName) ||
+      ascending(a.variantName ?? "", b.variantName ?? ""),
+  );
+  return orderEmailPayload(full, now);
 }
 
 /** Records HitPay's payment on our Payment row (once: a COMPLETED row is left as it is). */
@@ -306,11 +367,11 @@ async function unhandled(tx: Tx, e: HitPayEvent): Promise<Outcome> {
 async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   const { order: o, paymentId, matched } = await findOrder(tx, e);
   if (!o) return { error: "Unknown order", number: e.reference ?? undefined };
+  const now = new Date();
   if (!matched || !paymentId) {
-    await flag(tx, o, REVIEW.mismatch);
+    await flag(tx, o, REVIEW.mismatch, e, now);
     return { error: "Order and payment request don't match", paymentId, number: o.number, review: REVIEW.mismatch };
   }
-  const now = new Date();
   const base = { paymentId, number: o.number };
 
   if (o.paymentStatus === "PAID") {
@@ -321,7 +382,7 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
     // A second charge: on another payment request for this order (a retry after a failure, say), or on the same
     // request under a new payment id. Money to give back.
     await recordPayment(tx, paymentId, e, now);
-    await flag(tx, o, REVIEW.paidTwice);
+    await flag(tx, o, REVIEW.paidTwice, e, now);
     return { ...base, note: "already paid; this payment needs a refund", review: REVIEW.paidTwice };
   }
 
@@ -342,7 +403,7 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   const sgd = (c: string | null) => c?.toUpperCase() === "SGD";
   if (cents !== o.totalCents || !sgd(e.currency) || (hasPayment && (paidCents !== o.totalCents || !sgd(e.paymentCurrency)))) {
     await recordPayment(tx, paymentId, e, now);
-    await flag(tx, o, REVIEW.amount);
+    await flag(tx, o, REVIEW.amount, e, now);
     return { ...base, note: "amount mismatch", review: REVIEW.amount };
   }
 
@@ -372,12 +433,20 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
       await tx.auditLog.create({
         data: { actorType: "WEBHOOK", action: "order.paid_late", entityType: "order", entityId: o.id, after: { number: o.number, reason: REVIEW.lateGone } },
       });
+      // The owner is told to refund it, and the shopper that it will be refunded (the confirmation page promises this email).
+      await tellOwner(tx, o, REVIEW.lateGone, e, now);
+      if (!(await alreadyQueued(tx, ORDER_PAID_LATE_TEMPLATE, o.number, null))) {
+        const payload = await emailPayload(tx, o.id, now);
+        await tx.emailOutbox.create({
+          data: { to: payload.customer.email, template: ORDER_PAID_LATE_TEMPLATE, payload: { ...payload, reviewReason: null, paidCents: paidCentsOf(e) } },
+        });
+      }
       return { ...base, note: "late payment, refund needed", review: REVIEW.lateGone };
     }
     default: {
       // CONFIRMED or COMPLETED but not PAID (refunded, say): record the money and let the owner decide.
       await recordPayment(tx, paymentId, e, now);
-      await flag(tx, o, REVIEW.closed);
+      await flag(tx, o, REVIEW.closed, e, now);
       return { ...base, note: "order already closed", review: REVIEW.closed };
     }
   }
@@ -539,25 +608,11 @@ async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent
   });
 
   // The emails, with everything the worker needs to render them.
-  const full = await tx.order.findUniqueOrThrow({
-    where: { id: o.id },
-    include: {
-      items: { select: { productName: true, specimenCode: true, variantName: true, quantity: true, unitPriceCents: true, lineTotalCents: true } },
-    },
-  });
-  // Corals first (by code), then sizes (by product, then size): the same order every time.
-  full.items.sort(
-    (a, b) =>
-      Number(!a.specimenCode) - Number(!b.specimenCode) ||
-      ascending(a.specimenCode ?? "", b.specimenCode ?? "") ||
-      ascending(a.productName, b.productName) ||
-      ascending(a.variantName ?? "", b.variantName ?? ""),
-  );
-  const payload = orderEmailPayload(full, now);
+  const payload = await emailPayload(tx, o.id, now);
   await tx.emailOutbox.createMany({
     data: [
       // The customer's copy never carries the owner's review note.
-      { to: full.contactEmail, template: ORDER_CONFIRMATION_TEMPLATE, payload: { ...payload, reviewReason: null } },
+      { to: payload.customer.email, template: ORDER_CONFIRMATION_TEMPLATE, payload: { ...payload, reviewReason: null } },
       { to: store.email, template: ORDER_NEW_OWNER_TEMPLATE, payload },
     ],
   });

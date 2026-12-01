@@ -3,13 +3,15 @@ import { formatPrice } from "@/lib/money";
 import {
   ORDER_CONFIRMATION_TEMPLATE,
   ORDER_NEW_OWNER_TEMPLATE,
+  ORDER_PAID_LATE_TEMPLATE,
   type OrderEmailAddress,
   type OrderEmailPayload,
   type OrderEmailTemplate,
 } from "@/modules/checkout/order-email";
 
 /**
- * The two order emails (Phase 5 spec, decision 8). Pure: no database, no secrets, no "server-only", so the worker
+ * The order emails (Phase 5 spec, decision 8): the confirmation, the owner's new-order (or "needs a look") notice,
+ * and the customer's note when a payment came too late and will be refunded. Pure: no database, no secrets, no "server-only", so the worker
  * and the tests can render without a server. Plain HTML with inline styles, no images, no links, no tracking, and a
  * text copy. Every customer-supplied string (name, address, note, item titles) goes through `esc` before it reaches
  * the HTML; the text copy is plain text and needs no escaping. Unconfirmed shop details print as they are in
@@ -153,22 +155,51 @@ function confirmation(p: OrderEmailPayload): RenderedEmail {
 
 function ownerNew(p: OrderEmailPayload): RenderedEmail {
   const c = p.customer;
+  const paid =
+    p.paidCents === undefined
+      ? `Paid ${formatPrice(p.totalCents)} on ${paidOn(p.paidAt)}.`
+      : p.paidCents === null
+        ? `A payment came in on ${paidOn(p.paidAt)}, but its amount couldn't be read. Order total ${formatPrice(p.totalCents)}.`
+        : `Paid ${formatPrice(p.paidCents)} on ${paidOn(p.paidAt)}.${p.paidCents === p.totalCents ? "" : ` Order total ${formatPrice(p.totalCents)}.`}`;
   const blocks: Block[] = [
-    { lines: [`Paid ${formatPrice(p.totalCents)} on ${paidOn(p.paidAt)}.`] },
+    { lines: [paid] },
     ...(p.reviewReason ? [{ heading: "Needs a look", lines: [p.reviewReason] }] : []),
     "items",
     { heading: "Customer", lines: [[c.name, c.email, c.phone].filter(Boolean).join("\n")] },
     ...fulfilmentRows(p, "owner").map((r) => ({ heading: r.label, lines: [r.lines.join("\n")] })),
     ...(p.customerNote ? [{ heading: "Customer note", lines: [p.customerNote] }] : []),
   ];
-  const { html, text } = layout(`New order ${p.number}`, p, blocks);
-  return { subject: `New order ${p.number}`, html, text };
+  // A flag raised on an order (paid twice, say) is not a new order: the subject says it needs a look.
+  const title = p.reviewFor ? `Order ${p.number} needs a look` : `New order ${p.number}`;
+  const { html, text } = layout(title, p, blocks);
+  return { subject: title, html, text };
+}
+
+function paidLate(p: OrderEmailPayload): RenderedEmail {
+  const paid = p.paidCents === undefined || p.paidCents === null ? p.totalCents : p.paidCents;
+  const blocks: Block[] = [
+    {
+      lines: [
+        `Hi ${p.customer.name},`,
+        `We received your payment of ${formatPrice(paid)} for order ${p.number} after its hold had ended, and by then some of its items had sold. We'll refund your payment.`,
+      ],
+    },
+    {
+      heading: "Questions",
+      lines: [`Contact us and quote ${p.number}.`, [`Phone: ${store.phone}`, `Email: ${store.email}`].join("\n"), store.name],
+    },
+  ];
+  const title = `We received your payment for ${p.number}`;
+  const { html, text } = layout(title, p, blocks);
+  return { subject: title, html, text };
 }
 
 export function renderEmail(template: OrderEmailTemplate, payload: OrderEmailPayload): RenderedEmail {
   if (template === ORDER_CONFIRMATION_TEMPLATE) return confirmation(payload);
   if (template === ORDER_NEW_OWNER_TEMPLATE) return ownerNew(payload);
+  if (template === ORDER_PAID_LATE_TEMPLATE) return paidLate(payload);
   throw new Error(`Unknown email template: ${String(template).slice(0, 40)}`);
 }
 
-export const isOrderEmailTemplate = (t: string): t is OrderEmailTemplate => t === ORDER_CONFIRMATION_TEMPLATE || t === ORDER_NEW_OWNER_TEMPLATE;
+export const isOrderEmailTemplate = (t: string): t is OrderEmailTemplate =>
+  t === ORDER_CONFIRMATION_TEMPLATE || t === ORDER_NEW_OWNER_TEMPLATE || t === ORDER_PAID_LATE_TEMPLATE;

@@ -20,4 +20,4 @@ export const isPostalCode = (s: string): boolean => /^\d{6}$/.test(s);
  * - ALREADY_PAID, CHECKOUT_ENDED: the order is paid, or its hold has ended.
  * - NO_ORDER: no order cookie for that order on this device. NOT_FOUND: order lookup found nothing.
  */
-export type CheckoutCode = "TOO_MANY" | "STILL_STARTING" | "BAG_CHANGED" | "ALREADY_PAID" | "CHECKOUT_ENDED" | "NO_ORDER" | "NOT_FOUND";
+export type CheckoutCode = "TOO_MANY" | "STILL_STARTING" | "BAG_CHANGED" | "ALREADY_PAID" | "CHECKOUT_ENDED" | "HOLD_ENDING" | "NO_ORDER" | "NOT_FOUND";

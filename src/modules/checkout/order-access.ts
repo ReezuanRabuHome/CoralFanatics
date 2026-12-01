@@ -1,10 +1,12 @@
 import "server-only";
+import { env } from "@/env";
 import { prisma } from "@/lib/db";
+import { paymentPageEndsAt } from "@/lib/hold";
 import { cancelPaymentRequest, createPaymentRequest, getPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
 import { limitRequest } from "@/modules/auth/rate-limit";
 import type { PhotoRef } from "@/modules/storefront/types";
 import type { CheckoutCode } from "./contact";
-import { ALREADY_PAID, ascending, CHECKOUT_ENDED, orderFromAccessCookie, PAYMENT_FAILED, releaseOrder } from "./service";
+import { ALREADY_PAID, ascending, CHECKOUT_ENDED, orderFromAccessCookie, PAYMENT_FAILED, releaseOrder, STILL_STARTING } from "./service";
 
 /**
  * What the shopper who placed an order can see and do with it, on the device that placed it: the status the
@@ -18,15 +20,16 @@ export const NO_ORDER_HERE = "We couldn't find that order on this device. Use or
 
 /**
  * - waiting: placed, payment not settled yet;
- * - confirming: no webhook yet, but HitPay says the payment request is completed (asked only after the return page
- *   has waited a minute; the order is still not marked paid);
+ * - confirming: no webhook yet, but HitPay says the payment request is completed (asked only when the return page
+ *   sends `check`: after it has waited a minute, or once the hold has ended; the order is still not marked paid);
  * - paid: the webhook marked it paid (Order.paymentStatus PAID), including a late payment the shop must review;
  * - failed: the latest payment failed or was cancelled at HitPay while the hold lasts, so Try again is offered;
- * - expired: the hold ended (or was cancelled) without payment.
+ * - expired: the hold ended (or was cancelled) and no payment has been confirmed. A payment can still arrive late
+ *   (the webhook's late-payment path), so the pages never say the shopper wasn't charged.
  */
 export type OrderStatusWord = "waiting" | "confirming" | "paid" | "failed" | "expired";
 
-/** Try again needs at least this long left on the hold, so HitPay isn't given an expiry in the past. */
+/** Try again needs at least this long left before HitPay's page would close (a margin before the hold ends). */
 const RETRY_MIN_LEFT_MS = 15_000;
 /** How long the status check waits for HitPay before carrying on as "waiting". */
 const HITPAY_CHECK_TIMEOUT_MS = 5_000;
@@ -58,9 +61,13 @@ function statusWord(o: StatusRow, now: Date): Exclude<OrderStatusWord, "confirmi
 }
 
 /**
- * The status the return page polls. Null without the order's cookie (the route answers 404). With `check`, sent
- * once the page has waited a minute, an order still waiting asks HitPay about its latest payment request: if HitPay
- * says completed, the answer is "confirming". At most 6 such checks a minute per order.
+ * The status the return page polls. Null without the order's cookie (the route answers 404). With `check` (sent
+ * once the page has waited a minute, and as soon as the hold has ended), the shop asks HitPay about the order's
+ * latest payment request when it could still have taken money: an order still waiting with an open request, or an
+ * ended order whose latest request didn't fail (it was open when the hold ended). If HitPay says completed, the
+ * answer is "confirming". If HitPay can't be asked (down, or the order's 6 checks a minute are used up), an ended
+ * order reads "waiting", never "expired": the page doesn't call it ended without HitPay's word. Read-only: it never
+ * marks anything paid.
  */
 export async function orderStatus(
   cookie: string | null | undefined,
@@ -76,15 +83,22 @@ export async function orderStatus(
   if (!o) return null;
   let status: OrderStatusWord = statusWord(o, opts.now ?? new Date());
   const latest = o.payments[0];
-  if (status === "waiting" && opts.check && latest?.status === "PENDING" && (await limitRequest(`hitpay-check:${o.number}`, 6, 60_000)).ok) {
-    try {
-      const pr = await getPaymentRequest(latest.providerPaymentRequestId, { timeoutMs: HITPAY_CHECK_TIMEOUT_MS });
-      if (pr.status === "completed" && pr.referenceNumber === o.number) status = "confirming";
-    } catch (e) {
-      console.error(
-        `[checkout] ${o.number}: asking HitPay for the payment status failed: ${e instanceof PaymentStartError ? e.message : e instanceof Error ? e.name : "unknown error"}`,
-      );
-    }
+  const couldHavePaid =
+    (status === "waiting" && latest?.status === "PENDING") || (status === "expired" && !!latest && latest.status !== "FAILED" && latest.status !== "COMPLETED");
+  if (opts.check && couldHavePaid && latest) {
+    // An ended order is called "expired" only on HitPay's word; when HitPay can't be asked, nobody knows yet: "waiting".
+    let answered = false;
+    if ((await limitRequest(`hitpay-check:${o.number}`, 6, 60_000)).ok)
+      try {
+        const pr = await getPaymentRequest(latest.providerPaymentRequestId, { timeoutMs: HITPAY_CHECK_TIMEOUT_MS });
+        answered = true;
+        if (pr.status === "completed" && pr.referenceNumber === o.number) status = "confirming";
+      } catch (e) {
+        console.error(
+          `[checkout] ${o.number}: asking HitPay for the payment status failed: ${e instanceof PaymentStartError ? e.message : e instanceof Error ? e.name : "unknown error"}`,
+        );
+      }
+    if (!answered && status === "expired") status = "waiting";
   }
   return { status, holdEndsAt: o.reservationExpiresAt?.toISOString() ?? null };
 }
@@ -185,7 +199,10 @@ export function whenLabel(date: Date | null, window: string | null): string {
 
 export type HeldOrderView = {
   number: string;
-  /** pay: the open HitPay page; failed: the latest payment failed, so Try again. */
+  /**
+   * pay: the open HitPay page (checkoutUrl null while the payment is still starting: no Payment row yet, so the
+   * panel shows no Pay now button rather than Try again); failed: the latest payment failed, so Try again.
+   */
   mode: "pay" | "failed";
   checkoutUrl: string | null;
   holdEndsAt: string;
@@ -222,7 +239,7 @@ export async function orderPanelView(
     status,
     view: {
       number: o.number,
-      mode: latest?.status === "PENDING" && latest.checkoutUrl ? "pay" : "failed",
+      mode: !latest || latest.status === "CREATED" || latest.status === "PENDING" ? "pay" : "failed",
       checkoutUrl: latest?.status === "PENDING" ? latest.checkoutUrl : null,
       holdEndsAt: (o.reservationExpiresAt ?? now).toISOString(),
       now: now.toISOString(),
@@ -240,7 +257,6 @@ export async function heldOrderView(cookie: string | null | undefined): Promise<
   const r = await orderPanelView(cookie);
   if (!r || (r.status !== "waiting" && r.status !== "failed")) return null;
   if (new Date(r.view.holdEndsAt).getTime() <= Date.now()) return null;
-  if (r.view.mode === "pay" && !r.view.checkoutUrl) return null;
   return r.view;
 }
 
@@ -251,6 +267,13 @@ type Done<T extends object = object> = ({ ok: true } & T) | { ok: false; error: 
 const noOrder = { ok: false as const, error: NO_ORDER_HERE, code: "NO_ORDER" as const };
 const alreadyPaid = { ok: false as const, error: ALREADY_PAID, code: "ALREADY_PAID" as const };
 const ended = { ok: false as const, error: CHECKOUT_ENDED, code: "CHECKOUT_ENDED" as const };
+const starting = { ok: false as const, error: STILL_STARTING, code: "STILL_STARTING" as const };
+/** Try again in the hold's last moments: HitPay's page would close before the shopper could pay. The hold itself hasn't ended. */
+const holdEnding = {
+  ok: false as const,
+  error: "There isn't enough time left on the hold to pay again. Your bag will still have the items when it ends.",
+  code: "HOLD_ENDING" as const,
+};
 
 /** Closes an earlier HitPay request so its page can't take money any more. Best effort: a failure is logged, never shown. */
 async function closeAtHitPay(number: string, requestId: string): Promise<void> {
@@ -292,9 +315,14 @@ export async function retryPayment(
   if (!o) return noOrder;
   if (isPaid(o)) return alreadyPaid;
   const holdEndsAt = o.reservationExpiresAt;
+  // HitPay's page closes a margin before the hold ends; Try again is offered only while a new page can still be used.
   if (o.status !== "PENDING_PAYMENT" || !holdEndsAt || holdEndsAt.getTime() - Date.now() < RETRY_MIN_LEFT_MS) return ended;
+  const pageEndsAt = paymentPageEndsAt(holdEndsAt, env.HOLD_MINUTES * 60);
+  if (pageEndsAt.getTime() - Date.now() < RETRY_MIN_LEFT_MS) return holdEnding;
   const latest = o.payments[0];
-  if (latest?.status === "PENDING" && latest.checkoutUrl) return { ok: true, checkoutUrl: latest.checkoutUrl, holdEndsAt };
+  // No Payment row yet: the first request is still being opened (another tab, say). Never open a second one.
+  if (!latest) return starting;
+  if (latest.status === "PENDING" && latest.checkoutUrl) return { ok: true, checkoutUrl: latest.checkoutUrl, holdEndsAt };
   // The request being replaced failed or was cancelled at HitPay; close it there too, so only the new page can take money.
   if (latest && latest.status !== "COMPLETED") await closeAtHitPay(o.number, latest.providerPaymentRequestId);
 
@@ -306,7 +334,7 @@ export async function retryPayment(
       name: o.contactName,
       orderNumber: o.number,
       redirectUrl: `${ctx.origin.replace(/\/+$/, "")}/checkout/return?order=${encodeURIComponent(o.number)}`,
-      expiresAt: holdEndsAt,
+      expiresAt: pageEndsAt,
     });
   } catch (e) {
     console.error(
@@ -315,8 +343,9 @@ export async function retryPayment(
     return { ok: false, error: PAYMENT_FAILED };
   }
   // The order row first (as the webhook and releaseOrder take it), then the new Payment. It is always stored, so a
-  // webhook for this request still finds its order; it is EXPIRED if the hold ended while HitPay was answering.
-  const held = await prisma.$transaction(async (tx) => {
+  // webhook for this request still finds its order; it is EXPIRED if the hold ended (or the order was paid) while
+  // HitPay was answering.
+  const outcome = await prisma.$transaction(async (tx): Promise<"held" | "paid" | "ended"> => {
     const [row] = await tx.$queryRaw<{ status: string; paymentStatus: string }[]>`
       SELECT "status"::text AS status, "paymentStatus"::text AS "paymentStatus" FROM "Order" WHERE id = ${o.id} FOR UPDATE`;
     const stillHeld = row?.status === "PENDING_PAYMENT" && row.paymentStatus !== "PAID";
@@ -328,16 +357,19 @@ export async function retryPayment(
         currency: "SGD",
         status: stillHeld ? "PENDING" : "EXPIRED",
         checkoutUrl: payment.url,
-        expiresAt: holdEndsAt,
+        expiresAt: pageEndsAt,
       },
     });
     if (stillHeld)
       await tx.auditLog.create({
         data: { actorType: "CUSTOMER", action: "order.payment_retried", entityType: "order", entityId: o.id, after: { number: o.number }, ip: ctx.ip },
       });
-    return stillHeld;
+    return stillHeld ? "held" : row && isPaid(row) ? "paid" : "ended";
   });
-  if (!held) return ended;
+  // Paid by the webhook while HitPay was answering (a late "completed" for the earlier request): the shopper is sent
+  // to the confirmation, never told the checkout ended.
+  if (outcome === "paid") return alreadyPaid;
+  if (outcome === "ended") return ended;
   return { ok: true, checkoutUrl: payment.url, holdEndsAt };
 }
 
@@ -351,10 +383,16 @@ export async function cancelOrder(number: string, cookie: string | null | undefi
   });
   if (!o) return noOrder;
   if (isPaid(o)) return alreadyPaid;
-  // A no-op when the order was already released; never releases a paid order (decided on the locked order row).
-  await releaseOrder(access.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" });
-  // Then the open HitPay page is closed, so the shopper can't pay for an order they cancelled (best effort).
-  // Open requests, and the latest one if it failed (Try again closes the ones it replaces, so earlier ones are done).
+  // Decided on the locked order row: never releases a paid order, and a no-op when the order was already released.
+  const { released } = await releaseOrder(access.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" });
+  if (!released) {
+    // The webhook paid it first: the shopper goes to the confirmation, and its now-completed HitPay request is left
+    // alone. Otherwise it was already released (a second press, or the hold ran out): nothing more to close.
+    const now = await prisma.order.findUnique({ where: { id: access.id }, select: { status: true, paymentStatus: true } });
+    return now && isPaid(now) ? alreadyPaid : { ok: true };
+  }
+  // The hold was released: the open HitPay page is closed, so the shopper can't pay for an order they cancelled (best
+  // effort). Open requests, and the latest one if it failed (Try again closes the ones it replaces, so earlier ones are done).
   const open = o.payments.filter((p, i) => p.status === "CREATED" || p.status === "PENDING" || (i === 0 && p.status === "FAILED"));
   for (const p of open) await closeAtHitPay(access.number, p.providerPaymentRequestId);
   return { ok: true };

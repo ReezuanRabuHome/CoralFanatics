@@ -107,6 +107,41 @@ describe("email templates", () => {
     expect(renderEmail("order-new-owner", payload()).text).not.toContain("Needs a look");
   });
 
+  test("a review notice to the owner says what needs a look and what was actually paid", () => {
+    const twice = renderEmail(
+      "order-new-owner",
+      payload({ reviewReason: "Paid twice; one payment needs a refund", reviewFor: "Paid twice; one payment needs a refund", paidCents: 22_500 }),
+    );
+    expect(twice.subject).toBe("Order CF-10043 needs a look");
+    expect(twice.text).toContain("Needs a look\nPaid twice; one payment needs a refund");
+    expect(twice.text).toContain("Paid S$225.00 on");
+    // An amount that doesn't match: the email shows what HitPay took, not the order total.
+    const short = renderEmail(
+      "order-new-owner",
+      payload({ reviewReason: "Paid amount doesn't match the order total", reviewFor: "Paid amount doesn't match the order total", paidCents: 100 }),
+    );
+    expect(short.text).toContain("Paid S$1.00 on");
+    expect(short.text).toContain("Order total S$225.00");
+    const unread = renderEmail("order-new-owner", payload({ reviewReason: "x", reviewFor: "x", paidCents: null }));
+    expect(unread.text).toContain("A payment came in on");
+    expect(unread.text).toContain("its amount couldn't be read");
+    // A new order keeps its subject.
+    expect(renderEmail("order-new-owner", payload()).subject).toBe("New order CF-10043");
+  });
+
+  test("a payment that came too late: the customer is told it will be refunded, never shown the owner's note", () => {
+    const p = payload({ reviewReason: "Paid after the hold expired; some items were sold — refund needed", paidCents: 22_500 });
+    const late = renderEmail("order-paid-late", p);
+    expect(late.subject).toBe("We received your payment for CF-10043");
+    expect(late.text).toContain("Hi Sam Tan,");
+    expect(late.text).toContain("We received your payment of S$225.00 for order CF-10043 after its hold had ended");
+    expect(late.text).toContain("some of its items had sold");
+    expect(late.text).toContain("We'll refund your payment.");
+    expect(late.text).toContain(store.email);
+    expect(late.html + late.text).not.toContain("refund needed");
+    expect(late.html).toContain("We&#39;ll refund your payment.");
+  });
+
   test("an unknown template is refused", () => {
     expect(() => renderEmail("nope" as never, payload())).toThrow(/template/i);
   });

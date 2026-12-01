@@ -19,10 +19,10 @@ export type HitPayEvent = {
   reference: string | null;
   amount: string | null;
   currency: string | null;
-  /** The first payment's id, when there is one (completed events). */
+  /** The succeeded payment's id (or the first listed when none says succeeded), when there is one (completed events). */
   paymentId: string | null;
   paymentType: string | null;
-  /** What the first payment itself took: checked against the order total as well as the request's own amount. */
+  /** What that payment itself took: checked against the order total as well as the request's own amount. */
   paymentAmount: string | null;
   paymentCurrency: string | null;
 };
@@ -48,7 +48,9 @@ export function readHitPayEvent(body: unknown): HitPayEvent | null {
   const requestId = id(body.id);
   const status = text(body.status, 40);
   if (!requestId || !status) return null;
-  const first = Array.isArray(body.payments) && isObject(body.payments[0]) ? body.payments[0] : null;
+  // The payment that succeeded (a declined attempt may be listed first); with none marked succeeded, the first listed.
+  const listed = Array.isArray(body.payments) ? body.payments.filter(isObject) : [];
+  const first = listed.find((p) => p.status === "succeeded") ?? listed[0] ?? null;
   return {
     requestId,
     status,
@@ -62,7 +64,7 @@ export function readHitPayEvent(body: unknown): HitPayEvent | null {
   };
 }
 
-/** `<payment request id>:<status>:<first payment id or "-">`: the same event delivered twice has the same key. */
+/** `<payment request id>:<status>:<succeeded payment id or "-">`: the same event delivered twice has the same key. */
 export const dedupeKey = (e: HitPayEvent): string => `${e.requestId}:${e.status}:${e.paymentId ?? "-"}`;
 
 const sha256 = (raw: Buffer) => createHash("sha256").update(raw).digest("hex");

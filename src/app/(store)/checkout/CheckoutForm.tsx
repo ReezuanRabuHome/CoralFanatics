@@ -90,6 +90,8 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
   const [slot, setSlot] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [hold, setHold] = useState<Hold | null>(() => (held ? fromHeld(held) : null));
+  // Escape closes the hold panel without cancelling: the hold stays, and pressing Pay shows it again.
+  const [holdHidden, setHoldHidden] = useState(false);
   const [holdBusy, setHoldBusy] = useState(false);
   const [holdError, setHoldError] = useState<string | null>(null);
   const payButton = useRef<HTMLButtonElement>(null);
@@ -113,9 +115,16 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
 
   const closeHold = useCallback(() => {
     setHold(null);
+    setHoldHidden(false);
     setHoldError(null);
     setPaying(false);
     // Return keyboard focus to where the shopper was: the Pay button.
+    requestAnimationFrame(() => payButton.current?.focus());
+  }, []);
+
+  /** Escape: the panel closes, the order stays held. */
+  const hideHold = useCallback(() => {
+    setHoldHidden(true);
     requestAnimationFrame(() => payButton.current?.focus());
   }, []);
 
@@ -144,7 +153,8 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (paying || hold) return; // a second press while an order is on its way or held does nothing
+    if (hold) return setHoldHidden(false); // an order is held already: show its panel again (closed with Escape)
+    if (paying) return; // a second press while an order is on its way does nothing
     const form = e.currentTarget;
     checkContact(form);
     if (!form.checkValidity()) {
@@ -204,9 +214,11 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
       return;
     }
     setHold({ number: r.number, mode: "pay", checkoutUrl: r.checkoutUrl, holdEndsAt: r.holdEndsAt, now: r.now, totalCents: r.totalCents, items: placed });
+    // The modal panel covers the button; if it is closed with Escape, Pay shows it again.
+    setPaying(false);
   }
 
-  const panel = hold && (
+  const panel = hold && !holdHidden && (
     <HoldPanel
       key={`${hold.number}-${hold.holdEndsAt}`}
       number={hold.number}
@@ -221,6 +233,7 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
       error={holdError}
       onRetry={retry}
       onCancel={cancelHold}
+      onClose={hideHold}
     />
   );
 

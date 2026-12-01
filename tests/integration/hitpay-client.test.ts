@@ -145,6 +145,36 @@ describe("getPaymentRequest", () => {
   });
 });
 
+describe("cancelPaymentRequest", () => {
+  test("any 2xx answer closes the request, whatever its body; anything else is a PaymentStartError", async () => {
+    const answers: [number, string][] = [
+      [204, ""],
+      [200, ""],
+      [200, "ok"],
+      [200, '{"id":"x","deleted":true}'],
+      [500, ""],
+    ];
+    let next = 0;
+    const seen: { method?: string; key?: string | string[] }[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push({ method: req.method, key: req.headers["x-business-api-key"] });
+      const [status, body] = answers[next++]!;
+      res.writeHead(status, body ? { "content-type": "text/plain" } : {}).end(body);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      for (let i = 0; i < 4; i++) await expect(hitpay.cancelPaymentRequest("req_1", { baseUrl })).resolves.toBeUndefined();
+      const err = await hitpay.cancelPaymentRequest("req_1", { baseUrl }).catch((e) => e);
+      expect(err).toBeInstanceOf(hitpay.PaymentStartError);
+      expect(err.message).toMatch(/500/);
+      expect(seen.every((x) => x.method === "DELETE" && x.key === API_KEY)).toBe(true);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
 describe("fake HitPay checkout page", () => {
   async function pay(button: "pay" | "fail" | "cancel") {
     const created = await hitpay.createPaymentRequest(input);

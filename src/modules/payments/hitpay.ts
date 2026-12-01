@@ -44,6 +44,11 @@ async function call(method: "GET" | "POST" | "DELETE", path: string, body: URLSe
     throw new PaymentStartError(timedOut ? "HitPay did not answer in time" : "HitPay could not be reached");
   }
   if (!res.ok) throw new PaymentStartError(`HitPay answered with status ${res.status}`);
+  // A DELETE has done its work on any 2xx, whatever the body (HitPay may answer 204, or 200 with no JSON).
+  if (method === "DELETE") {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
   try {
     return await res.json();
   } catch {

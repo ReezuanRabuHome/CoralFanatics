@@ -27,3 +27,16 @@ export function holdView(
     expired: remaining <= 0,
   };
 }
+
+/** How long before the hold ends HitPay's payment page closes: 2 minutes, or a quarter of a shorter hold. */
+export const PAYMENT_PAGE_MARGIN_SECONDS = 120;
+
+/**
+ * When HitPay's payment page should close (its `expiry_date`): a margin before the hold ends, so a payment can't
+ * start in the hold's last moments and land after the worker has released the items. 2 minutes for the usual
+ * 15-minute hold; for very short holds (HOLD_MINUTES=1 in tests) a quarter of the hold, so there is still time to pay.
+ */
+export function paymentPageEndsAt(holdEndsAt: Date, holdSeconds: number): Date {
+  const margin = Math.min(PAYMENT_PAGE_MARGIN_SECONDS, holdSeconds / 4);
+  return new Date(holdEndsAt.getTime() - margin * 1000);
+}

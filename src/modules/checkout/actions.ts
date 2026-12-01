@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { env } from "@/env";
 import { clientIp, limitRequest } from "@/modules/auth/rate-limit";
 import { lookupOrder } from "./lookup";
+import { orderCookieSecure } from "./rules";
 import { cancelOrder, retryPayment } from "./order-access";
 import { ORDER_COOKIE, ORDER_COOKIE_MAX_AGE, orderCookieValue, orderFromAccessCookie, placeOrder, reissueAccessToken } from "./service";
 
@@ -30,7 +31,9 @@ export async function placeOrderAction(input: unknown) {
     jar.set(ORDER_COOKIE, orderCookieValue(r.number, token), {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      // Secure behind https and on any production host; not for a production build on http://localhost (CI), where
+      // Safari's engine would drop it.
+      secure: orderCookieSecure(env.BETTER_AUTH_URL, process.env.NODE_ENV),
       path: "/",
       maxAge: ORDER_COOKIE_MAX_AGE,
     });

@@ -24,8 +24,9 @@ export type HoldMode = "pay" | "confirming" | "received" | "failed";
  * still shows the right time left. The bar drains over the whole hold (`holdSeconds`); under reduced motion it
  * steps down once a minute instead. The corals flip to Reserved, and back to Available when the hold runs out.
  *
- * As a dialog (the checkout page) it is modal: focus moves in and stays, Escape cancels, the page behind doesn't
- * scroll. `inline` (the return page) shows the same panel in the page.
+ * As a dialog (the checkout page) it is modal: focus moves in and stays, Escape closes it (`onClose`; the hold stays,
+ * and checkout shows it again), the page behind doesn't scroll. Only the Cancel button releases the hold. `inline`
+ * (the return page) shows the same panel in the page.
  */
 export function HoldPanel({
   number,
@@ -40,6 +41,7 @@ export function HoldPanel({
   error,
   onRetry,
   onCancel,
+  onClose,
   inline = false,
 }: {
   number: string;
@@ -54,8 +56,10 @@ export function HoldPanel({
   busy?: boolean;
   error?: string | null;
   onRetry?: () => void;
-  /** Cancel (and Start again once the hold ran out). Without it there is no cancel button and Escape does nothing. */
+  /** Cancel (and Start again once the hold ran out). Without it there is no cancel button. */
   onCancel?: () => void;
+  /** Escape: closes the dialog without touching the hold. Without it Escape does nothing. */
+  onClose?: () => void;
   inline?: boolean;
 }) {
   const titleId = useId();
@@ -70,8 +74,8 @@ export function HoldPanel({
   const [warning, setWarning] = useState(false);
   const [expired, setExpired] = useState(leftAtStart <= 0);
   // Keep the latest callback without restarting the countdown when the parent re-renders.
-  const cancel = useRef(onCancel);
-  cancel.current = onCancel;
+  const close = useRef(onClose);
+  close.current = onClose;
 
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -98,10 +102,10 @@ export function HoldPanel({
   useEffect(() => {
     if (inline) return;
     heading.current?.focus();
-    // Modal behaviour: Escape cancels, Tab stays inside the dialog, the page behind does not scroll.
+    // Modal behaviour: Escape closes (never cancels), Tab stays inside the dialog, the page behind does not scroll.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        cancel.current?.();
+        close.current?.();
         return;
       }
       if (e.key !== "Tab" || !dialog.current) return;

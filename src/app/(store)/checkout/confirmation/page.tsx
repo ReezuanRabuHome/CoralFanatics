@@ -35,10 +35,10 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
     return (
       <div data-surface="reading" className="surface-reading min-h-dvh bg-surface text-fg">
         <div className="container-content pt-28 pb-24 lg:pt-36">
-          <h1 className="t-section">This order wasn&rsquo;t paid</h1>
+          <h1 className="t-section">This checkout has ended</h1>
           <p className="t-sub mt-4 max-w-[44ch] text-fg-2">
-            The hold on order <span className="whitespace-nowrap">{order.number}</span> has ended and its items are back on sale. Your bag still has them if
-            you&rsquo;d like to check out again.
+            The hold on order <span className="whitespace-nowrap">{order.number}</span> has ended and its items are back on sale. If you completed the payment,
+            we&rsquo;ll email you about it. If not, your bag still has the items if you&rsquo;d like to check out again.
           </p>
           <Link href="/checkout" className="btn btn-primary mt-8">
             Back to checkout
@@ -53,8 +53,8 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
         <div className="container-content pt-28 pb-24 lg:pt-36">
           <h1 className="t-section">We&rsquo;ve received your payment</h1>
           <p className="t-sub mt-4 max-w-[44ch] text-fg-2">
-            Your payment for order <span className="whitespace-nowrap">{order.number}</span> came in after the hold ended. We&rsquo;re checking your items and
-            will email {order.email} shortly.
+            Your payment for order <span className="whitespace-nowrap">{order.number}</span> came in after its hold had ended, and by then some of its items had
+            sold. We&rsquo;ll refund your payment and send the details to {order.email}.
           </p>
           <p className="t-small mt-4 text-fg-2">
             Questions? Call {store.phone} or email {store.email}.

@@ -9,7 +9,9 @@
 /** EmailOutbox.template values. */
 export const ORDER_CONFIRMATION_TEMPLATE = "order-confirmation";
 export const ORDER_NEW_OWNER_TEMPLATE = "order-new-owner";
-export type OrderEmailTemplate = typeof ORDER_CONFIRMATION_TEMPLATE | typeof ORDER_NEW_OWNER_TEMPLATE;
+/** To the customer when their payment arrived after the hold ended and some items had sold: it will be refunded. */
+export const ORDER_PAID_LATE_TEMPLATE = "order-paid-late";
+export type OrderEmailTemplate = typeof ORDER_CONFIRMATION_TEMPLATE | typeof ORDER_NEW_OWNER_TEMPLATE | typeof ORDER_PAID_LATE_TEMPLATE;
 
 export type OrderEmailItem = {
   /** The product or species name. */
@@ -52,6 +54,14 @@ export type OrderEmailPayload = {
   customerNote: string | null;
   /** Why the owner should look at this order (a late payment), or null. The customer's email never shows it. */
   reviewReason: string | null;
+  /**
+   * Set on an owner email sent because the webhook flagged the order (paid twice, an amount that doesn't match, a
+   * payment too late or on a closed order): the one reason this email is about. At most one is queued per order and
+   * reason. Absent on the new-order and confirmation emails.
+   */
+  reviewFor?: string;
+  /** What this payment actually took, in cents (null when HitPay's amount couldn't be read); absent means the order total. */
+  paidCents?: number | null;
 };
 
 /** The order as the webhook loads it (column names as in the Order and OrderItem tables). */

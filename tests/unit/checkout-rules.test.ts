@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { fulfilment } from "@/config/placeholders";
-import { checkoutDates, collectionWindowsFor, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor } from "@/modules/checkout/rules";
+import {
+  checkoutDates,
+  collectionWindowsFor,
+  computeTotals,
+  isPostalCode,
+  normalisePhone,
+  orderCookieSecure,
+  termsVersion,
+  windowsFor,
+} from "@/modules/checkout/rules";
 
 /** A moment given in Singapore time (UTC+8). */
 const sgt = (local: string) => new Date(`${local}+08:00`);
@@ -107,5 +116,20 @@ describe("contact details", () => {
   test("postal codes are 6 digits", () => {
     expect(isPostalCode("018956")).toBe(true);
     for (const bad of ["18956", "0189567", "01895a", " 018956", ""]) expect(isPostalCode(bad), bad).toBe(false);
+  });
+});
+
+describe("the order cookie's Secure flag", () => {
+  test("Secure whenever the shop is served over https, and in any production build that isn't on this machine", () => {
+    expect(orderCookieSecure("https://coralfanatics.com.sg", "production")).toBe(true);
+    expect(orderCookieSecure("https://staging.coralfanatics.com.sg", "development")).toBe(true);
+    // A production build with a plain-http address that isn't local still gets Secure (the cookie then needs https).
+    expect(orderCookieSecure("http://coralfanatics.com.sg", "production")).toBe(true);
+    // A production build run on this machine over http (the journeys, CI): Safari's engine drops Secure cookies there.
+    expect(orderCookieSecure("http://localhost:3000", "production")).toBe(false);
+    expect(orderCookieSecure("http://127.0.0.1:3000", "production")).toBe(false);
+    expect(orderCookieSecure("http://localhost:3000", "development")).toBe(false);
+    // An address that can't be read is treated as production-safe.
+    expect(orderCookieSecure("not a url", "production")).toBe(true);
   });
 });

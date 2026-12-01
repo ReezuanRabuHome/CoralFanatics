@@ -178,6 +178,47 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   })();
   expiry.catch(() => {});
 
+  /* ───────── Also started early: a payment whose webhook is held back past the hold's end ───────── */
+  // The shopper pays at once, but HitPay's webhook for this order alone is held back (the fake's per-order hold) until
+  // after the worker has released the hold. The return page must never say the order wasn't paid; it shows
+  // "Payment received, confirming…" from HitPay's own word, and the confirmation once the late webhook arrives.
+  const unpaidWords = /wasn.t paid|weren.t charged|not charged|Nothing was charged|hold has ended/i;
+  const late = (async () => {
+    const p = await fresh(desktop);
+    const said = [];
+    await p.exposeFunction("__cfSaid", (t) => said.push(t));
+    // Every text change on every page this shopper sees is checked for words saying the order wasn't paid.
+    await p.addInitScript((source) => {
+      const re = new RegExp(source, "i");
+      const look = () => {
+        const t = document.body ? document.body.innerText : "";
+        if (re.test(t)) window.__cfSaid(t.slice(0, 300));
+      };
+      new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
+      document.addEventListener("DOMContentLoaded", look);
+    }, unpaidWords.source);
+    await addToBag(p, "/corals/lps/orange-teal-chalice/cf-lps-0090", { name: "Orange & Teal Chalice" });
+    await toCheckout(p);
+    await fillContact(p, { email: "latepay@example.com", name: "Wong Mei" });
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    const ends = Date.parse(await panel.getAttribute("data-hold-ends-at"));
+    await fake.post("/test/webhooks", { hold: true, reference: number });
+    await payAtHitPay(p, panel);
+    await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
+    // The worker releases the hold (the webhook still hasn't come).
+    await eventually("the worker's release", async () => (await orderRow(number)).status === "EXPIRED", Math.max(20_000, ends - Date.now() + 30_000));
+    // HitPay (the fake) says the payment went through: the page says so, without the link that leads to Cancel.
+    await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 30_000 });
+    // A fresh load after the hold ended asks HitPay before saying anything, and shows the same.
+    await p.reload({ waitUntil: "load" });
+    await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
+    expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words after the hold ended");
+    expect((await p.locator("[data-back-to-checkout]").count()) === 0, "Back to checkout is offered after HitPay took the money");
+    return { p, number, said };
+  })();
+  late.catch(() => {});
+
   /* ───────── Coral only, collection ───────── */
   let paidCoral = null;
   await check("Coral-only collection: pay, confirmation shows the order, the coral is Sold on the shop", async () => {
@@ -192,6 +233,14 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "RESERVED", "the coral isn't shown held");
     expect((await panel.innerText()).includes(money(16_000)), "the panel doesn't show the server's total");
     expect((await orderRow(number)).status === "PENDING_PAYMENT", "the order isn't waiting for payment");
+    // The order cookie is stored: HttpOnly and SameSite=Lax always, Secure behind https. Over http://localhost it
+    // must not be Secure, or Safari's engine drops it and every page after this says "No order to show".
+    const cookie = (await p.context().cookies()).find((c) => c.name === "cf_order");
+    expect(cookie, "the browser didn't keep the order cookie");
+    expect(
+      cookie.httpOnly && cookie.sameSite === "Lax" && cookie.secure === BASE.startsWith("https:"),
+      `order cookie is ${JSON.stringify({ ...cookie, value: "…" })}`,
+    );
     await payAtHitPay(p, panel);
     await confirmationFor(p, number);
     await p.getByRole("heading", { name: "Thank you, Alex" }).waitFor();
@@ -474,7 +523,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     expect((await q(`SELECT count(*)::int AS n FROM "Order" WHERE "contactEmail" = 'lost@example.com'`))[0].n === 1, "a second order was made");
   });
 
-  await check("Too many tries keeps the attempt: pressing Pay again later repeats the same one", async () => {
+  await check("Too many tries keeps the attempt: pressing Pay again later repeats the same one; Escape keeps the hold", async () => {
     const p = await fresh(desktop);
     await addToBag(p, "/additives/coral-frag-glue", { name: "Coral Frag Glue" });
     await toCheckout(p);
@@ -490,10 +539,20 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await p.getByRole("button", { name: /^Pay S\$/ }).click();
     await p.getByRole("alert").filter({ hasText: "Too many attempts" }).waitFor();
     await q(`DELETE FROM "RequestLimit" WHERE "key" = $1`, [key]);
-    const { panel } = await placeOrder(p);
+    const { panel, number } = await placeOrder(p);
     expect(keys.length === 2 && keys[0] && keys[0] === keys[1], `keys were ${JSON.stringify(keys)}`);
-    await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    // Escape closes the panel but keeps the hold; Pay shows the same hold again (no new order).
+    await p.keyboard.press("Escape");
     await panel.waitFor({ state: "detached" });
+    expect((await orderRow(number)).status === "PENDING_PAYMENT", "Escape cancelled the order");
+    await p.getByRole("button", { name: /^Pay S\$/ }).click();
+    const again = p.getByRole("dialog", { name: "Held for you while you pay" });
+    await again.waitFor();
+    expect((await again.locator("[data-order-number]").innerText()).trim() === number, "Pay after Escape showed another order");
+    expect(keys.length === 2, `Pay after Escape sent another checkout request (${keys.length})`);
+    await again.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await again.waitFor({ state: "detached" });
+    expect((await orderRow(number)).status === "CANCELLED", "cancel after Escape didn't release the order");
   });
 
   /* ───────── Back from HitPay without paying ───────── */
@@ -567,6 +626,8 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       await p.clock.fastForward(65_000);
       await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
       expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words");
+      // HitPay took the money: no way back to checkout (and its Cancel) from here.
+      expect((await p.locator("[data-back-to-checkout]").count()) === 0, "Back to checkout is offered after HitPay took the money");
       // That check never marks the order paid: only the webhook does.
       expect((await orderRow(number)).paid === "PENDING", "the order was marked paid without the webhook");
     } finally {
@@ -574,6 +635,19 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     }
     await p.clock.runFor(6_000);
     await confirmationFor(p, number);
+  });
+
+  /* ───────── A payment confirmed after the hold ended ───────── */
+  await check("A webhook held back past the hold's end: the return page never says the order wasn't paid, then confirms it", async () => {
+    const { p, number, said } = await late;
+    // The late webhook arrives: the items were still free, so the order is paid (and flagged for the owner).
+    await fake.post("/test/webhooks", { hold: false, reference: number });
+    await confirmationFor(p, number);
+    const o = (await q(`SELECT status::text, "paymentStatus"::text AS paid, "reviewReason" FROM "Order" WHERE number = $1`, [number]))[0];
+    expect(o.status === "CONFIRMED" && o.paid === "PAID", `the late payment left the order ${o.status}/${o.paid}`);
+    expect(o.reviewReason === "Paid after the hold expired; items were still available", `review reason ${o.reviewReason}`);
+    expect((await q(`SELECT status::text FROM "Specimen" WHERE code = 'CF-LPS-0090'`))[0].status === "SOLD", "the coral isn't sold");
+    expect(said.length === 0, `a page said the order wasn't paid: ${said[0]}`);
   });
 
   /* ───────── The hold running out ───────── */
@@ -599,6 +673,8 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await p.locator("form aside").getByText("Yellow & Purple Acropora").first().waitFor();
     await p.goto(BASE + `/checkout/return?order=${number}`, { waitUntil: "load" });
     await p.getByRole("heading", { name: "Your hold has ended" }).waitFor();
+    const ended = await p.locator("[data-hold-ended]").innerText();
+    expect(!/wasn.t paid|not charged/i.test(ended) && /If you completed the payment, we.ll email you/.test(ended), `the ended page says "${ended}"`);
     await shop.close();
   });
 

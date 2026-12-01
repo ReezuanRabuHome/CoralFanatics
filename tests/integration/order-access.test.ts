@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -31,6 +32,8 @@ import { checkoutDates } from "@/modules/checkout/rules";
 import { orderCookieValue, orderFromAccessCookie, placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { cancelOrderAction, lookupOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
 import { confirmationView, heldOrderView } from "@/modules/checkout/order-access";
+import { handleHitPayWebhook } from "@/modules/payments/webhook";
+import { formatSgtExpiry } from "@/modules/payments/hitpay";
 import { GET as statusRoute } from "@/app/api/orders/[number]/status/route";
 import { POST as bagRoute } from "@/app/api/bag/resolve/route";
 
@@ -464,5 +467,190 @@ describe("the bag route and odd cookies", () => {
       expect(res.status, cookie).toBe(200);
       expect(((await res.json()) as { lines: unknown[] }).lines).toHaveLength(1);
     }
+  });
+});
+
+// ── Races with the webhook, and the payment page's own end ──
+
+/** HitPay's completed event for one of the order's payment requests, signed and delivered as HitPay would. */
+async function payByWebhook(number: string, requestId: string) {
+  const o = await db.order.findUniqueOrThrow({ where: { number } });
+  const amount = `${Math.floor(o.totalCents / 100)}.${String(o.totalCents % 100).padStart(2, "0")}`;
+  const body = {
+    id: requestId,
+    amount,
+    currency: "SGD",
+    status: "completed",
+    reference_number: number,
+    payments: [{ id: `pay_${crypto.randomUUID().slice(0, 8)}`, status: "succeeded", amount, currency: "SGD", payment_type: "paynow_online" }],
+  };
+  const raw = Buffer.from(JSON.stringify(body), "utf8");
+  const headers = new Headers({
+    "hitpay-signature": createHmac("sha256", process.env.HITPAY_WEBHOOK_SALT!).update(raw).digest("hex"),
+    "hitpay-event-type": "completed",
+  });
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    expect(await handleHitPayWebhook(raw, headers)).toEqual({ status: 200 });
+  } finally {
+    info.mockRestore();
+  }
+}
+
+/** Waits until `n` other sessions are waiting on a row lock in this database. */
+async function lockWaiters(n: number) {
+  for (let i = 0; i < 200; i++) {
+    const [row] = await db.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if ((row?.n ?? 0) >= n) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`fewer than ${n} sessions ever waited on a lock`);
+}
+
+describe("Try again and cancel racing the webhook", () => {
+  test("Try again while the webhook pays the order answers already paid, never 'checkout ended'", async () => {
+    const a = await placed([coralLine()]);
+    const first = await db.payment.findFirstOrThrow({ where: { order: { number: a.number } } });
+    await db.payment.update({ where: { id: first.id }, data: { status: "FAILED" } });
+    jar.ip = "198.51.100.80";
+    jar.cookie = a.cookie;
+    // While Try again waits for HitPay to open the new request, the first request's late "completed" arrives.
+    const realFetch = globalThis.fetch;
+    let paid = false;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (!paid && init?.method === "POST" && String(url).endsWith("/v1/payment-requests")) {
+        paid = true;
+        await payByWebhook(a.number, first.providerPaymentRequestId);
+      }
+      return realFetch(url, init);
+    });
+    try {
+      expect(await retryPaymentAction(a.number)).toEqual({ ok: false, error: "This order has already been paid.", code: "ALREADY_PAID" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(paid).toBe(true);
+    expect(await db.order.findUniqueOrThrow({ where: { number: a.number } })).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID" });
+  });
+
+  test("a cancel that loses the race to the webhook says already paid, and leaves the paid HitPay request alone", async () => {
+    const a = await placed([coralLine()]);
+    const pr = await db.payment.findFirstOrThrow({ where: { order: { number: a.number } } });
+    jar.ip = "198.51.100.81";
+    jar.cookie = a.cookie;
+    // Hold the order row, so the webhook queues for it first and the cancel (which has already read the order as unpaid) after it.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const holder = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE number = ${a.number} FOR UPDATE`;
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    const webhook = payByWebhook(a.number, pr.providerPaymentRequestId);
+    await lockWaiters(1);
+    const cancel = cancelOrderAction(a.number);
+    await lockWaiters(2);
+    release();
+    await holder;
+    await webhook;
+    expect(await cancel).toEqual({ ok: false, error: "This order has already been paid.", code: "ALREADY_PAID" });
+    expect(await db.order.findUniqueOrThrow({ where: { number: a.number } })).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID" });
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "SOLD" });
+    // The just-completed request was not closed at HitPay.
+    expect(await deletes()).toEqual([]);
+  });
+
+  test("a cancel that releases the hold closes the open request; a second cancel closes nothing more", async () => {
+    const a = await placed([coralLine()]);
+    jar.ip = "198.51.100.82";
+    jar.cookie = a.cookie;
+    expect(await cancelOrderAction(a.number)).toEqual({ ok: true });
+    expect(await deletes()).toHaveLength(1);
+    expect(await cancelOrderAction(a.number)).toEqual({ ok: true });
+    expect(await deletes()).toHaveLength(1);
+  });
+});
+
+describe("an order whose payment is still starting", () => {
+  test("reads as waiting, shows the hold without a payment button, and Try again doesn't open a second request", async () => {
+    const a = await placed([coralLine()]);
+    // Between the order's commit and HitPay's answer there is no Payment row yet.
+    await db.payment.deleteMany({ where: { order: { number: a.number } } });
+    await db.order.update({ where: { number: a.number }, data: { paymentStatus: "UNPAID" } });
+    expect((await status(a.number, { cookie: a.cookie })).body).toMatchObject({ status: "waiting" });
+    expect(await heldOrderView(a.cookie)).toMatchObject({ number: a.number, mode: "pay", checkoutUrl: null });
+    jar.ip = "198.51.100.83";
+    jar.cookie = a.cookie;
+    expect(await retryPaymentAction(a.number)).toEqual({
+      ok: false,
+      error: "We're still starting the payment for this order. Please try again in a moment.",
+      code: "STILL_STARTING",
+    });
+    expect(await paymentRequests()).toHaveLength(1);
+  });
+});
+
+describe("after the hold ends", () => {
+  test("an ended order whose last request was open asks HitPay before it is called ended, and says confirming if HitPay took the money", async () => {
+    const a = await placed([coralLine()]);
+    const pr = await db.payment.findFirstOrThrow({ where: { order: { number: a.number } } });
+    await fetch(`${server.url}/checkout/${pr.providerPaymentRequestId}/pay`, { method: "POST", redirect: "manual" });
+    // The worker released the hold before the webhook came.
+    await db.order.update({ where: { number: a.number }, data: { reservationExpiresAt: new Date(Date.now() - 1000) } });
+    const { releaseOrder } = await import("@/modules/checkout/service");
+    expect(await releaseOrder(a.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    expect((await status(a.number, { cookie: a.cookie })).body).toMatchObject({ status: "expired" });
+    expect((await status(a.number, { cookie: a.cookie, check: true })).body).toMatchObject({ status: "confirming" });
+    // Still only the webhook marks it paid.
+    expect(await db.order.findUniqueOrThrow({ where: { number: a.number } })).toMatchObject({ status: "EXPIRED" });
+    // When HitPay can't be asked (down, or this order's checks used up for the minute), the answer is "waiting":
+    // nobody knows yet, so the page never calls the order ended without HitPay's word.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "down" }) });
+      expect((await status(a.number, { cookie: a.cookie, check: true })).body).toMatchObject({ status: "waiting" });
+    } finally {
+      error.mockRestore();
+      await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "ok" }) });
+    }
+    for (let i = 0; i < 6; i++) await status(a.number, { cookie: a.cookie, check: true });
+    expect((await status(a.number, { cookie: a.cookie, check: true })).body).toMatchObject({ status: "waiting" });
+    expect((await status(a.number, { cookie: a.cookie })).body).toMatchObject({ status: "expired" });
+
+    // A request that failed at HitPay can't have taken money: HitPay isn't asked.
+    const b = await placed([saltLine()]);
+    await db.payment.updateMany({ where: { order: { number: b.number } }, data: { status: "FAILED" } });
+    await db.order.update({ where: { number: b.number }, data: { reservationExpiresAt: new Date(Date.now() - 1000) } });
+    const asked = (await fetch(server.url + "/test/requests").then((r) => r.json())) as { requests: { method: string }[] };
+    expect((await status(b.number, { cookie: b.cookie, check: true })).body).toMatchObject({ status: "expired" });
+    const after = (await fetch(server.url + "/test/requests").then((r) => r.json())) as { requests: { method: string }[] };
+    expect(after.requests.filter((r) => r.method === "GET").length).toBe(asked.requests.filter((r) => r.method === "GET").length);
+  });
+
+  test("HitPay's page closes 2 minutes before the hold ends, for the first request and for Try again", async () => {
+    const a = await placed([coralLine()]);
+    const o = await db.order.findUniqueOrThrow({ where: { number: a.number }, include: { payments: true } });
+    const pageEnds = new Date(o.reservationExpiresAt!.getTime() - 120_000);
+    expect((await paymentRequests())[0]!.form).toMatchObject({ expiry_date: formatSgtExpiry(pageEnds) });
+    expect(o.payments[0]!.expiresAt).toEqual(pageEnds);
+    await db.payment.updateMany({ where: { orderId: o.id }, data: { status: "FAILED" } });
+    jar.ip = "198.51.100.84";
+    jar.cookie = a.cookie;
+    expect((await retryPaymentAction(a.number)).ok).toBe(true);
+    expect((await paymentRequests())[1]!.form).toMatchObject({ expiry_date: formatSgtExpiry(pageEnds) });
+    // Try again needs the page to stay open long enough to pay: under 15 seconds before it would close, the hold is
+    // still on but too short to pay in. That has its own words (the hold hasn't ended, so not "checkout ended").
+    await db.payment.updateMany({ where: { orderId: o.id }, data: { status: "FAILED" } });
+    await db.order.update({ where: { id: o.id }, data: { reservationExpiresAt: new Date(Date.now() + 130_000) } });
+    expect(await retryPaymentAction(a.number)).toEqual({
+      ok: false,
+      error: "There isn't enough time left on the hold to pay again. Your bag will still have the items when it ends.",
+      code: "HOLD_ENDING",
+    });
+    expect(await paymentRequests()).toHaveLength(2);
   });
 });

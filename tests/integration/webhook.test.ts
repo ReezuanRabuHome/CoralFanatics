@@ -333,7 +333,8 @@ describe("HitPay webhook", () => {
       note: "already paid; this payment needs a refund",
       processingError: null,
     });
-    expect(await db.emailOutbox.count()).toBe(2);
+    // The order's two emails, and the owner's "needs a look" for the second charge.
+    expect(await db.emailOutbox.count()).toBe(3);
     expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(2);
   });
 
@@ -381,7 +382,8 @@ describe("HitPay webhook", () => {
     expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 2 });
     expect(o.reservations.map((r) => r.status)).toEqual(["ACTIVE"]);
     expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(0);
-    expect(await db.emailOutbox.count()).toBe(0);
+    // Only the owner hears of it (to give the money back); the customer gets no confirmation.
+    expect((await db.emailOutbox.findMany()).map((m) => m.template)).toEqual(["order-new-owner"]);
     expect(await db.paymentEvent.findFirstOrThrow()).toMatchObject({ note: "amount mismatch", processingError: null });
 
     // The right amount in another currency is a mismatch too.
@@ -414,7 +416,7 @@ describe("HitPay webhook", () => {
     }
     warn.mockRestore();
     expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(0);
-    expect(await db.emailOutbox.count()).toBe(0);
+    expect((await db.emailOutbox.findMany()).map((m) => m.template)).toEqual(["order-new-owner", "order-new-owner"]);
   });
 
   test("review reasons add up, never overwrite one another, and never repeat", async () => {
@@ -496,7 +498,8 @@ describe("HitPay webhook", () => {
     expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 0 });
     expect(o.reservations.map((r) => r.status)).toEqual(["RELEASED"]);
     expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(0);
-    expect(await db.emailOutbox.count()).toBe(0);
+    // No confirmation: the owner is told to refund it, and the shopper that it will be refunded.
+    expect((await db.emailOutbox.findMany({ orderBy: { template: "asc" } })).map((m) => m.template)).toEqual(["order-new-owner", "order-paid-late"]);
     expect(await db.paymentEvent.findFirstOrThrow({ where: { dedupeKey: { endsWith: ":pay_late" } } })).toMatchObject({ note: "late payment, refund needed" });
     // A repeat changes nothing, and releasing a paid order is a no-op.
     expect(await deliver(event(p, "completed", {}, "pay_late"))).toEqual({ status: 200 });
@@ -548,6 +551,68 @@ describe("HitPay webhook", () => {
     expect(await deliver(event(q))).toEqual({ status: 200 });
     const [mail] = await db.emailOutbox.findMany({ where: { template: "order-confirmation", payload: { path: ["number"], equals: q.number } } });
     expect((mail!.payload as { fulfilment: unknown }).fulfilment).toEqual({ method: "COLLECTION", date: day!.value, window: "12:00 – 16:00" });
+  });
+
+  test("a review flag queues the owner's email once per order and reason", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const owner = (number: string) =>
+      db.emailOutbox.findMany({ where: { template: "order-new-owner", payload: { path: ["number"], equals: number } }, orderBy: { createdAt: "asc" } });
+    // Paid twice, then a third time: one "needs a look" email for "paid twice", beside the order's own new-order email.
+    const p = await place([coral(), salt(2)]);
+    expect(await deliver(event(p, "completed", {}, "pay_one"))).toEqual({ status: 200 });
+    expect(await deliver(event(p, "completed", {}, "pay_two"))).toEqual({ status: 200 });
+    expect(await deliver(event(p, "completed", {}, "pay_three"))).toEqual({ status: 200 });
+    let mails = await owner(p.number);
+    expect(mails.map((m) => (m.payload as { reviewFor?: string }).reviewFor ?? null)).toEqual([null, "Paid twice; one payment needs a refund"]);
+    expect(mails[1]).toMatchObject({ to: store.email, status: "PENDING" });
+    expect(mails[1]!.payload).toMatchObject({ number: p.number, reviewReason: "Paid twice; one payment needs a refund", paidCents: p.totalCents });
+
+    // An amount that doesn't match, delivered twice (two charges): one email, saying what was actually taken.
+    const q = await place([coral(1)]);
+    expect(await deliver(event(q, "completed", { amount: "1.00" }, "pay_short1"))).toEqual({ status: 200 });
+    expect(await deliver(event(q, "completed", { amount: "1.00" }, "pay_short2"))).toEqual({ status: 200 });
+    mails = await owner(q.number);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.payload).toMatchObject({ reviewFor: "Paid amount doesn't match the order total", paidCents: 12_000 });
+    // (The request said 1.00 but the payment itself took the full amount here; what the payment took is what is shown.)
+    // The customer is never sent the owner's note.
+    expect(await db.emailOutbox.count({ where: { template: "order-confirmation", payload: { path: ["number"], equals: q.number } } })).toBe(0);
+    warn.mockRestore();
+  });
+
+  test("a late payment that can't be filled: the shopper is told it will be refunded, and the owner is told to look", async () => {
+    const p = await place([coral(), salt(2)]);
+    expect(await releaseOrder(p.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    await place([coral()], { email: "other@example.com" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_late"))).toEqual({ status: 200 });
+    expect(await deliver(event(p, "completed", {}, "pay_late"))).toEqual({ status: 200 });
+    warn.mockRestore();
+    const mails = await db.emailOutbox.findMany({ where: { payload: { path: ["number"], equals: p.number } }, orderBy: { template: "asc" } });
+    expect(mails.map((m) => [m.template, m.to])).toEqual([
+      ["order-new-owner", store.email],
+      ["order-paid-late", "shopper@example.com"],
+    ]);
+    expect(mails[0]!.payload).toMatchObject({ reviewFor: "Paid after the hold expired; some items were sold — refund needed", paidCents: p.totalCents });
+    expect(mails[1]!.payload).toMatchObject({ reviewReason: null, paidCents: p.totalCents });
+  });
+
+  test("a cancelled order's open payment is closed with its hold, and a late payment for it still finds it", async () => {
+    const p = await place([coral(), salt(2)]);
+    expect(await releaseOrder(p.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" })).toEqual({ released: true });
+    let o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "CANCELLED", paymentStatus: "EXPIRED" });
+    expect(o.payments.map((x) => x.status)).toEqual(["EXPIRED"]);
+    expect(history(o).slice(-2)).toEqual([
+      ["ORDER", "PENDING_PAYMENT", "CANCELLED", "CUSTOMER"],
+      ["PAYMENT", "PENDING", "EXPIRED", "CUSTOMER"],
+    ]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_after_cancel"))).toEqual({ status: 200 });
+    warn.mockRestore();
+    o = await expectSold(p.number, [0], 2);
+    expect(o).toMatchObject({ needsReview: true, reviewReason: "Paid after the hold expired; items were still available" });
+    expect(o.payments[0]).toMatchObject({ status: "COMPLETED", providerPaymentId: "pay_after_cancel" });
   });
 
   test("a webhook for an unknown order is stored and answered 200", async () => {

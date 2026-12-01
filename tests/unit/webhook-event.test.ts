@@ -27,6 +27,22 @@ describe("readHitPayEvent", () => {
     });
   });
 
+  test("the succeeded payment is the one read, wherever HitPay lists it", () => {
+    const failedFirst = {
+      ...body,
+      payments: [
+        { id: "pay_declined", status: "failed", amount: "210.00", currency: "SGD", payment_type: "card" },
+        { id: "pay_abc", status: "succeeded", amount: "210.00", currency: "SGD", payment_type: "paynow_online" },
+      ],
+    };
+    expect(readHitPayEvent(failedFirst)).toMatchObject({ paymentId: "pay_abc", paymentType: "paynow_online", paymentAmount: "210.00" });
+    // The same event listed in another order has the same key, so a repeat is still a repeat.
+    const reordered = { ...failedFirst, payments: [...failedFirst.payments].reverse() };
+    expect(dedupeKey(readHitPayEvent(reordered)!)).toBe(dedupeKey(readHitPayEvent(failedFirst)!));
+    // With no succeeded payment listed, the first one is read, as before.
+    expect(readHitPayEvent({ ...body, payments: [{ id: "pay_x", status: "pending", amount: "210.00" }] })).toMatchObject({ paymentId: "pay_x" });
+  });
+
   test("a failed event has no payments", () => {
     expect(readHitPayEvent({ ...body, status: "failed", payments: [] })).toMatchObject({
       status: "failed",

@@ -452,7 +452,13 @@ describe("placeOrder", () => {
     expect(r.holdEndsAt.getTime() - Date.now()).toBeGreaterThan(14 * 60_000);
     expect(o.reservations).toMatchObject([{ status: "ACTIVE", quantity: 1, expiresAt: r.holdEndsAt }]);
     expect(o.payments).toHaveLength(1);
-    expect(o.payments[0]).toMatchObject({ status: "PENDING", amountCents: o.totalCents, checkoutUrl: r.checkoutUrl, expiresAt: r.holdEndsAt });
+    // HitPay's page closes 2 minutes before the hold ends (the Payment row keeps HitPay's expiry).
+    expect(o.payments[0]).toMatchObject({
+      status: "PENDING",
+      amountCents: o.totalCents,
+      checkoutUrl: r.checkoutUrl,
+      expiresAt: new Date(r.holdEndsAt.getTime() - 120_000),
+    });
     expect(r.checkoutUrl).toBe(`${server.url}/checkout/${o.payments[0]!.providerPaymentRequestId}`);
     expect(o.history.map((h) => [h.field, h.fromValue, h.toValue, h.actorType])).toEqual([
       ["ORDER", null, "PENDING_PAYMENT", "CUSTOMER"],

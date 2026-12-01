@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { holdView } from "../../src/lib/hold.ts";
+import { holdView, paymentPageEndsAt } from "../../src/lib/hold.ts";
 
 test("start", () => {
   const v = holdView(0);
@@ -34,4 +34,12 @@ test("expired", () => {
 test("reduced steps per minute", () => {
   assert.equal(holdView(30_500, { reduced: true }).fraction, 1);
   assert.equal(holdView(61_000, { reduced: true }).fraction, 14 / 15);
+});
+
+test("HitPay's page closes before the hold: 2 minutes early, a quarter of a very short hold", () => {
+  const end = new Date("2026-12-01T10:15:00.000Z");
+  assert.equal(paymentPageEndsAt(end, 900).toISOString(), "2026-12-01T10:13:00.000Z");
+  assert.equal(paymentPageEndsAt(end, 60).toISOString(), "2026-12-01T10:14:45.000Z");
+  assert.equal(paymentPageEndsAt(end, 300).toISOString(), "2026-12-01T10:13:45.000Z");
+  assert.equal(paymentPageEndsAt(end, 3600).toISOString(), "2026-12-01T10:13:00.000Z");
 });
