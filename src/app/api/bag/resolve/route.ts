@@ -11,16 +11,35 @@ const MAX_BODY = 20_000;
 const HEADERS = { "cache-control": "no-store" };
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...HEADERS, ...extra } });
 
+/** The body as text, or null as soon as it holds more than `max` bytes. */
+async function readText(req: Request, max: number): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function POST(req: Request) {
   const limit = await limitRequest(`bag:${clientIp(req.headers)}`, 60, 60_000);
   if (!limit.ok) return json({ error: "Too many requests. Try again shortly." }, 429, { "retry-after": String(limit.retryAfterSeconds) });
 
-  // 50 lines are about 5 KB: refuse anything much larger before reading it.
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return json({ error: "That request is too large." }, 413);
+  // 50 lines are about 5 KB. The body is read as it arrives and dropped once it passes the limit, whether or
+  // not the request says how long it is (a chunked request doesn't), so a huge body is never held in memory.
+  const text = await readText(req, MAX_BODY);
+  if (text === null) return json({ error: "That request is too large." }, 413);
   let body: unknown;
   try {
-    const text = await req.text();
-    if (text.length > MAX_BODY) return json({ error: "That request is too large." }, 413);
     body = JSON.parse(text);
   } catch {
     return json({ error: "Send the bag as JSON." }, 400);

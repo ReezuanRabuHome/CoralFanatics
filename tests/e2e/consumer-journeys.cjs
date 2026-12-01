@@ -87,7 +87,11 @@ function expect(cond, msg) {
     while (!(await inc.isDisabled())) await inc.click();
     await m.getByRole("button", { name: "Add to bag" }).last().click();
     await m.getByRole("button", { name: "Continue shopping" }).click();
+    // Opening the drawer looks the bag up again: the note must still be there once that answer is in.
+    const looked = m.waitForResponse((r) => r.url().includes("/api/bag/resolve"));
     await m.getByRole("button", { name: "Add to bag" }).last().click();
+    await looked;
+    await m.waitForTimeout(300);
     const notice = m.getByRole("dialog", { name: "Your bag" }).getByRole("status");
     expect(/We only have 3 of Reef Salt Mix, so your bag now holds 3\./.test(await notice.innerText()), "no stock-limit message");
   });
@@ -606,6 +610,51 @@ function expect(cond, msg) {
     await o.getByRole("button", { name: /^Bag/ }).click();
     await drawer.getByText("1 item is no longer available and was removed.").waitFor();
     expect((await o.evaluate(() => localStorage.getItem("cf-bag-v1"))) === "[]", "removed line stayed in storage");
+    await c.close();
+  });
+
+  await check("A removal note survives the drawer's own lookup", async () => {
+    const c = await browser.newContext({ ...devices["iPhone 13"] });
+    const o = await c.newPage();
+    watch(o);
+    await o.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await o.getByRole("button", { name: "Add to bag" }).first().click();
+    const drawer = o.getByRole("dialog", { name: "Your bag" });
+    await drawer.getByRole("link", { name: "Checkout" }).waitFor();
+    // Two lines, one of them a coral that has been sold.
+    await o.evaluate(() => {
+      const lines = JSON.parse(localStorage.getItem("cf-bag-v1") || "[]");
+      localStorage.setItem("cf-bag-v1", JSON.stringify([...lines, { kind: "specimen", code: "CF-SPS-0131" }]));
+    });
+    const first = o.waitForResponse((r) => r.url().includes("/api/bag/resolve"));
+    await o.reload({ waitUntil: "load" });
+    await first;
+    const second = o.waitForResponse((r) => r.url().includes("/api/bag/resolve"));
+    await o.getByRole("button", { name: /^Bag/ }).click();
+    await second;
+    await o.waitForTimeout(300);
+    await drawer.getByText("1 item is no longer available and was removed.").waitFor({ timeout: 2000 });
+    await drawer.getByText("Yellow Watchman Goby").waitFor();
+    await c.close();
+  });
+
+  await check("Checkout opened directly never flashes an empty bag", async () => {
+    const c = await browser.newContext({ ...devices["iPhone 13"] });
+    const o = await c.newPage();
+    watch(o);
+    await o.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await o.getByRole("button", { name: "Add to bag" }).first().click();
+    await o.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).waitFor();
+    await o.addInitScript(() => {
+      window.__sawEmpty = false;
+      const look = () => {
+        if ([...document.querySelectorAll("h1")].some((h) => h.textContent === "Your bag is empty")) window.__sawEmpty = true;
+      };
+      new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
+    });
+    await o.goto(BASE + "/checkout", { waitUntil: "load" });
+    await o.getByRole("button", { name: /^Pay/ }).waitFor();
+    expect((await o.evaluate(() => window.__sawEmpty)) === false, "the empty-bag page showed while the bag was loading");
     await c.close();
   });
 

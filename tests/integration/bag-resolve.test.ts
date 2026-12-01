@@ -3,6 +3,7 @@ import { seed } from "../../prisma/seed";
 import { POST } from "@/app/api/bag/resolve/route";
 import { limitRequest } from "@/modules/auth/rate-limit";
 import { resolveBag } from "@/modules/storefront/bag";
+import { parseBagLines } from "@/modules/storefront/bag-lines";
 import { db, resetData } from "./helpers";
 
 beforeEach(async () => {
@@ -93,6 +94,22 @@ describe("bag resolve", () => {
     expect(await resolveBag([{ kind: "variant", variantId: v.id, qty: 1 }])).toEqual({ lines: [], removed: 1, capped: 0 });
   });
 
+  test("with 150 in stock a line holds at most 99 and survives", async () => {
+    const v = await variantOf("reef-salt-mix", "desc");
+    await db.inventoryItem.update({ where: { id: v.inventoryItem!.id }, data: { onHand: 150, reserved: 0 } });
+    const r = await resolveBag(parseBagLines([{ kind: "variant", variantId: v.id, qty: 150 }]));
+    expect(r.removed).toBe(0);
+    expect(r.lines[0]).toMatchObject({ qty: 99, maxQty: 99 });
+    expect(r.capped).toBe(0); // the parser already held it at 99
+    expect((await resolveBag([{ kind: "variant", variantId: v.id, qty: 150 }])).capped).toBe(1);
+    // Duplicates merge to at most 99 too.
+    const merged = await resolveBag([
+      { kind: "variant", variantId: v.id, qty: 60 },
+      { kind: "variant", variantId: v.id, qty: 60 },
+    ]);
+    expect(merged.lines[0]!.qty).toBe(99);
+  });
+
   test("a draft product's variant is removed", async () => {
     const v = await variantOf("royal-gramma");
     const keep = await variantOf("yellow-watchman-goby");
@@ -119,6 +136,28 @@ describe("bag resolve", () => {
       new Request("http://localhost/api/bag/resolve", { method: "POST", body: "{nope", headers: { "x-forwarded-for": "203.0.113.9" } }),
     );
     expect(notJson.status).toBe(400);
+  });
+
+  test("a streamed body over 20 KB with no Content-Length is refused with 413", async () => {
+    const chunk = new TextEncoder().encode(" ".repeat(4096));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 100) return controller.close(); // 400 KB if it were read to the end
+        sent++;
+        controller.enqueue(chunk);
+      },
+    });
+    const req = new Request("http://localhost/api/bag/resolve", {
+      method: "POST",
+      headers: { "x-forwarded-for": "203.0.113.20" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    const res = await POST(req);
+    expect(res.status).toBe(413);
+    expect(sent).toBeLessThan(10); // stopped reading soon after the limit
   });
 
   test("the 61st request in a minute is refused with 429 and Retry-After", async () => {

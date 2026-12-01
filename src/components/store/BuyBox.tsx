@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ProductView } from "@/modules/storefront/types";
 import { formatPrice } from "@/lib/money";
+import { MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
 import { policies } from "@/config/placeholders";
 import { AddToBagButton, QtyStepper } from "@/components/store/bag";
 
@@ -48,7 +49,7 @@ export function BuyBox({ p }: { p: ProductView }) {
       )}
 
       <div className="mt-8 hidden items-center gap-3 lg:flex">
-        {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
+        {v.stock > 0 && <QtyStepper value={qty} max={Math.min(v.stock, MAX_LINE_QTY)} onChange={setQty} />}
         <div className="flex-1">
           {v.stock > 0 ? (
             <AddToBagButton line={{ kind: "variant", variantId: v.id, qty }} className="btn btn-primary btn-lg w-full" />
@@ -61,7 +62,7 @@ export function BuyBox({ p }: { p: ProductView }) {
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-3 border-t border-line bg-surface/85 px-5 py-3 backdrop-blur-xl lg:hidden">
-        {v.stock > 0 && <QtyStepper value={qty} max={v.stock} onChange={setQty} />}
+        {v.stock > 0 && <QtyStepper value={qty} max={Math.min(v.stock, MAX_LINE_QTY)} onChange={setQty} />}
         <div className="flex-1">
           {v.stock > 0 ? (
             <AddToBagButton line={{ kind: "variant", variantId: v.id, qty }} className="btn btn-primary w-full" />

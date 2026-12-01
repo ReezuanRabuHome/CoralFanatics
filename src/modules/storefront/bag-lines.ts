@@ -47,7 +47,8 @@ export function parseBagLines(raw: unknown): BagLine[] {
       if (CODE.test(code)) out.push({ kind: "specimen", code });
     } else if (o.kind === "variant" && typeof o.variantId === "string" && ID.test(o.variantId)) {
       const qty = o.qty;
-      if (typeof qty === "number" && Number.isInteger(qty) && qty >= 1 && qty <= MAX_LINE_QTY) out.push({ kind: "variant", variantId: o.variantId, qty });
+      // A whole number from 1 up; more than 99 is held at 99 (a line is never lost for being large).
+      if (typeof qty === "number" && Number.isInteger(qty) && qty >= 1) out.push({ kind: "variant", variantId: o.variantId, qty: Math.min(qty, MAX_LINE_QTY) });
     }
   }
   return out;

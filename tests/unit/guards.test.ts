@@ -24,7 +24,7 @@ describe("guards", () => {
    * Routes anyone may call. Each has the reason it is safe, and the code that makes it safe must be in the
    * file. Every other route needs a signed-in admin. The bag resolver and the HitPay webhook join this list.
    */
-  const PUBLIC_ROUTES: Record<string, { reason: string; mustUse: RegExp[] }> = {
+  const PUBLIC_ROUTES: Record<string, { reason: string; mustUse: RegExp[]; alsoCheck?: Record<string, RegExp[]> }> = {
     // Shop photos: serves a photo only while its coral or product passes the shop's own visibility rule.
     "src/app/media/[...key]/route.ts": {
       reason: "Shop photos of corals and products shoppers can see; drafts and hidden items are 404.",
@@ -39,6 +39,8 @@ describe("guards", () => {
         /MAX_BAG_LINES/,
         /"cache-control": "no-store"/,
       ],
+      // The visibility rules live in the helper the route calls.
+      alsoCheck: { "src/modules/storefront/bag.ts": [/visibleSpecimenWhere/, /visibleProductWhere/, /status: "AVAILABLE"/, /v\.stock <= 0/] },
     },
   };
 
@@ -51,6 +53,8 @@ describe("guards", () => {
       if (open) {
         expect(open.reason.length, r).toBeGreaterThan(20);
         for (const use of open.mustUse) expect(src, `${r} must use ${use}`).toMatch(use);
+        for (const [file, uses] of Object.entries(open.alsoCheck ?? {}))
+          for (const use of uses) expect(readFileSync(file, "utf8"), `${file} (used by ${r}) must use ${use}`).toMatch(use);
         continue;
       }
       expect(src, `${r} has no apiActor check and isn't on the public list`).toMatch(/await apiActor\(/);

@@ -42,9 +42,11 @@ describe("parseBagLines", () => {
     expect(out).toEqual([{ kind: "variant", variantId: "good", qty: 2 }]);
   });
 
-  test("a quantity must be a whole number from 1 to 99", () => {
-    for (const qty of [0, -1, 1.5, 100, NaN, Infinity]) expect(parseBagLines([{ kind: "variant", variantId: "v", qty }]), String(qty)).toEqual([]);
-    for (const qty of [1, 99]) expect(parseBagLines([{ kind: "variant", variantId: "v", qty }])).toHaveLength(1);
+  test("a quantity must be a whole number from 1 up, and is held at 99", () => {
+    for (const qty of [0, -1, 1.5, NaN, Infinity]) expect(parseBagLines([{ kind: "variant", variantId: "v", qty }]), String(qty)).toEqual([]);
+    for (const qty of [1, 99]) expect(parseBagLines([{ kind: "variant", variantId: "v", qty }])).toEqual([{ kind: "variant", variantId: "v", qty }]);
+    // A larger one is held at 99, not dropped: the line is never lost for being large.
+    expect(parseBagLines([{ kind: "variant", variantId: "v", qty: 150 }])).toEqual([{ kind: "variant", variantId: "v", qty: 99 }]);
   });
 
   test("a price, title or photo sent with a line is not kept", () => {

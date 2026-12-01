@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { productInclude, productHref, specimenHref, specimenInclude, toProductView, toSpecimenView } from "./map";
-import { lineKey, type BagLine, type BagResolution, type ResolvedLine } from "./bag-lines";
+import { lineKey, MAX_LINE_QTY, type BagLine, type BagResolution, type ResolvedLine } from "./bag-lines";
 import { loadCategoryTree, visibleProductWhere, visibleSpecimenWhere } from "./visibility";
 
 export type { BagLine, BagResolution, ResolvedLine } from "./bag-lines";
@@ -64,7 +64,9 @@ export async function resolveBag(lines: BagLine[]): Promise<BagResolution> {
       const qty = wanted.get(v.id);
       if (qty === undefined || v.stock <= 0) continue;
       const key = `v:${v.id}`;
-      if (qty > v.stock) capped++;
+      // One line holds at most 99, and never more than is left.
+      const maxQty = Math.min(v.stock, MAX_LINE_QTY);
+      if (qty > maxQty) capped++;
       found.set(key, {
         key,
         kind: "variant",
@@ -72,8 +74,8 @@ export async function resolveBag(lines: BagLine[]): Promise<BagResolution> {
         subtitle: p.variants.length > 1 ? v.name : (p.brand ?? v.name),
         href: productHref(p),
         unitCents: v.priceCents,
-        qty: Math.min(qty, v.stock),
-        maxQty: v.stock,
+        qty: Math.min(qty, maxQty),
+        maxQty,
         isLivestock: p.isLivestock,
         photoLabel: p.name,
         ...(p.photo ? { photo: p.photo } : {}),

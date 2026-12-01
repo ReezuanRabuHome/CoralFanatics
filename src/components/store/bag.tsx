@@ -14,7 +14,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { X, Minus, Plus, Check } from "lucide-react";
 import { formatPrice } from "@/lib/money";
 import { StorePhoto } from "@/components/store/StorePhoto";
-import { lineKey, parseBagLines, type BagLine, type BagResolution, type ResolvedLine } from "@/modules/storefront/bag-lines";
+import { lineKey, MAX_LINE_QTY, parseBagLines, type BagLine, type BagResolution, type ResolvedLine } from "@/modules/storefront/bag-lines";
 
 export type { BagLine, ResolvedLine };
 export { lineKey };
@@ -60,7 +60,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   const [resolved, setResolved] = useState<ResolvedLine[]>([]);
   const [status, setStatus] = useState<Status>("idle");
   const [ready, setReady] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [addedTick, setAddedTick] = useState(0);
 
@@ -69,6 +69,8 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   const resolvedRef = useRef(resolved);
   const request = useRef(0);
   const inflight = useRef(false);
+  /** True once the stored bag has been read. A child's effects run before this provider's, so a page can ask early. */
+  const loaded = useRef(false);
 
   /** Keeps the lines in state and in storage. Only the shopper's own changes, and the server's removals, come through here. */
   const commit = useCallback((next: BagLine[]) => {
@@ -81,8 +83,15 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  /** Closing the drawer clears its note. */
+  const setOpen = useCallback((v: boolean) => {
+    setOpenState(v);
+    if (!v) setNotice(null);
+  }, []);
+
   const refresh = useCallback(
     async (lines: BagLine[] = rawRef.current) => {
+      if (!loaded.current) return; // the stored bag isn't read yet: the first read resolves it
       if (lines.length === 0) {
         resolvedRef.current = [];
         setResolved([]);
@@ -117,13 +126,17 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
             l.kind === "specimen" ? { kind: "specimen", code: l.key.slice(2) } : { kind: "variant", variantId: l.key.slice(2), qty: l.qty },
           ),
         );
-        const sent = new Map(lines.map((l) => [lineKey(l), qtyOf(l)]));
-        const lowered = data.lines.filter((l) => l.kind === "variant" && l.qty < (sent.get(l.key) ?? 0));
+        // Say what this answer found new, measured against the bag as it is now (not as it was sent): a line the
+        // shopper removed meanwhile is not "removed", and a quantity already lowered on screen is not lowered again.
+        const answered = new Set(data.lines.map((l) => l.key));
+        const removed = [...now.keys()].filter((k) => !answered.has(k)).length;
+        const lowered = data.lines.filter((l) => l.kind === "variant" && l.maxQty < qtyOf(now.get(l.key) ?? { kind: "specimen", code: "" }));
         const notes = [
-          data.removed > 0 ? REMOVED_NOTE(data.removed) : null,
+          removed > 0 ? REMOVED_NOTE(removed) : null,
           lowered.length === 1 ? cappedNote(lowered[0]!) : lowered.length > 1 ? `${lowered.length} items were lowered to what we have in stock.` : null,
         ].filter(Boolean);
-        setNotice(notes.length ? notes.join(" ") : null);
+        // Nothing new: leave the note that is showing. It goes when the shopper acts or closes the drawer.
+        if (notes.length) setNotice(notes.join(" "));
         setStatus("idle");
       } catch {
         if (id === request.current) setStatus("error"); // keep the lines and what was last resolved
@@ -150,6 +163,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       /* storage unavailable or not valid: the bag starts empty */
     }
     rawRef.current = lines;
+    loaded.current = true;
     setRaw(lines);
     void refresh(lines);
   }, [refresh]);
@@ -179,7 +193,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
         // A size already in the bag: its limit is known, so the cap is applied now.
         const shown = resolvedRef.current.find((l) => l.key === k);
         const wanted = existing.qty + line.qty;
-        const qty = shown ? Math.min(wanted, shown.maxQty) : Math.min(wanted, 99);
+        const qty = shown ? Math.min(wanted, shown.maxQty) : Math.min(wanted, MAX_LINE_QTY);
         setNotice(shown && wanted > shown.maxQty ? cappedNote(shown) : null);
         commit(prev.map((p) => (lineKey(p) === k ? { ...p, qty } : p)));
         setResolved((r) => (resolvedRef.current = r.map((l) => (l.key === k ? { ...l, qty } : l))));
@@ -189,7 +203,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       commit([...prev, line]);
       void refresh(rawRef.current);
     },
-    [commit, refresh],
+    [commit, refresh, setOpen],
   );
 
   const clear = useCallback(() => {
@@ -203,7 +217,8 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   const setQty = useCallback(
     (key: string, qty: number) => {
       const shown = resolvedRef.current.find((l) => l.key === key);
-      const n = Math.max(1, Math.min(qty, shown?.maxQty ?? 99));
+      const n = Math.max(1, Math.min(qty, shown?.maxQty ?? MAX_LINE_QTY));
+      setNotice(null);
       commit(rawRef.current.map((p) => (lineKey(p) === key && p.kind === "variant" ? { ...p, qty: n } : p)));
       setResolved((r) => (resolvedRef.current = r.map((l) => (l.key === key ? { ...l, qty: n } : l))));
     },
@@ -211,6 +226,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   );
   const remove = useCallback(
     (key: string) => {
+      setNotice(null);
       commit(rawRef.current.filter((p) => lineKey(p) !== key));
       setResolved((r) => (resolvedRef.current = r.filter((l) => l.key !== key)));
       if (rawRef.current.length === 0) setStatus("idle");
@@ -243,7 +259,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       refresh: reload,
       has: (key) => inBag.has(key),
     };
-  }, [raw, resolved, open, add, setQty, remove, clear, notice, addedTick, ready, status, reload]);
+  }, [raw, resolved, open, setOpen, add, setQty, remove, clear, notice, addedTick, ready, status, reload]);
 
   return (
     <Ctx.Provider value={value}>
