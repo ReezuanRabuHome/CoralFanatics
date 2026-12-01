@@ -24,8 +24,10 @@ import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
 import { ORDER_CONFIRMATION_TEMPLATE } from "@/modules/checkout/order-email";
 import { handleHitPayWebhook } from "@/modules/payments/webhook";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { advanceOrder, addOrderNote, cancelOrder, getOrder, listOrders, recordRefund, resolveReview } from "@/modules/orders/service";
+import { advanceOrder, addOrderNote, cancelOrder, recordRefund, resolveReview } from "@/modules/orders/service";
+import { getOrder, listOrders } from "@/modules/orders/read";
 import { exportOrders } from "@/modules/orders/export";
+import { getCoral } from "@/modules/livestock/service";
 import type { OrderQuery } from "@/modules/orders/query";
 
 const CHANGED = "This order changed. Refresh and try again.";
@@ -118,15 +120,19 @@ async function place(lines: PlaceOrderInput["lines"] = [coral(), salt(2)], metho
 }
 type Placed = Awaited<ReturnType<typeof place>>;
 
-async function pay(p: Placed) {
+/** HitPay's signed "completed" event. `amount` overrides what was paid; `noPayment` sends no payments array (as some repeats do). */
+async function pay(p: Placed, opts: { amount?: string; noPayment?: boolean } = {}) {
+  const amount = opts.amount ?? p.amount;
   const body = {
     id: p.requestId,
     name: "Sam Tan",
-    amount: p.amount,
+    amount,
     currency: "SGD",
     status: "completed",
     reference_number: p.number,
-    payments: [{ id: `pay_${randomUUID().slice(0, 8)}`, status: "succeeded", amount: p.amount, currency: "SGD", payment_type: "paynow_online" }],
+    ...(opts.noPayment
+      ? {}
+      : { payments: [{ id: `pay_${randomUUID().slice(0, 8)}`, status: "succeeded", amount, currency: "SGD", payment_type: "paynow_online" }] }),
   };
   const raw = Buffer.from(JSON.stringify(body), "utf8");
   const headers = new Headers({ "hitpay-signature": createHmac("sha256", FAKE.salt).update(raw).digest("hex"), "hitpay-event-type": "completed" });
@@ -464,6 +470,145 @@ describe("needs review", () => {
   });
 });
 
+describe("cancelling: the harder cases", () => {
+  test("refunded on an order still awaiting payment releases the hold, records the refund and clears the flag", async () => {
+    const p = await place([coral(0), salt(2)]);
+    // HitPay took a different amount: the payment is recorded, the order flagged, the hold kept.
+    await pay(p, { amount: "1.00" });
+    const flagged = await orderOf(p.number);
+    expect(flagged).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true });
+    expect(flagged.payments.map((x) => x.status)).toEqual(["COMPLETED"]);
+
+    ok(await resolveReview(owner(), { number: p.number, outcome: "refunded", note: "Refunded the odd payment", reference: "HP-77" }));
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED", paymentStatus: "REFUNDED", needsReview: false });
+    expect(o.payments.map((x) => [x.status, x.refundedCents])).toEqual([["REFUNDED", p.totalCents]]);
+    expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE", reservedOrderId: null });
+    expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 0 });
+    expect((await audits("order.review_resolved")).map((a) => a.after)).toEqual([expect.objectContaining({ outcome: "refunded" })]);
+    expect((await audits("order.refund_recorded")).map((a) => a.after)).toEqual([expect.objectContaining({ amountCents: p.totalCents, reference: "HP-77" })]);
+    expect((await audits("order.cancelled")).map((a) => a.actorUserId)).toEqual([f.owner.id]);
+  });
+
+  test("an unpaid order that took money or needs review is cancelled by the Owner only", async () => {
+    const p = await place([coral(0)]);
+    await pay(p, { amount: "1.00" });
+    expect(await orderOf(p.number)).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true });
+    for (const actor of [staff(), dev()])
+      expect(await cancelOrder(actor, { number: p.number, reason: "Mistake", notReturnable: [] })).toEqual({
+        ok: false,
+        error: "Only an Owner can cancel an order that took a payment or needs review.",
+      });
+    expect(ok(await getOrder(staff(), p.number)).order.can.cancel).toBe(false);
+    expect(ok(await getOrder(owner(), p.number)).order.can.cancel).toBe(true);
+    expect(ok(await cancelOrder(owner(), { number: p.number, reason: "Refunding in HitPay", notReturnable: [] })).refundableCents).toBe(p.totalCents);
+    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED" });
+  });
+
+  test("a coral changed since the sale is left alone and listed as notSoldToThisOrder", async () => {
+    const p = await paidOrder([coral(0), coral(1)]);
+    // Someone moved coral 1 after the sale (restored and marked unavailable, say).
+    await db.specimen.update({
+      where: { id: f.corals[1]!.id },
+      data: { status: "UNAVAILABLE", unavailableReason: "QUARANTINE", soldOrderItemId: null, soldChannel: null, soldAt: null },
+    });
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Customer cancelled", notReturnable: [] }));
+    expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE" });
+    expect(await coralRow(1)).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "QUARANTINE" });
+    const moves = await db.inventoryMovement.findMany({ where: { orderId: p.orderId, userId: f.owner.id } });
+    expect(moves.map((m) => m.specimenId)).toEqual([f.corals[0]!.id]);
+    const [a] = await audits("order.cancelled");
+    expect(a!.after).toMatchObject({ returned: [f.corals[0]!.code], lost: [], notSoldToThisOrder: [f.corals[1]!.code] });
+  });
+
+  test("counted items already handed over can be kept off the shelf", async () => {
+    const p = await paidOrder([coral(0), salt(3)]);
+    for (const to of ["PREPARING", "READY_FOR_COLLECTION", "COLLECTED"] as const)
+      ok(await advanceOrder(staff(), { number: p.number, to, emailCustomer: false }));
+    expect(await saltRow()).toMatchObject({ onHand: 47 });
+    expect(await cancelOrder(owner(), { number: p.number, reason: "x", notReturnable: [], keepOffShelf: ["not-a-line"] })).toEqual({
+      ok: false,
+      error: "That item isn't in this order.",
+    });
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Collected, then disputed", notReturnable: [f.corals[0]!.code], keepOffShelf: [f.salt] }));
+    expect(await saltRow()).toMatchObject({ onHand: 47 });
+    expect(await db.inventoryMovement.count({ where: { orderId: p.orderId, type: "RETURN" } })).toBe(0);
+    const [a] = await audits("order.cancelled");
+    expect(a!.after).toMatchObject({ stock: [], keptOffShelf: [{ item: "SKU-SALT", qty: 3 }], lost: [f.corals[0]!.code] });
+    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED" });
+    // Only for a paid order: an unpaid one holds no stock off the shelf.
+    const u = await place([salt(1)]);
+    expect(await cancelOrder(staff(), { number: u.number, reason: "x", notReturnable: [], keepOffShelf: [f.salt] })).toEqual({
+      ok: false,
+      error: "Only items from a paid order can be kept off the shelf.",
+    });
+  });
+
+  test("a cancel racing an advance: one wins, the other is told the order changed or closed", async () => {
+    for (let round = 0; round < 3; round++) {
+      await db.inventoryItem.update({ where: { id: f.saltItem }, data: { onHand: 50 } });
+      const p = await paidOrder([salt(1)]);
+      const [cancel, advance] = await Promise.all([
+        cancelOrder(owner(), { number: p.number, reason: "Race", notReturnable: [], fulfilmentStatus: "UNFULFILLED" }),
+        advanceOrder(staff(), { number: p.number, to: "PREPARING", emailCustomer: true }),
+      ]);
+      expect([cancel.ok, advance.ok].filter(Boolean)).toHaveLength(1);
+      const o = await orderOf(p.number);
+      if (cancel.ok) {
+        expect(advance).toEqual({ ok: false, error: "This order is closed." });
+        expect(o).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED" });
+        expect((await saltRow()).onHand).toBe(50);
+      } else {
+        expect(cancel).toEqual({ ok: false, error: CHANGED });
+        expect(o).toMatchObject({ status: "CONFIRMED", fulfilmentStatus: "PREPARING" });
+        expect((await saltRow()).onHand).toBe(49);
+      }
+    }
+    // Both orders, one after the other, so each branch is pinned whichever won the race above.
+    const first = await paidOrder([salt(1)]);
+    ok(await advanceOrder(staff(), { number: first.number, to: "PREPARING", emailCustomer: true }));
+    expect(await cancelOrder(owner(), { number: first.number, reason: "Stale", notReturnable: [], fulfilmentStatus: "UNFULFILLED" })).toEqual({
+      ok: false,
+      error: CHANGED,
+    });
+    ok(await cancelOrder(owner(), { number: first.number, reason: "Fresh", notReturnable: [], fulfilmentStatus: "PREPARING" }));
+    expect(await advanceOrder(staff(), { number: first.number, to: "READY_FOR_COLLECTION", emailCustomer: true })).toEqual({
+      ok: false,
+      error: "This order is closed.",
+    });
+  });
+
+  test("the coral page names the cancel in its history", async () => {
+    const p = await paidOrder([coral(0), coral(1)]);
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Customer cancelled", notReturnable: [f.corals[1]!.code] }));
+    const back = ok(await getCoral(owner(), f.corals[0]!.code)).coral.history.map((h) => h.label);
+    const lost = ok(await getCoral(owner(), f.corals[1]!.code)).coral.history.map((h) => h.label);
+    expect(back).toContain(`Order ${p.number} cancelled: back on sale`);
+    expect(lost).toContain(`Not returnable after order ${p.number} was cancelled: lost`);
+  });
+});
+
+describe("the webhook after a refund", () => {
+  test("a repeat of the same charge after a partial refund doesn't flag the order", async () => {
+    const p = await paidOrder([coral(0), salt(1)]);
+    ok(await recordRefund(owner(), { number: p.number, amountCents: 1_000, reference: "HP-1", note: "" }));
+    // The same charge again, delivered without its payment id (so it isn't a duplicate of the stored event).
+    await pay(p, { noPayment: true });
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", needsReview: false });
+    expect(await audits("order.review_flagged")).toHaveLength(0);
+
+    // A refunded payment row stays refunded, with its payment id, when a genuine second charge arrives; that charge is flagged.
+    ok(await recordRefund(owner(), { number: p.number, amountCents: p.totalCents - 1_000, reference: "HP-2", note: "" }));
+    const before = (await orderOf(p.number)).payments[0]!;
+    await pay(p);
+    const o2 = await orderOf(p.number);
+    expect(o2.payments).toHaveLength(1);
+    expect(o2.payments[0]).toMatchObject({ status: "REFUNDED", refundedCents: p.totalCents, providerPaymentId: before.providerPaymentId });
+    expect(o2).toMatchObject({ paymentStatus: "REFUNDED", needsReview: true, reviewReason: "Paid twice; one payment needs a refund" });
+  });
+});
+
 describe("the list", () => {
   /** A bare order row for tab tests: no lines needed. `scheduled` is a Singapore day. */
   let seq = 20_000;
@@ -596,6 +741,41 @@ describe("the list", () => {
     expect(cell(dan, "Customer")).toBe("Dan =SUM(A1)");
     expect(r.filename).toMatch(/^coral-fanatics-orders-\d{4}-\d{2}-\d{2}\.xlsx$/);
     expect((await audits("order.exported")).length).toBe(4);
+  });
+
+  test("only the Owner's export carries customer contact details, and the audit row holds no search text", async () => {
+    await bare({ name: "Bob Tan", total: 3_000 });
+    const headersOf = async (actor: ReturnType<typeof owner>) => {
+      const r = ok(await exportOrders(actor, { tab: "all", q: "Bob Tan" }, { now: NOW }));
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(r.file as unknown as ArrayBuffer);
+      const ws = wb.worksheets[0]!;
+      const about = wb.getWorksheet("About this export")!;
+      const aboutText = JSON.stringify(about.getSheetValues());
+      return { r, ws, headers: (ws.getRow(1).values as unknown[]).slice(1), aboutText, values: JSON.stringify(ws.getSheetValues()) };
+    };
+    for (const actor of [staff(), dev()]) {
+      const { headers, values } = await headersOf(actor);
+      expect(headers).not.toContain("Customer");
+      expect(headers).not.toContain("Email");
+      expect(headers).not.toContain("Phone");
+      expect(headers).toContain("Order");
+      expect(headers).toContain("Total");
+      expect(values).not.toContain("Bob Tan");
+    }
+    const o = await headersOf(owner());
+    expect(o.headers.slice(2, 5)).toEqual(["Customer", "Email", "Phone"]);
+    expect(o.values).toContain("Bob Tan");
+    // The header and the filename use the given clock: 00:30 on 2 Dec in Singapore.
+    expect(o.r.filename).toBe("coral-fanatics-orders-2026-12-02.xlsx");
+    expect(o.aboutText).toContain("2 Dec 2026");
+    // The audit row names the filters used, never the search words (they can be a customer's name or phone).
+    const rows = await audits("order.exported");
+    expect(rows).toHaveLength(3);
+    for (const a of rows) {
+      expect(JSON.stringify(a.after)).not.toContain("Bob");
+      expect(a.after).toMatchObject({ tab: "all", filters: ["q"] });
+    }
   });
 
   test("getOrder shows the detail and what the viewer may do", async () => {

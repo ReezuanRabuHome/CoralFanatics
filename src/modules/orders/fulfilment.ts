@@ -53,12 +53,23 @@ export const canAdvance = (method: FulfilmentMethod, from: FulfilmentStatus, to:
 /** Money came in (and may have gone back): such an order is cancelled by the Owner only. */
 export const isPaidStatus = (s: PaymentStatus): boolean => s === "PAID" || s === "PARTIALLY_REFUNDED" || s === "REFUNDED";
 
-/** The permission cancelling needs: the Owner's `orders.cancelPaid` once money came in, otherwise `orders.fulfil`. */
-export const cancelPermission = (paymentStatus: PaymentStatus): Permission => (isPaidStatus(paymentStatus) ? "orders.cancelPaid" : "orders.fulfil");
+/**
+ * What else makes cancelling the Owner's call on an order not marked paid: a payment row that took money (an amount
+ * HitPay took that didn't match, say), or a review flag.
+ */
+export type CancelFlags = { moneyTaken?: boolean; needsReview?: boolean };
 
-/** Whether a role may cancel an order with this payment status (the screens ask; the service checks with `can`). */
-export function canCancel({ paymentStatus, role }: { paymentStatus: PaymentStatus; role: Role }): boolean {
-  return can({ id: "-", role, status: "ACTIVE", grantedPermissions: [] }, cancelPermission(paymentStatus));
+/** Cancelling an order that never took money and isn't flagged: anyone who fulfils orders. */
+export const isPlainUnpaid = (paymentStatus: PaymentStatus, flags: CancelFlags = {}): boolean =>
+  !isPaidStatus(paymentStatus) && !flags.moneyTaken && !flags.needsReview;
+
+/** The permission cancelling needs: the Owner's `orders.cancelPaid` once money came in (or the order is flagged), otherwise `orders.fulfil`. */
+export const cancelPermission = (paymentStatus: PaymentStatus, flags: CancelFlags = {}): Permission =>
+  isPlainUnpaid(paymentStatus, flags) ? "orders.fulfil" : "orders.cancelPaid";
+
+/** Whether a role may cancel such an order (the screens ask; the service checks with `can`). */
+export function canCancel({ paymentStatus, role, ...flags }: { paymentStatus: PaymentStatus; role: Role } & CancelFlags): boolean {
+  return can({ id: "-", role, status: "ACTIVE", grantedPermissions: [] }, cancelPermission(paymentStatus, flags));
 }
 
 export const FULFILMENT_LABEL: Record<FulfilmentStatus, string> = {

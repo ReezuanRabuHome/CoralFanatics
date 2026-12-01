@@ -3,18 +3,29 @@ import { writeWorkbook, type SheetColumn, type SheetValue } from "@/lib/xlsx";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { requireCan, run, type Result } from "@/modules/shared/service";
+import { allows } from "./common";
 import { sgDay } from "@/modules/shared/table-query";
 import { FULFILMENT_LABEL, METHOD_LABEL, PAYMENT_LABEL } from "./fulfilment";
 import { describeOrderFilters, describeOrderSort, TAB_LABEL, type OrderQuery } from "./query";
-import { listOrders } from "./service";
+import { listOrders } from "./read";
 
-/** The Orders list as an Excel sheet: exactly the rows the table shows, in the same order (one query: listOrders). */
-const COLUMNS: SheetColumn[] = [
-  { header: "Order", key: "number", type: "text", width: 12 },
-  { header: "Placed", key: "placed", type: "datetime", width: 18 },
+/**
+ * The Orders list as an Excel sheet: exactly the rows the table shows, in the same order (one query: listOrders).
+ *
+ * A file of every customer's name, email and phone is a customer data export, which Deliverable 6 §10 gives the Owner
+ * only (`customers.export`). For everyone else the contact columns are left out entirely: the sheet keeps the order
+ * number, money, status and schedule, and the screen still shows contact details to those allowed to see them.
+ */
+const CONTACT_COLUMNS: SheetColumn[] = [
   { header: "Customer", key: "customer", type: "text", width: 24 },
   { header: "Email", key: "email", type: "text", width: 28 },
   { header: "Phone", key: "phone", type: "text", width: 14 },
+];
+const LEAD_COLUMNS: SheetColumn[] = [
+  { header: "Order", key: "number", type: "text", width: 12 },
+  { header: "Placed", key: "placed", type: "datetime", width: 18 },
+];
+const ORDER_COLUMNS: SheetColumn[] = [
   { header: "Items", key: "items", type: "int", width: 8 },
   { header: "Total", key: "total", type: "money", width: 12 },
   { header: "Payment", key: "payment", type: "text", width: 18 },
@@ -35,13 +46,13 @@ export function exportOrders(actor: Actor, query: OrderQuery, opts: { now?: Date
     await requireCan(actor, "orders.view", "You don't have permission to see orders.");
     const listed = await listOrders(actor, query, opts);
     if (!listed.ok) throw new Error(listed.error);
+    const withContacts = (await allows(actor))("customers.export");
+    const columns = [...LEAD_COLUMNS, ...(withContacts ? CONTACT_COLUMNS : []), ...ORDER_COLUMNS];
 
     const rows: Record<string, SheetValue>[] = listed.orders.map((o) => ({
       number: o.number,
       placed: o.placedAt,
-      customer: o.customerName,
-      email: o.email,
-      phone: o.phone,
+      ...(withContacts ? { customer: o.customerName, email: o.email, phone: o.phone } : {}),
       items: o.itemCount,
       total: o.totalCents,
       payment: PAYMENT_LABEL[o.paymentStatus],
@@ -57,8 +68,8 @@ export function exportOrders(actor: Actor, query: OrderQuery, opts: { now?: Date
       describeOrderFilters(query)
         .map((f) => f.text)
         .join("; ") || "None";
-    const now = new Date();
-    const file = await writeWorkbook({ name: "Orders", columns: COLUMNS, rows }, [
+    const now = opts.now ?? new Date();
+    const file = await writeWorkbook({ name: "Orders", columns, rows }, [
       ["Exported by", `${actor.name} (${actor.email})`],
       ["Exported at", sgTime(now)],
       ["Tab", TAB_LABEL[query.tab]],
@@ -72,7 +83,8 @@ export function exportOrders(actor: Actor, query: OrderQuery, opts: { now?: Date
       action: "order.exported",
       entityType: "order",
       entityId: "export",
-      after: { tab: query.tab, filters, rows: rows.length },
+      // The filters by name only: the search words can be a customer's name, phone or email.
+      after: { tab: query.tab, filters: describeOrderFilters(query).map((f) => f.param), sort: query.sort ?? null, rows: rows.length, contacts: withContacts },
     });
     return { file, filename: `coral-fanatics-orders-${sgDay(now)}.xlsx`, rows: rows.length };
   });

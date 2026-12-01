@@ -3,7 +3,10 @@ import { revalidatePath } from "next/cache";
 import { requireActor } from "@/modules/auth/session";
 import * as orders from "./service";
 
-/** Thin wrappers for the order screens (Task 2). The service re-checks every permission and rule. */
+/**
+ * Thin wrappers for the order screens (Task 2). The service re-checks every permission and rule.
+ * (`cancelOrderAdminAction`, not `cancelOrderAction`: that name is the shopper's own cancel in checkout/actions.ts.)
+ */
 const refresh = (input: unknown) => {
   revalidatePath("/admin/orders");
   const n = input && typeof input === "object" && "number" in input ? String((input as { number: unknown }).number) : "";
@@ -17,7 +20,7 @@ export async function advanceOrderAction(input: unknown) {
   return r;
 }
 
-export async function cancelOrderAction(input: unknown) {
+export async function cancelOrderAdminAction(input: unknown) {
   const actor = await requireActor();
   const r = await orders.cancelOrder(actor, input);
   refresh(input);

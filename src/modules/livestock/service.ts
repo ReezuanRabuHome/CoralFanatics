@@ -649,6 +649,10 @@ function historyLabel(action: string, after: Record<string, unknown> | null): st
       return `In-store sale undone: ${a.note ?? ""}`;
     case "coral.loss_undone":
       return `Restored after loss: ${a.note ?? ""}`;
+    case "coral.order_cancelled":
+      return `Order ${a.order ?? ""} cancelled: back on sale`;
+    case "coral.lost_on_cancel":
+      return `Not returnable after order ${a.order ?? ""} was cancelled: lost`;
     case "coral.photos_added":
       return `${a.added} photo${a.added === 1 ? "" : "s"} added`;
     case "coral.photos_reordered":

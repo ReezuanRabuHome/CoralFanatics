@@ -3,14 +3,10 @@ import { store } from "@/config/placeholders";
 import { env } from "@/env";
 import type { OrderStatus, PaymentStatus, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import {
-  ORDER_CONFIRMATION_TEMPLATE,
-  ORDER_NEW_OWNER_TEMPLATE,
-  ORDER_PAID_LATE_TEMPLATE,
-  orderEmailPayload,
-  type OrderEmailPayload,
-} from "@/modules/checkout/order-email";
+import { ORDER_CONFIRMATION_TEMPLATE, ORDER_NEW_OWNER_TEMPLATE, ORDER_PAID_LATE_TEMPLATE } from "@/modules/checkout/order-email";
 import { ascending, withDeadlockRetry } from "@/modules/checkout/service";
+import { emailPayload } from "@/modules/orders/email";
+import { isPaidStatus } from "@/modules/orders/fulfilment";
 import { fromHitPayAmount } from "./money";
 import { verifySignature } from "./signature";
 import { dedupeKey, invalidKey, junkPayload, readHitPayEvent, storedPayload, unreadableKey, WEBHOOK_MAX_BYTES, type HitPayEvent } from "./webhook-event";
@@ -321,28 +317,11 @@ async function tellOwner(tx: Tx, o: LockedOrder, reason: string, e: HitPayEvent,
   });
 }
 
-/** The order as the emails show it, read inside this transaction (lines: corals first by code, then sizes by name). The orders service uses it too. */
-export async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<OrderEmailPayload> {
-  const full = await tx.order.findUniqueOrThrow({
-    where: { id: orderId },
-    include: {
-      items: { select: { productName: true, specimenCode: true, variantName: true, quantity: true, unitPriceCents: true, lineTotalCents: true } },
-    },
-  });
-  full.items.sort(
-    (a, b) =>
-      Number(!a.specimenCode) - Number(!b.specimenCode) ||
-      ascending(a.specimenCode ?? "", b.specimenCode ?? "") ||
-      ascending(a.productName, b.productName) ||
-      ascending(a.variantName ?? "", b.variantName ?? ""),
-  );
-  return orderEmailPayload(full, now);
-}
-
-/** Records HitPay's payment on our Payment row (once: a COMPLETED row is left as it is). */
+/** Records HitPay's payment on our Payment row (once: a COMPLETED or REFUNDED row is left as it is). */
 async function recordPayment(tx: Tx, paymentId: string, e: HitPayEvent, now: Date): Promise<void> {
+  // A refunded row stays refunded with its own payment id: the Owner's refund (Phase 6) is never undone here.
   await tx.payment.updateMany({
-    where: { id: paymentId, status: { not: "COMPLETED" } },
+    where: { id: paymentId, status: { notIn: ["COMPLETED", "REFUNDED"] } },
     data: { status: "COMPLETED", paidAt: now, providerPaymentId: e.paymentId, method: e.paymentType },
   });
 }
@@ -374,11 +353,12 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   }
   const base = { paymentId, number: o.number };
 
-  if (o.paymentStatus === "PAID") {
+  // Paid, including partly or fully refunded since (Phase 6): a repeat is not a new sale.
+  if (isPaidStatus(o.paymentStatus)) {
     const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { status: true, providerPaymentId: true } });
     // A repeat of the payment already recorded (or one that names no payment) changes nothing.
     const sameCharge = !e.paymentId || !payment.providerPaymentId || e.paymentId === payment.providerPaymentId;
-    if (payment.status === "COMPLETED" && sameCharge) return { ...base, note: "already paid" };
+    if ((payment.status === "COMPLETED" || payment.status === "REFUNDED") && sameCharge) return { ...base, note: "already paid" };
     // A second charge: on another payment request for this order (a retry after a failure, say), or on the same
     // request under a new payment id. Money to give back.
     await recordPayment(tx, paymentId, e, now);

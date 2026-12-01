@@ -95,6 +95,16 @@ describe("canCancel", () => {
     }
   });
 
+  test("an unpaid order that took a payment or needs review is the Owner's to cancel", () => {
+    for (const flags of [{ moneyTaken: true }, { needsReview: true }, { moneyTaken: true, needsReview: true }])
+      for (const paymentStatus of ["UNPAID", "PENDING", "FAILED", "EXPIRED"] as const) {
+        expect(canCancel({ paymentStatus, role: "OWNER", ...flags })).toBe(true);
+        expect(canCancel({ paymentStatus, role: "STAFF", ...flags }), `${paymentStatus} ${JSON.stringify(flags)}`).toBe(false);
+        expect(canCancel({ paymentStatus, role: "DEVELOPER", ...flags })).toBe(false);
+      }
+    expect(canCancel({ paymentStatus: "PENDING", role: "STAFF", moneyTaken: false, needsReview: false })).toBe(true);
+  });
+
   test("every payment status is one or the other", () => {
     expect(PAYMENT_STATUSES.filter(isPaidStatus)).toEqual(["PAID", "REFUNDED", "PARTIALLY_REFUNDED"]);
   });
