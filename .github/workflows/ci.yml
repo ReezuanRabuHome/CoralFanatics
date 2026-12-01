@@ -45,6 +45,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - run: npm run check:secrets
       - run: npm test
       - run: npm run test:integration
       - name: Install Playwright (same version as the dev container)
@@ -91,3 +92,18 @@ jobs:
             test-results/
             .emails/
           retention-days: 7
+
+  # The production images (Dockerfile): both targets must build. Nothing is pushed; a separate job, so the long
+  # check job above isn't slowed down.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target app -t coralfanatics-app:ci .
+      - run: docker build --target worker -t coralfanatics-worker:ci .
+      - name: The app image runs as an unprivileged user and holds no source maps or dev tools
+        run: |
+          test "$(docker run --rm --entrypoint id coralfanatics-app:ci -u)" != 0
+          test -z "$(docker run --rm --entrypoint find coralfanatics-app:ci /app -name '*.map')"
+          docker run --rm --entrypoint sh coralfanatics-app:ci -c 'test ! -e node_modules/typescript && test ! -e node_modules/prisma && test -e node_modules/@img/sharp-linux-x64'

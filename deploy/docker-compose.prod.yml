@@ -1,0 +1,122 @@
+# Production on the shop's DigitalOcean droplet (2 GB, SGP1), Deliverable 9 §7–8. From the repo folder on the server:
+#   docker compose -f deploy/docker-compose.prod.yml up -d
+# Settings and secrets: deploy/.env.production (from deploy/.env.production.example, never committed).
+# Migrations are a one-off step before starting a new version, never part of the app's start (deploy/README.md):
+#   docker compose -f deploy/docker-compose.prod.yml run --rm worker npx prisma migrate deploy
+# Images are built elsewhere (CI or a build machine) and tagged CF_IMAGE_TAG (default latest); a rollback starts the
+# previous tag. Memory limits add up to about 1.5 GB, leaving the rest of the 2 GB (plus the 2 GB swap file) to the system.
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  app:
+    <<: *common
+    image: coralfanatics-app:${CF_IMAGE_TAG:-latest}
+    build:
+      context: ..
+      target: app
+    env_file: .env.production
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend, edge]
+    # No ports: only Caddy reaches the app (app:3000 on the edge network). The Dockerfile's HEALTHCHECK calls /api/health.
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - next_cache:/app/.next/cache
+    deploy:
+      resources:
+        limits:
+          memory: 640m
+
+  worker:
+    <<: *common
+    image: coralfanatics-worker:${CF_IMAGE_TAG:-latest}
+    build:
+      context: ..
+      target: worker
+    env_file: .env.production
+    depends_on:
+      db:
+        condition: service_healthy
+    # backend for the database, edge for sending email (Resend) and asking HitPay. It listens on nothing.
+    networks: [backend, edge]
+    init: true
+    # SIGTERM lets the current run finish, then the worker stops (scripts/worker.ts).
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 320m
+
+  db:
+    <<: *common
+    image: postgres:17
+    env_file: .env.production
+    environment:
+      POSTGRES_USER: coralfanatics
+      POSTGRES_DB: coralfanatics
+    # Tuned for the 2 GB droplet (Deliverable 9 §7).
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "effective_cache_size=384MB"]
+    shm_size: 128mb
+    # No ports: the database is on the internal network only, never published on the server's address.
+    networks: [backend]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coralfanatics -d coralfanatics"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  caddy:
+    <<: *common
+    image: caddy:2
+    # Caddy runs as an ordinary user; this lets it listen on 80 and 443 inside its own network namespace only.
+    user: "1000:1000"
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=80
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [edge]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+networks:
+  # The database's network: no route out of the server.
+  backend:
+    internal: true
+  # Caddy to the app, and the app and worker out to HitPay, Resend and R2.
+  edge: {}
+
+volumes:
+  pgdata:
+  next_cache:
+  caddy_data:
+  caddy_config:

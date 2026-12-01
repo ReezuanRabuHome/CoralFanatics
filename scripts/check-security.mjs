@@ -76,7 +76,7 @@ report(hits, "no secrets found in browser files", "possible secrets");
 
 const envFiles = execSync("git ls-files", { encoding: "utf8" })
   .split("\n")
-  .filter((f) => /(^|\/)\.env(\.|$)/.test(f) && !f.endsWith(".env.example"));
+  .filter((f) => /(^|\/)\.env(\.|$)/.test(f) && !f.endsWith(".example"));
 report(envFiles, "no .env files tracked in git", ".env files tracked in git");
 
 console.log(failed ? `\n${failed} security check(s) failed` : "\nAll security checks pass");

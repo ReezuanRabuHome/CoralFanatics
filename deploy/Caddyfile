@@ -1,0 +1,51 @@
+# Caddy in front of the shop (deploy/docker-compose.prod.yml): HTTPS for the domain, then everything to the app.
+# The app sends its own security headers (security-headers.mjs); Caddy passes them through unchanged.
+# Check after any change: docker compose -f deploy/docker-compose.prod.yml exec caddy caddy validate --config /etc/caddy/Caddyfile
+{
+	# The shop's address for Let's Encrypt expiry notices (placeholder until the shop's email is confirmed, placeholders.md Q15).
+	# email admin@coralfanatics.com.sg
+
+	# ── Cloudflare in front (recommended once the DNS records are proxied) ──
+	# Trust CF-Connecting-IP only when the request comes from Cloudflare's own addresses, so {client_ip} below is the
+	# visitor and not Cloudflare's edge (the login and checkout limits count per visitor). Copy the current ranges from
+	# https://www.cloudflare.com/ips/ before turning this on. With this on, leave TRUSTED_IP_HEADER unset in .env.production.
+	# servers {
+	# 	trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+	# 	client_ip_headers CF-Connecting-IP
+	# }
+	# The other way: the firewall (ufw) accepts ports 80 and 443 from Cloudflare's ranges only, and .env.production sets
+	# TRUSTED_IP_HEADER=cf-connecting-ip, so the app reads that header itself. Never both, never the header without the firewall.
+}
+
+# The shop. Caddy gets and renews the certificate itself (Let's Encrypt). If Cloudflare's "Always Use HTTPS" stops the
+# certificate check, use a Cloudflare Origin CA certificate instead: put the two files next to this one, mount them in
+# the compose file and uncomment the tls line.
+coralfanatics.com.sg {
+	# tls /etc/caddy/origin.pem /etc/caddy/origin-key.pem
+
+	encode zstd gzip
+
+	# Shop photos: the app already marks them immutable (and a "not found" no-store); this only fills in a header it left out.
+	header /media/* ?Cache-Control "public, max-age=31536000, immutable"
+
+	# ── Cloudflare Access on the admin: documented, not enforced ──
+	# With a Cloudflare Access application on coralfanatics.com.sg/admin*, Cloudflare adds Cf-Access-Jwt-Assertion to every
+	# request it lets through. This only checks that the header is there; it doesn't verify the token, so it helps only
+	# when the origin accepts Cloudflare alone (see above). The admin's own sign-in and two-factor stay the real lock.
+	# @adminWithoutAccess {
+	# 	path /admin /admin/*
+	# 	not header Cf-Access-Jwt-Assertion *
+	# }
+	# respond @adminWithoutAccess "Sign in through Cloudflare Access first." 403
+
+	reverse_proxy app:3000 {
+		# One X-Forwarded-For entry: the visitor as Caddy sees them ({client_ip}: the peer, or CF-Connecting-IP from
+		# Cloudflare when the servers block above is on). Anything the visitor sent in that header is dropped.
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# www goes to the shop's one address.
+www.coralfanatics.com.sg {
+	redir https://coralfanatics.com.sg{uri} permanent
+}

@@ -2,6 +2,7 @@ import "server-only";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import pkg from "../../../package.json";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { requireCan, run, type Result } from "@/modules/shared/service";
@@ -38,6 +39,32 @@ async function builtAt(): Promise<Date | null> {
   }
 }
 
+/** What the health reads need. The System page uses the shop's client; /api/health can be handed another (tests). */
+export type HealthDb = Pick<PrismaClient, "$queryRaw" | "emailOutbox">;
+
+/** A read that hasn't answered within `ms` counts as failed, so a database that hangs can't hang the caller. */
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+/** Whether the database answers a trivial query, and how fast. Shared by the System page and /api/health. */
+export async function databaseHealth(db: HealthDb = prisma, timeoutMs = 5_000): Promise<{ ok: boolean; ms: number }> {
+  const t0 = performance.now();
+  try {
+    await withTimeout(Promise.resolve(db.$queryRaw`SELECT 1`), timeoutMs);
+    return { ok: true, ms: Math.round(performance.now() - t0) };
+  } catch {
+    return { ok: false, ms: Math.round(performance.now() - t0) };
+  }
+}
+
+/** The outbox backlog: emails still waiting to be sent. Shared by the System page and /api/health. */
+export const pendingEmails = (db: HealthDb = prisma): Promise<number> => db.emailOutbox.count({ where: { status: "PENDING" } });
+
 /** An order number as the checkout writes them (CF-10042), or null: text from an event body is never shown otherwise. */
 const orderNumberOf = (v: unknown): string | null => (typeof v === "string" && /^CF-\d{1,10}$/.test(v) ? v : null);
 
@@ -45,16 +72,11 @@ export function systemStatus(actor: Actor, now: Date = new Date()): Promise<Resu
   return run(async () => {
     await requireCan(actor, "system.view", NO_SYSTEM);
     const base = { version: pkg.version, builtAt: await builtAt(), worker: null };
-    const t0 = performance.now();
-    try {
-      await prisma.$queryRaw`SELECT 1`;
-    } catch {
-      return { ...base, database: { ok: false, ms: Math.round(performance.now() - t0) }, outbox: null, unprocessed: null, invalidSignatures: null };
-    }
-    const database = { ok: true, ms: Math.round(performance.now() - t0) };
+    const database = await databaseHealth();
+    if (!database.ok) return { ...base, database, outbox: null, unprocessed: null, invalidSignatures: null };
     const stuck = { signatureValid: true, processedAt: null, attempts: { gt: 0 } };
     const [pending, oldest, failed7d, count, events, day, week] = await Promise.all([
-      prisma.emailOutbox.count({ where: { status: "PENDING" } }),
+      pendingEmails(),
       prisma.emailOutbox.findFirst({ where: { status: "PENDING" }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
       prisma.emailOutbox.count({ where: { status: "FAILED", createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } } }),
       prisma.paymentEvent.count({ where: stuck }),

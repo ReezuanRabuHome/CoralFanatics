@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "check:security": "node scripts/check-security.mjs",
+    "check:secrets": "node scripts/scan-secrets.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

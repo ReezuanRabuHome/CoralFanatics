@@ -76,8 +76,14 @@ const schema = base
 
 export type Env = z.infer<typeof schema>;
 
+/** Every setting the schema reads. deploy/.env.production.example must list them all (tests/unit/env-example.test.ts). */
+export const ENV_KEYS = Object.keys(base.shape) as (keyof z.infer<typeof base>)[];
+
 export function parseEnv(raw: Record<string, string | undefined>): Env {
-  const result = schema.safeParse(raw);
+  // An empty value means "not set": Docker's env_file turns a blank `KEY=` line into "", which would otherwise fail
+  // an optional setting's rule. Optional settings then take their default; required ones are named as missing.
+  const set = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== ""));
+  const result = schema.safeParse(set);
   if (result.success) return result.data;
   const lines = result.error.issues.map((i) => `- ${i.path.join(".")}: ${i.code === "invalid_type" ? "missing" : i.message}`);
   throw new Error(`Invalid environment variables:\n${lines.join("\n")}\nSee .env.example.`);

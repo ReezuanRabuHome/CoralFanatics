@@ -4,6 +4,9 @@ import { isIndexable, privateRobotsHeader, securityHeaders } from "./security-he
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The production image (Dockerfile) runs .next/standalone/server.js: only the files the server needs, no dev
+  // dependencies. `npm start` (next start) still serves the same build for the journeys; it prints a warning about it.
+  output: "standalone",
   // Mushrooms moved under Soft corals (owner, 30 Nov): the old page keeps working as a filter on the new one.
   async redirects() {
     return [{ source: "/corals/mushrooms", destination: "/corals/soft-corals?type=Mushrooms", permanent: true }];

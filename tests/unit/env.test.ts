@@ -149,3 +149,62 @@ describe("photo storage settings", () => {
     );
   });
 });
+
+/**
+ * Docker's env_file turns a blank `KEY=` line into an empty string (Phase 7 prep): an empty value means "not set",
+ * so an optional setting falls back to its default and a required one is named as missing.
+ */
+describe("empty values", () => {
+  test("an empty optional setting is the same as leaving it out", () => {
+    const e = parseEnv({
+      ...valid,
+      MEDIA_DRIVER: "",
+      MEDIA_DIR: "",
+      R2_ENDPOINT: "",
+      R2_ACCESS_KEY_ID: "",
+      TRUSTED_IP_HEADER: "",
+      HITPAY_API_BASE: "",
+      HITPAY_API_KEY: "",
+      HITPAY_WEBHOOK_SALT: "",
+      HOLD_MINUTES: "",
+      EMAIL_TRANSPORT: "",
+      RESEND_API_KEY: "",
+      EMAIL_FROM: "",
+      WORKER_INTERVAL_SECONDS: "",
+      SITE_INDEXABLE: "",
+    });
+    expect(e).toEqual(parseEnv(valid));
+  });
+
+  test("an empty required setting is named as missing", () => {
+    expect(() => parseEnv({ ...valid, DATABASE_URL: "", BETTER_AUTH_SECRET: "" })).toThrow(/DATABASE_URL: missing[\s\S]*BETTER_AUTH_SECRET: missing/);
+  });
+
+  test("an empty key still fails the rules that need it", () => {
+    expect(() => parseEnv({ ...valid, EMAIL_TRANSPORT: "resend", RESEND_API_KEY: "" })).toThrow(/RESEND_API_KEY: is required when EMAIL_TRANSPORT is resend/);
+    expect(() =>
+      parseEnv({ ...valid, MEDIA_DRIVER: "r2", R2_ACCOUNT_ID: "abc", R2_BUCKET: "cf-photos", R2_ACCESS_KEY_ID: "", R2_SECRET_ACCESS_KEY: "x" }),
+    ).toThrow(/R2_ACCESS_KEY_ID: is required when MEDIA_DRIVER is r2/);
+  });
+
+  test("ENV_KEYS names every setting the schema reads", async () => {
+    const { ENV_KEYS } = await import("@/env");
+    expect(ENV_KEYS).toContain("DATABASE_URL");
+    expect(ENV_KEYS).toContain("R2_SECRET_ACCESS_KEY");
+    expect(ENV_KEYS).toContain("WORKER_INTERVAL_SECONDS");
+    expect(ENV_KEYS.length).toBe(
+      Object.keys(parseEnv(valid)).length +
+        [
+          "R2_ACCOUNT_ID",
+          "R2_BUCKET",
+          "R2_ACCESS_KEY_ID",
+          "R2_SECRET_ACCESS_KEY",
+          "R2_ENDPOINT",
+          "TRUSTED_IP_HEADER",
+          "HITPAY_API_KEY",
+          "HITPAY_WEBHOOK_SALT",
+          "RESEND_API_KEY",
+        ].length,
+    );
+  });
+});
