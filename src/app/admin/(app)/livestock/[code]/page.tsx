@@ -33,13 +33,19 @@ export default async function CoralPage({ params }: { params: Promise<{ code: st
       return [a, (t.ok && can(actor, t.permission, toggles)) || (okPhotos && can(actor, "catalog.publish", toggles))];
     }),
   ) as Record<CoralAction, boolean>;
+  const canPrice = can(actor, "catalog.price", toggles);
+  // A first publish puts the price on the shop: only for someone who can change prices (the server checks again).
+  const ownerPublishes = c.firstPublishedAt === null && !canPrice && allowed.publish;
+  if (ownerPublishes) allowed.publish = false;
   const editable = ["DRAFT", "AVAILABLE", "UNAVAILABLE"].includes(c.status) && can(actor, "catalog.edit", toggles);
   return (
     <CoralDetail
       coral={c}
       allowed={allowed}
       editable={editable}
-      canEditPrice={editable && (c.firstPublishedAt === null || can(actor, "catalog.price", toggles))}
+      canEditPrice={editable && (c.firstPublishedAt === null || canPrice)}
+      canSetSalePrice={canPrice}
+      ownerPublishes={ownerPublishes}
     />
   );
 }

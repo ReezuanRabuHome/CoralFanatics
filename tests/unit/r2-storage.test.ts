@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { inspect } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { R2Storage } from "@/modules/media/r2-storage";
 import { startFakeS3, type FakeS3 } from "../fakes/s3-server";
@@ -98,6 +99,92 @@ describe("R2 driver against the fake S3", () => {
       await expect(r2.delete(key)).rejects.toThrow(/Unsafe media key/);
     }
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+/** The R2 review's minors 1, 2, 3 and 6 (task-1-review.md). */
+describe("R2 driver: failure paths", () => {
+  /** A fetch that never answers until its signal fires, counting calls. */
+  const hanging = () => {
+    const calls: string[] = [];
+    const fetchImpl = ((url: string, init: RequestInit) => {
+      calls.push(String(url));
+      return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+    }) as unknown as typeof fetch;
+    return { calls, fetchImpl };
+  };
+
+  test("a request that times out is not retried (minor 1)", async () => {
+    const h = hanging();
+    const r = make({ fetch: h.fetchImpl, retries: 2, timeoutMs: 50 });
+    const t0 = Date.now();
+    await expect(r.get("corals/k7f2/400.webp")).rejects.toThrow(/GET corals\/k7f2\/400\.webp .*timed out/);
+    expect(h.calls).toHaveLength(1);
+    expect(Date.now() - t0).toBeLessThan(2_000);
+  });
+
+  test("a get has one deadline for all its attempts, about 20 s by default (minor 1)", async () => {
+    let calls = 0;
+    // Every answer is a 503 after 40 ms: retries keep going until the deadline, never past it.
+    const slow503 = (async (_url: string, init: RequestInit) => {
+      calls++;
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(resolve, 40);
+        init.signal!.addEventListener("abort", () => (clearTimeout(t), reject(init.signal!.reason)));
+      });
+      return new Response("<Error><Code>SlowDown</Code></Error>", { status: 503 });
+    }) as unknown as typeof fetch;
+    const r = make({ fetch: slow503, retries: 50, getDeadlineMs: 300 });
+    const t0 = Date.now();
+    await expect(r.get("corals/k7f2/400.webp")).rejects.toThrow(/corals\/k7f2\/400\.webp/);
+    expect(Date.now() - t0).toBeLessThan(1_500);
+    expect(calls).toBeLessThan(10);
+    expect(new R2Storage({ accountId: "abc123def456", bucket: "cf-photos", ...keys }).deadlines.get).toBe(20_000);
+  });
+
+  test("a listing whose continuation token repeats stops with an error, never loops (minor 2)", async () => {
+    let lists = 0;
+    const looping = (async (url: string) => {
+      if (String(url).includes("list-type=2")) {
+        lists++;
+        return new Response(
+          `<ListBucketResult><Contents><Key>corals/k7f2/400.webp</Key></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>same</NextContinuationToken></ListBucketResult>`,
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    await expect(make({ fetch: looping }).delete("corals/k7f2")).rejects.toThrow(/listing .* repeated/);
+    expect(lists).toBe(2);
+  });
+
+  test("a listing stops after its page cap (minor 2)", async () => {
+    let n = 0;
+    const endless = (async (url: string) => {
+      if (String(url).includes("list-type=2"))
+        return new Response(`<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t${n++}</NextContinuationToken></ListBucketResult>`, {
+          status: 200,
+        });
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    await expect(make({ fetch: endless, maxListPages: 5 }).delete("corals/k7f2")).rejects.toThrow(/more than 5 pages/);
+    expect(n).toBe(5);
+  });
+
+  test("a missing object is null, but a missing bucket is an error (minor 3)", async () => {
+    expect(await r2.get("corals/none/400.webp")).toBeNull();
+    const wrongBucket = make({ bucket: "cf-photos-typo" });
+    await expect(wrongBucket.get("corals/k7f2/400.webp")).rejects.toThrow(/404 \(NoSuchBucket\)/);
+    await expect(wrongBucket.delete("corals/k7f2")).rejects.toThrow(/NoSuchBucket/);
+    // A bare 404 on an object (no error code) still reads as missing.
+    const bare = make({ fetch: (async () => new Response(null, { status: 404 })) as unknown as typeof fetch });
+    expect(await bare.get("corals/k7f2/400.webp")).toBeNull();
+  });
+
+  test("the keys can't be printed through inspect or JSON (minor 6)", () => {
+    const shown = `${inspect(r2, { depth: 10, showHidden: true })} ${JSON.stringify(r2)} ${Object.values(r2).join(" ")}`;
+    expect(shown).not.toContain(keys.secretAccessKey);
+    expect(shown).not.toContain(keys.accessKeyId);
   });
 });
 

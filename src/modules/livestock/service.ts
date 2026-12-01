@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { Prisma, type MovementType } from "@/generated/prisma/client";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
-import { mediaStorage } from "@/modules/media/storage";
+import { deleteQuietly } from "@/modules/media/storage";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { codedCategory, needsCodeMessage } from "@/modules/catalog/species";
@@ -21,6 +21,14 @@ export { MAX_PHOTOS };
 const TX = { maxWait: 15_000, timeout: 30_000 };
 const CHANGED = "This coral changed while you were working. Refresh and try again.";
 const NO_EDIT = "You don't have permission to edit the catalogue.";
+/**
+ * Security review L4. Staff without "Change prices" may save a priced coral as a draft (the editor stays the same for
+ * them), but only someone with catalog.price can publish a coral for the first time, because that is when its price
+ * reaches the shop; after that every price change needs catalog.price anyway. The same goes for an in-store sale at
+ * another price than the coral's.
+ */
+export const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
+const OTHER_PRICE = "Ask the Owner to record a different price: you can't change prices.";
 const REASON_LABEL: Record<UnavailableReason, string> = { HOLD: "Hold", QUARANTINE: "Quarantine", LOST: "Lost", NOT_FOR_SALE: "Not for sale" };
 const EDITABLE: SpecimenStatus[] = ["DRAFT", "AVAILABLE", "UNAVAILABLE"];
 
@@ -100,6 +108,7 @@ async function create(actor: Actor, input: unknown, auditAction: string, auditEx
   const d = parse(createSchema, input);
   if (d.publish) {
     await requireCan(actor, "catalog.publish", "You don't have permission to publish.");
+    await requireCan(actor, "catalog.price", FIRST_PUBLISH);
     if (!d.uploadIds.length) refuse("Add at least one photo before publishing.");
   }
   return prisma.$transaction(async (tx) => {
@@ -209,6 +218,9 @@ export function changeCoralStatus(actor: Actor, input: unknown): Promise<Result<
       if (!t.ok || t.to === "DELETED") return refuse("That isn't possible.");
       if (t.to === "AVAILABLE" && s.product.status === "ARCHIVED") refuse("This species is archived.");
       await requireCan(actor, t.permission, t.permission === "livestock.undoSale" ? "Only an Owner can undo this." : "You don't have permission to do that.");
+      if (d.action === "publish" && !s.firstPublishedAt) await requireCan(actor, "catalog.price", FIRST_PUBLISH);
+      if (d.action === "markSoldInStore" && d.salePriceCents !== undefined && d.salePriceCents !== s.priceCents)
+        await requireCan(actor, "catalog.price", OTHER_PRICE);
       const undo = d.action === "undoSale" || d.action === "undoLost";
       if (undo && !d.note) refuse("Say why you're undoing this.");
 
@@ -287,7 +299,8 @@ export function discardDraft(actor: Actor, input: unknown): Promise<Result> {
       await audit(tx, actor, "coral.discarded", s.code, { status: "DRAFT", species: s.product.name }, undefined);
       return images.map((i) => i.r2KeyBase);
     });
-    for (const k of keys) await mediaStorage().delete(k);
+    // After the commit: a storage failure is logged and leaves orphan files, never a failed discard.
+    for (const k of keys) await deleteQuietly(k);
     return {};
   });
 }
@@ -357,7 +370,7 @@ export function deleteCoralPhoto(actor: Actor, input: unknown): Promise<Result> 
       await audit(tx, actor, "coral.photo_deleted", coral.code, { imageId: img.id }, undefined);
       return img.r2KeyBase;
     });
-    await mediaStorage().delete(key);
+    await deleteQuietly(key);
     return {};
   });
 }

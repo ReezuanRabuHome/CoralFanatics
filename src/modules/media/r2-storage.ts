@@ -22,10 +22,19 @@ export type R2Config = {
   endpoint?: string;
   /** Injected in tests to capture requests; the global fetch otherwise. */
   fetch?: typeof fetch;
-  /** Extra attempts after a 5xx, a 429 or a dropped connection (default 2). */
+  /** Extra attempts after a 5xx, a 429 or a dropped connection (default 2). A request that timed out is never retried. */
   retries?: number;
-  /** Per-request time limit in milliseconds (default 30 s). */
+  /** Per-request time limit in milliseconds (default 30 s), within the operation's deadline. */
   timeoutMs?: number;
+  /**
+   * One deadline for a whole operation, every attempt included: a get 20 s (a shopper's photo request, well inside
+   * Cloudflare's 100 s), a put 60 s, a delete (its listing and every file) 60 s.
+   */
+  getDeadlineMs?: number;
+  putDeadlineMs?: number;
+  deleteDeadlineMs?: number;
+  /** The most listing pages one delete reads (default 100, 100,000 keys; a photo has about a dozen files). */
+  maxListPages?: number;
 };
 
 export const r2Endpoint = (accountId: string) => `https://${accountId}.r2.cloudflarestorage.com`;
@@ -37,6 +46,12 @@ const NO_BODY = new Uint8Array(0);
 /** RFC 3986 encoding of one path segment, as SigV4 expects for S3. */
 const encodeSegment = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 const decodeXml = (s: string) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_, e: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[e as "lt"]);
+
+/** True for an AbortSignal.timeout firing (fetch rejects with its DOMException, sometimes wrapped as the cause). */
+const isTimeout = (e: unknown): boolean => {
+  const err = e as { name?: string; cause?: { name?: string } } | null;
+  return err?.name === "TimeoutError" || err?.cause?.name === "TimeoutError";
+};
 
 function unsafe(key: string): never {
   throw new Error(`Unsafe media key: ${key}`);
@@ -56,16 +71,23 @@ export async function afterDelete(prefix: string): Promise<void> {
 }
 
 export class R2Storage implements MediaStorage {
+  /** A true private field: the keys can't be reached through console.log, util.inspect or JSON (R2 review minor 6). */
+  readonly #config: R2Config;
   private readonly base: string;
   private readonly fetchImpl: typeof fetch;
   private readonly retries: number;
   private readonly timeoutMs: number;
+  private readonly maxListPages: number;
+  readonly deadlines: { get: number; put: number; delete: number };
 
-  constructor(private readonly config: R2Config) {
+  constructor(config: R2Config) {
+    this.#config = config;
     this.base = `${(config.endpoint ?? r2Endpoint(config.accountId)).replace(/\/+$/, "")}/${encodeSegment(config.bucket)}`;
     this.fetchImpl = config.fetch ?? fetch;
     this.retries = config.retries ?? 2;
     this.timeoutMs = config.timeoutMs ?? 30_000;
+    this.maxListPages = config.maxListPages ?? 100;
+    this.deadlines = { get: config.getDeadlineMs ?? 20_000, put: config.putDeadlineMs ?? 60_000, delete: config.deleteDeadlineMs ?? 60_000 };
   }
 
   /** https://<account>.r2.cloudflarestorage.com/<bucket>/<key>, each key segment encoded. */
@@ -73,12 +95,27 @@ export class R2Storage implements MediaStorage {
     return `${this.base}/${key.split("/").map(encodeSegment).join("/")}`;
   }
 
-  /** Signs and sends one request; retries 5xx, 429 and dropped connections. Throws R2Error on any other failure. */
-  private async send(method: "GET" | "PUT" | "DELETE", url: string, what: string, body?: Uint8Array, contentType?: string): Promise<Response> {
+  /**
+   * Signs and sends one request before `deadline` (a Date.now() value); retries 5xx, 429 and dropped connections
+   * while there is time for the pause. A request that ran out of time is not retried: R2 is then too slow, and trying
+   * again only makes the caller wait longer (R2 review minor 1). Throws R2Error on any other failure.
+   */
+  private async send(
+    method: "GET" | "PUT" | "DELETE",
+    url: string,
+    what: string,
+    deadline: number,
+    body?: Uint8Array,
+    contentType?: string,
+  ): Promise<Response> {
     const headers: Record<string, string> = { "x-amz-content-sha256": sha256(body ?? NO_BODY) };
     if (contentType) headers["content-type"] = contentType;
+    const timedOut = () => new R2Error(`Photo storage ${method} ${what} failed: R2 didn't answer in time (timed out)`);
     for (let attempt = 0; ; attempt++) {
-      const last = attempt >= this.retries;
+      const left = deadline - Date.now();
+      if (left <= 0) throw timedOut();
+      // Retry only when the pause still leaves time for the next attempt.
+      const last = attempt >= this.retries || left - this.pauseMs(attempt) <= 0;
       let res: Response;
       try {
         // Signed afresh on each attempt, so x-amz-date is current.
@@ -86,8 +123,8 @@ export class R2Storage implements MediaStorage {
           method,
           url,
           headers,
-          accessKeyId: this.config.accessKeyId,
-          secretAccessKey: this.config.secretAccessKey,
+          accessKeyId: this.#config.accessKeyId,
+          secretAccessKey: this.#config.secretAccessKey,
           service: "s3",
           region: "auto",
         }).sign();
@@ -95,9 +132,10 @@ export class R2Storage implements MediaStorage {
           method,
           headers: signed.headers,
           body: body as BodyInit | undefined,
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal: AbortSignal.timeout(Math.min(this.timeoutMs, left)),
         });
       } catch (e) {
+        if (isTimeout(e)) throw Object.assign(timedOut(), { cause: e });
         if (!last) {
           await this.pause(attempt);
           continue;
@@ -113,62 +151,92 @@ export class R2Storage implements MediaStorage {
     }
   }
 
-  private pause(attempt: number) {
-    return new Promise((r) => setTimeout(r, 100 * 2 ** attempt));
+  private pauseMs(attempt: number) {
+    return 100 * 2 ** attempt;
   }
 
-  /** The error for a non-2xx answer: the status and R2's error code (e.g. SignatureDoesNotMatch), nothing else. */
-  private async failure(res: Response, method: string, what: string): Promise<R2Error> {
+  private pause(attempt: number) {
+    return new Promise((r) => setTimeout(r, this.pauseMs(attempt)));
+  }
+
+  /** R2's error code from an error answer (e.g. NoSuchKey, SignatureDoesNotMatch), if it sent one. */
+  private async codeOf(res: Response): Promise<string | undefined> {
     const text = await res.text().catch(() => "");
-    const code = /<Code>([A-Za-z]{1,64})<\/Code>/.exec(text)?.[1];
+    return /<Code>([A-Za-z]{1,64})<\/Code>/.exec(text)?.[1];
+  }
+
+  /** The error for a non-2xx answer: the status and R2's error code, nothing else. */
+  private async failure(res: Response, method: string, what: string, code?: string): Promise<R2Error> {
+    code ??= await this.codeOf(res);
     return new R2Error(`Photo storage ${method} ${what} failed with status ${res.status}${code ? ` (${code})` : ""}`);
   }
 
   async put(key: string, data: Buffer, contentType: string): Promise<void> {
     if (!isSafeKey(key)) unsafe(key);
-    const res = await this.send("PUT", this.objectUrl(key), key, new Uint8Array(data), contentType);
+    const res = await this.send("PUT", this.objectUrl(key), key, Date.now() + this.deadlines.put, new Uint8Array(data), contentType);
     if (!res.ok) throw await this.failure(res, "PUT", key);
     await res.body?.cancel();
   }
 
+  /**
+   * The object, or null when R2 says it isn't there (404 NoSuchKey, or a 404 with no code). Any other 404, such as
+   * NoSuchBucket for a wrong R2_BUCKET, is an error, so a misconfiguration shows at once instead of as missing
+   * photos (R2 review minor 3).
+   */
   async get(key: string): Promise<{ data: Buffer; contentType: string } | null> {
     if (!isSafeKey(key)) return null;
-    const res = await this.send("GET", this.objectUrl(key), key);
+    const res = await this.send("GET", this.objectUrl(key), key, Date.now() + this.deadlines.get);
     if (res.status === 404) {
-      await res.body?.cancel();
-      return null;
+      const code = await this.codeOf(res);
+      if (!code || code === "NoSuchKey") return null;
+      throw await this.failure(res, "GET", key, code);
     }
     if (!res.ok) throw await this.failure(res, "GET", key);
     return { data: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get("content-type") ?? contentTypeForKey(key) };
   }
 
-  /** Removes the key itself and every object under "<prefix>/" (ListObjectsV2, page by page). */
+  /**
+   * Removes the key itself and every object under "<prefix>/" (ListObjectsV2, page by page), all within one deadline.
+   * The listing stops with an error if a continuation token comes back again or after maxListPages pages, so a
+   * misbehaving server can't keep it going for ever (R2 review minor 2).
+   */
   async delete(prefix: string): Promise<void> {
     if (!isSafeKey(prefix)) unsafe(prefix);
-    await this.deleteOne(prefix);
+    const deadline = Date.now() + this.deadlines.delete;
+    await this.deleteOne(prefix, deadline);
     const folder = `${prefix}/`;
     // The whole listing first, then the deletes, so removing objects can't shift a page under us.
     const found: string[] = [];
+    const seen = new Set<string>();
     let token: string | undefined;
-    do {
+    for (let page = 1; ; page++) {
       const url = `${this.base}?list-type=2&prefix=${encodeURIComponent(folder)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`;
-      const res = await this.send("GET", url, `list ${folder}`);
+      const res = await this.send("GET", url, `list ${folder}`, deadline);
       if (!res.ok) throw await this.failure(res, "GET", `list ${folder}`);
       const xml = await res.text();
       const keys = [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => decodeXml(m[1]!));
       // Only keys under this folder, and only safe ones (the only kind this app ever writes).
       found.push(...keys.filter((key) => key.startsWith(folder) && isSafeKey(key)));
       token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] : undefined;
-      if (token) token = decodeXml(token);
-    } while (token);
-    for (const key of found) await this.deleteOne(key);
+      if (!token) break;
+      token = decodeXml(token);
+      if (seen.has(token)) throw new R2Error(`Photo storage listing ${folder} stopped: its continuation token repeated`);
+      if (page >= this.maxListPages) throw new R2Error(`Photo storage listing ${folder} stopped: more than ${this.maxListPages} pages`);
+      seen.add(token);
+    }
+    for (const key of found) await this.deleteOne(key, deadline);
     await afterDelete(prefix);
   }
 
-  private async deleteOne(key: string): Promise<void> {
-    const res = await this.send("DELETE", this.objectUrl(key), key);
-    // S3 answers 204 whether or not the object existed; a 404 is also "already gone".
-    if (!res.ok && res.status !== 404) throw await this.failure(res, "DELETE", key);
+  private async deleteOne(key: string, deadline: number): Promise<void> {
+    const res = await this.send("DELETE", this.objectUrl(key), key, deadline);
+    // S3 answers 204 whether or not the object existed; a 404 is also "already gone", unless the bucket itself is.
+    if (res.status === 404) {
+      const code = await this.codeOf(res);
+      if (code === "NoSuchBucket") throw await this.failure(res, "DELETE", key, code);
+      return;
+    }
+    if (!res.ok) throw await this.failure(res, "DELETE", key);
     await res.body?.cancel();
   }
 }

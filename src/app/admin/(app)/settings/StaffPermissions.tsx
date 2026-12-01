@@ -12,7 +12,11 @@ import { updateStaffPermissionsAction } from "@/modules/settings/actions";
 const SWITCHES: { key: keyof StaffToggles; label: string; hint: string }[] = [
   { key: "viewRevenue", label: "View revenue", hint: "Sales figures on the Overview, and each customer's total spent." },
   { key: "publish", label: "Publish", hint: "Put corals and products on the shop, and take them off." },
-  { key: "changePrices", label: "Change prices", hint: "Change coral and product prices." },
+  {
+    key: "changePrices",
+    label: "Change prices",
+    hint: "Change coral and product prices. Without it, Staff can't publish a new coral or product (its first publish puts the price on the shop) or record an in-store sale at another price.",
+  },
 ];
 
 /** The Owner's three switches for what Staff may do (Deliverable 6 §10, "configurable"). Saved together, audited. */

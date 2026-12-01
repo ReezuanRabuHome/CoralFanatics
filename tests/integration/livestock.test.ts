@@ -137,13 +137,13 @@ describe("statuses", () => {
   });
 
   test("an in-store sale records the price paid", async () => {
-    ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markSoldInStore", salePriceCents: 8000 }));
+    ok(await svc.changeCoralStatus(actorOf(owner), { code: "CF-SPS-0142", action: "markSoldInStore", salePriceCents: 8000 }));
     expect(await coral("CF-SPS-0142")).toMatchObject({ status: "SOLD", soldChannel: "IN_STORE", soldPriceCents: 8000 });
     expect(await db.inventoryMovement.findFirstOrThrow({ where: { type: "SALE_IN_STORE" } })).toMatchObject({
       amountCents: 8000,
       fromStatus: "AVAILABLE",
       toStatus: "SOLD",
-      userId: staff.id,
+      userId: owner.id,
     });
   });
 
@@ -206,7 +206,7 @@ describe("statuses", () => {
   test("an archived species' corals can't be put on sale", async () => {
     const id = await speciesId("hammer-coral");
     const r = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: false }));
-    const held = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: true }));
+    const held = ok(await svc.createCoral(actorOf(owner), { speciesId: id, priceCents: 12000, uploadIds: [await upload(owner)], publish: true }));
     ok(await svc.changeCoralStatus(actorOf(staff), { code: held.code, action: "markUnavailable", reason: "QUARANTINE" }));
     await db.product.update({ where: { id }, data: { status: "ARCHIVED" } });
     expect(await svc.changeCoralStatus(actorOf(owner), { code: r.code, action: "publish" })).toEqual({ ok: false, error: "This species is archived." });
@@ -239,16 +239,17 @@ describe("statuses", () => {
       error: "Add at least one photo before publishing.",
     });
     ok(await svc.addCoralPhotos(actorOf(staff), { code: r.code, uploadIds: [await upload(staff)] }));
-    ok(await svc.changeCoralStatus(actorOf(staff), { code: r.code, action: "publish" }));
+    // A first publish puts the price on the shop: the Owner's (Staff have "Change prices" off by default).
+    ok(await svc.changeCoralStatus(actorOf(owner), { code: r.code, action: "publish" }));
     const c = await coral(r.code);
     expect(c.status).toBe("AVAILABLE");
     expect(c.firstPublishedAt).not.toBeNull();
   });
 
   test("create-and-publish attaches the photos in order, the first as main photo", async () => {
-    const ids = [await upload(staff), await upload(staff)];
+    const ids = [await upload(owner), await upload(owner)];
     const r = ok(
-      await svc.createCoral(actorOf(staff), {
+      await svc.createCoral(actorOf(owner), {
         speciesId: await speciesId("hammer-coral"),
         priceCents: 12000,
         sizeNote: "6 cm",
@@ -285,6 +286,55 @@ describe("statuses", () => {
       "coral.marked_unavailable",
       "coral.made_available",
     ]);
+  });
+});
+
+/** Security review L4: with "Change prices" off, Staff can prepare a priced coral but can't put a price on the shop. */
+describe("Staff without Change prices", () => {
+  const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
+  const OTHER_PRICE = "Ask the Owner to record a different price: you can't change prices.";
+  const pricesOn = () =>
+    db.setting.upsert({
+      where: { key: "staffPermissions" },
+      update: { value: { viewRevenue: false, publish: true, changePrices: true } },
+      create: { key: "staffPermissions", value: { viewRevenue: false, publish: true, changePrices: true } },
+    });
+
+  test("save a new coral as a draft with its price, but can't publish it; the Owner can, and then Staff can unpublish and republish", async () => {
+    const id = await speciesId("hammer-coral");
+    expect(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: true })).toEqual({
+      ok: false,
+      error: FIRST_PUBLISH,
+    });
+    const draft = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: false }));
+    expect(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" })).toEqual({ ok: false, error: FIRST_PUBLISH });
+    expect((await coral(draft.code)).status).toBe("DRAFT");
+    ok(await svc.changeCoralStatus(actorOf(owner), { code: draft.code, action: "publish" }));
+    // Its price is on the shop with the Owner's say-so: taking it off and back on doesn't change a price.
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "unpublish" }));
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" }));
+    expect(await coral(draft.code)).toMatchObject({ status: "AVAILABLE", priceCents: 12000 });
+  });
+
+  test("with Change prices on, Staff publish new corals as before", async () => {
+    await pricesOn();
+    const r = ok(
+      await svc.createCoral(actorOf(staff), { speciesId: await speciesId("hammer-coral"), priceCents: 12000, uploadIds: [await upload(staff)], publish: true }),
+    );
+    expect((await coral(r.code)).status).toBe("AVAILABLE");
+  });
+
+  test("an in-store sale is recorded at the coral's own price only", async () => {
+    expect(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markSoldInStore", salePriceCents: 1 })).toEqual({
+      ok: false,
+      error: OTHER_PRICE,
+    });
+    expect((await coral("CF-SPS-0142")).status).toBe("AVAILABLE");
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markSoldInStore", salePriceCents: 8500 }));
+    expect((await coral("CF-SPS-0142")).soldPriceCents).toBe(8500);
+    ok(await svc.changeCoralStatus(actorOf(owner), { code: "CF-SPS-0143", action: "markSoldInStore", salePriceCents: 7000 }));
+    await pricesOn();
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0145", action: "markSoldInStore", salePriceCents: 7000 }));
   });
 });
 
@@ -330,6 +380,32 @@ describe("drafts, duplicates and photos", () => {
     expect(await db.specimen.findUnique({ where: { code: r.code } })).toBeNull();
     const next = ok(await svc.createCoral(actorOf(staff), { speciesId: await speciesId("hammer-coral"), priceCents: 12000, uploadIds: [], publish: false }));
     expect(next.code).not.toBe(r.code);
+  });
+
+  test("photo storage failing after the change has committed doesn't turn it into an error (R2 review minor 4)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = vi.spyOn(LocalStorage.prototype, "delete").mockRejectedValue(new Error("Photo storage DELETE failed: R2 could not be reached"));
+    try {
+      const r = ok(
+        await svc.createCoral(actorOf(owner), {
+          speciesId: await speciesId("hammer-coral"),
+          priceCents: 12000,
+          uploadIds: [await upload(owner), await upload(owner)],
+          publish: false,
+        }),
+      );
+      const [img] = await db.productImage.findMany({ where: { specimen: { code: r.code } }, orderBy: { sortOrder: "asc" } });
+      expect(await svc.deleteCoralPhoto(actorOf(owner), { imageId: img!.id })).toEqual({ ok: true });
+      expect(await db.productImage.count({ where: { specimen: { code: r.code } } })).toBe(1);
+      expect(await svc.discardDraft(actorOf(owner), { code: r.code })).toEqual({ ok: true });
+      expect(await db.specimen.findUnique({ where: { code: r.code } })).toBeNull();
+      expect(down).toHaveBeenCalledTimes(2);
+      const logged = errors.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(logged).toMatch(/\[media\] couldn't delete uploads\/\S+: Error: Photo storage DELETE failed/);
+    } finally {
+      down.mockRestore();
+      errors.mockRestore();
+    }
   });
 
   test("a draft that was published before can't be discarded", async () => {

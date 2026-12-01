@@ -165,7 +165,13 @@ export function NewCoralFlow({ species: initial, categories, canPublish }: { spe
             </Button>
           )}
           <p className="text-[13px] text-fg-2">
-            {uploads.busy ? "Waiting for photos to finish uploading…" : uploads.ids.length === 0 ? "Publishing needs at least one photo." : ""}
+            {uploads.busy
+              ? "Waiting for photos to finish uploading…"
+              : !canPublish
+                ? "Save it as a draft. The Owner puts new corals on sale."
+                : uploads.ids.length === 0
+                  ? "Publishing needs at least one photo."
+                  : ""}
           </p>
         </div>
 

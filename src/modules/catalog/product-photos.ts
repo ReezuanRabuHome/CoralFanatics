@@ -5,7 +5,7 @@ import type { Result } from "@/modules/shared/service";
 import { parse, refuse, requireCan, run } from "@/modules/shared/service";
 import type { Actor } from "@/modules/auth/session";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
-import { mediaStorage } from "@/modules/media/storage";
+import { deleteQuietly } from "@/modules/media/storage";
 import { audit, CHANGED, loadProductLocked, NO_EDIT, TX, type Tx } from "./product-common";
 
 const id = z.string().min(1);
@@ -100,7 +100,8 @@ export function deleteProductPhoto(actor: Actor, input: unknown): Promise<Result
       await audit(tx, actor, "product.photo_deleted", product.id, { imageId: img.id }, undefined);
       return img.r2KeyBase;
     });
-    await mediaStorage().delete(key);
+    // After the commit: a storage failure is logged and leaves orphan files, never a failed delete.
+    await deleteQuietly(key);
     return {};
   });
 }

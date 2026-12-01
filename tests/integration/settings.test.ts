@@ -110,8 +110,14 @@ describe("Staff permissions", () => {
     expect((await createCoral(actorOf(staff), { speciesId: species.id, priceCents: 8_000, uploadIds: [], publish: false })).ok).toBe(true);
     expect(await html(SettingsPage, actorOf(owner))).not.toMatch(/<input[^>]*name="publish"[^>]*checked/);
 
-    // Turned back on: Staff publish again.
+    // Turned back on: Staff publish again; a never-published coral also needs "Change prices", as its first publish
+    // puts its price on the shop (security review L4).
     expect((await updateStaffPermissions(actorOf(owner), { viewRevenue: false, publish: true, changePrices: false })).ok).toBe(true);
+    expect(await changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" })).toEqual({
+      ok: false,
+      error: "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.",
+    });
+    expect((await updateStaffPermissions(actorOf(owner), { viewRevenue: false, publish: true, changePrices: true })).ok).toBe(true);
     expect(await changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" })).toEqual({ ok: true, status: "AVAILABLE" });
   });
 

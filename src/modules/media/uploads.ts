@@ -5,9 +5,8 @@ import { prisma } from "@/lib/db";
 import type { PendingUpload, Prisma } from "@/generated/prisma/client";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
-import { limitConcurrency } from "@/lib/queue";
 import { PhotoError, processPhoto } from "./process";
-import { mediaStorage } from "./storage";
+import { deleteQuietly } from "./storage";
 
 /**
  * Photo uploads: the browser asks for a one-time address (a "slot"), PUTs the file there, and the app
@@ -21,8 +20,6 @@ export const MAX_WAITING_UPLOADS = 40;
 const TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
-// A full-size phone photo can take a few hundred MB to decode: at most two are processed at once.
-const processing = limitConcurrency(2);
 
 /** The checks an upload must pass before its bytes are read. Returns the waiting slot. */
 async function waitingSlot(actor: Actor, token: string, contentType: string) {
@@ -80,7 +77,8 @@ export function receiveUpload(
     const claimed = await prisma.pendingUpload.updateMany({ where: { id: slot.id, status: "WAITING" }, data: { status: "READY", keyBase } });
     if (claimed.count !== 1) refuse("This upload address has already been used.");
     try {
-      const p = await processing(() => processPhoto(body, keyBase));
+      // processPhoto works on one photo at a time in this process (a full-size phone photo can take a few hundred MB).
+      const p = await processPhoto(body, keyBase);
       await prisma.pendingUpload.update({
         where: { id: slot.id },
         data: { width: p.width, height: p.height, dominantColour: p.dominantColour, blurDataUrl: p.blurDataUrl, warning: p.warning ?? null },
@@ -114,7 +112,8 @@ export async function purgeStaleUploads(): Promise<number> {
   const cutoff = new Date(Date.now() - HOLD_HOURS * 3_600_000);
   const stale = await prisma.$queryRaw<{ keyBase: string | null }[]>`
     DELETE FROM "PendingUpload" WHERE "createdAt" < ${cutoff} AND "status" IN ('WAITING', 'READY') RETURNING "keyBase"`;
-  for (const s of stale) if (s.keyBase) await mediaStorage().delete(s.keyBase);
+  // The rows are gone already: a file storage can't delete now is logged and left (nothing serves it), and the rest go on.
+  for (const s of stale) if (s.keyBase) await deleteQuietly(s.keyBase);
   await prisma.pendingUpload.deleteMany({ where: { createdAt: { lt: cutoff }, status: "ATTACHED" } });
   return stale.length;
 }

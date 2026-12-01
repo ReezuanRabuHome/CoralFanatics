@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 const MEDIA = mkdtempSync(join(tmpdir(), "cf-products-"));
 process.env.MEDIA_DIR = MEDIA;
@@ -11,6 +11,7 @@ const { seed } = await import("../../prisma/seed");
 const svc = await import("@/modules/catalog/products");
 const { createUploadSlot, receiveUpload } = await import("@/modules/media/uploads");
 const inv = await import("@/modules/inventory/service");
+const { LocalStorage } = await import("@/modules/media/local-storage");
 const { actorOf, createUser, db, resetData } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -172,12 +173,37 @@ describe("products", () => {
     ).toBe("That SKU is already used.");
   });
 
+  test("a photo's row goes even when photo storage can't delete its files (R2 review minor 4)", async () => {
+    const { id } = ok(await svc.createProduct(actorOf(owner), { ...base(), uploadIds: [await upload(owner), await upload(owner)] }));
+    const [first] = await db.productImage.findMany({ where: { productId: id }, orderBy: { sortOrder: "asc" } });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = vi.spyOn(LocalStorage.prototype, "delete").mockRejectedValue(new Error("Photo storage DELETE failed with status 503"));
+    try {
+      expect(await svc.deleteProductPhoto(actorOf(owner), { imageId: first!.id })).toEqual({ ok: true });
+      expect(await db.productImage.count({ where: { productId: id } })).toBe(1);
+      expect(errors.mock.calls.map((c) => c.join(" ")).join("\n")).toContain(`[media] couldn't delete ${first!.r2KeyBase}`);
+    } finally {
+      down.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
   test("staff can change prices until first publish, not after", async () => {
     const photo = await upload(staff);
     const { id } = ok(await svc.createProduct(actorOf(staff), { ...base(), uploadIds: [photo] }));
     let input = await inputOf(staff, id);
     ok(await svc.updateProduct(actorOf(staff), { ...input, variants: input.variants.map((v) => ({ ...v, priceCents: 1600 })) }));
-    ok(await svc.publishProduct(actorOf(staff), { id })); // Staff may publish by default; prices are the Owner's after that.
+    // Security review L4: the first publish puts the prices on the shop, so it needs "Change prices" (off for Staff by
+    // default). Staff prepare the draft; the Owner publishes it; after that Staff may take it off and put it back.
+    const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
+    expect(fail(await svc.publishProduct(actorOf(staff), { id }))).toBe(FIRST_PUBLISH);
+    expect(ok(await svc.bulkProducts(actorOf(staff), { ids: [id], action: "publish" })).skipped).toEqual([
+      { id, name: "Test Pump", reason: "Needs the Owner (prices)" },
+    ]);
+    expect((await db.product.findUniqueOrThrow({ where: { id } })).status).toBe("DRAFT");
+    ok(await svc.publishProduct(actorOf(owner), { id }));
+    ok(await svc.unpublishProduct(actorOf(staff), { id }));
+    ok(await svc.publishProduct(actorOf(staff), { id }));
     input = await inputOf(staff, id);
     expect(fail(await svc.updateProduct(actorOf(staff), { ...input, variants: input.variants.map((v) => ({ ...v, priceCents: 1700 })) }))).toBe(
       "Ask the Owner to change prices.",

@@ -67,11 +67,17 @@ export function CoralDetail({
   allowed,
   editable,
   canEditPrice,
+  canSetSalePrice,
+  ownerPublishes,
 }: {
   coral: Coral;
   allowed: Record<CoralAction, boolean>;
   editable: boolean;
   canEditPrice: boolean;
+  /** May record an in-store sale at another price than the coral's (catalog.price). */
+  canSetSalePrice: boolean;
+  /** A draft this person could publish but for its price: the Owner puts it on sale the first time. */
+  ownerPublishes: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -118,9 +124,11 @@ export function CoralDetail({
     if (!ask) return;
     const f = new FormData(e.currentTarget);
     if (ask.kind === "sold") {
+      const note = String(f.get("note") ?? "") || undefined;
+      if (!canSetSalePrice) return act("markSoldInStore", { note }, `${c.code} is sold.`);
       const cents = parseDollars(String(f.get("paid") ?? ""));
       if (cents === null) return setError("Enter the price paid in dollars.");
-      return act("markSoldInStore", { salePriceCents: cents, note: String(f.get("note") ?? "") || undefined }, `${c.code} is sold.`);
+      return act("markSoldInStore", { salePriceCents: cents, note }, `${c.code} is sold.`);
     }
     if (ask.kind === "unavailable") return act("markUnavailable", { reason: f.get("reason") }, `${c.code} is unavailable.`);
     if (ask.kind === "undo") return act(ask.action, { note: String(f.get("why") ?? "") }, `${c.code} is available again.`);
@@ -189,6 +197,9 @@ export function CoralDetail({
         )}
       </div>
 
+      {ownerPublishes && c.status === "DRAFT" && (
+        <p className="mt-5 text-[14px] text-fg-2">Ask the Owner to publish this coral: a first publish puts its price on the shop.</p>
+      )}
       <div className="mt-5 flex flex-wrap gap-2">
         {allowed.publish && (
           <Button disabled={pending} onClick={() => act("publish", {}, `${c.code} is on sale.`)}>
@@ -403,7 +414,20 @@ export function CoralDetail({
                 <>
                   <div>
                     <Label htmlFor="paid">Price paid (S$)</Label>
-                    <Input id="paid" name="paid" inputMode="decimal" defaultValue={dollars(c.priceCents)} className="tabular" />
+                    <Input
+                      id="paid"
+                      name="paid"
+                      inputMode="decimal"
+                      defaultValue={dollars(c.priceCents)}
+                      className="tabular"
+                      disabled={!canSetSalePrice}
+                      aria-describedby={canSetSalePrice ? undefined : "paid-hint"}
+                    />
+                    {!canSetSalePrice && (
+                      <p id="paid-hint" className="mt-1.5 text-[13px] text-fg-2">
+                        Sold at the listed price. Ask the Owner to record a different price.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <Label htmlFor="note">Note (optional)</Label>

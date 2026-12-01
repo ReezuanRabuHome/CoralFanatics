@@ -28,6 +28,21 @@ export function mediaStorage(): MediaStorage {
   return new LocalStorage(env.MEDIA_DIR);
 }
 
+/**
+ * Deletes a photo's files after the database change that let them go has committed (R2 review minor 4): a storage
+ * failure here mustn't turn a finished change into an error, so it is logged (the key and the error's message, which
+ * never holds a secret) and the files are left behind. They have no row, so /media never serves them.
+ */
+export async function deleteQuietly(prefix: string, storage: MediaStorage = mediaStorage()): Promise<boolean> {
+  try {
+    await storage.delete(prefix);
+    return true;
+  } catch (e) {
+    console.error(`[media] couldn't delete ${prefix}: ${e instanceof Error ? `${e.name}: ${e.message}` : "unknown error"}`);
+    return false;
+  }
+}
+
 /** Keys are short paths of safe characters; anything else (e.g. "..") is rejected. */
 export const isSafeKey = (key: string) => /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_.-]+)*$/.test(key) && !key.split("/").some((p) => p === ".." || p === ".");
 

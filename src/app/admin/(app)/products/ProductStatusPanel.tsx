@@ -104,6 +104,8 @@ export function VisibilityPanel({ product, can, dirty }: { product: EditorProduc
     });
   }
   const s = product.status;
+  // A first publish puts the prices on the shop: only for someone who can change prices (the server checks too).
+  const firstPublishBlocked = !product.firstPublishedAt && product.inventoryModel === "QUANTITY" && !can.price;
   return (
     <div>
       <p className="flex items-center gap-2">
@@ -113,7 +115,10 @@ export function VisibilityPanel({ product, can, dirty }: { product: EditorProduc
         </span>
       </p>
       <p className="mt-1 text-[13px] text-fg-2">
-        {s === "DRAFT" && "Only staff can see a draft. Publishing needs at least one photo and one active size."}
+        {s === "DRAFT" &&
+          (firstPublishBlocked
+            ? "Only staff can see a draft. The Owner publishes it the first time, as that puts its prices on the shop."
+            : "Only staff can see a draft. Publishing needs at least one photo and one active size.")}
         {s === "PUBLISHED" && "On sale. Unpublish to take it off the shop without archiving it."}
         {s === "ARCHIVED" && "Hidden from the shop and the lists. Restore it to work on it again."}
       </p>
@@ -123,7 +128,7 @@ export function VisibilityPanel({ product, can, dirty }: { product: EditorProduc
         {dirty && <p className="text-[13px] text-fg-2">Save your changes before changing the status.</p>}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {s === "DRAFT" && can.publish && (
+        {s === "DRAFT" && can.publish && !firstPublishBlocked && (
           <Button type="button" className="h-11" disabled={pending || dirty} onClick={() => run((i) => publishProductAction(i), "Published.")}>
             Publish
           </Button>

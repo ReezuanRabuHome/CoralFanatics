@@ -105,7 +105,8 @@ describe("Excel export", () => {
 
   test("marked sold by names who recorded the in-store sale", async () => {
     const svc = await import("@/modules/livestock/service");
-    const r = await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markSoldInStore", salePriceCents: 7000 });
+    // At the listed price: Staff without "Change prices" can't record another one (security review L4).
+    const r = await svc.changeCoralStatus(actorOf(staff), { code: "CF-SPS-0142", action: "markSoldInStore" });
     expect(r.ok).toBe(true);
     const { ws } = await sheetOf({ id: "0142" });
     expect(rowFor(ws, "CF-SPS-0142").getCell(col(ws, "Marked sold by")).value).toBe("Sam Staff");

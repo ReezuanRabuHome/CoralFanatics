@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 const MEDIA = mkdtempSync(join(tmpdir(), "cf-media-"));
 process.env.MEDIA_DIR = MEDIA;
@@ -133,6 +133,37 @@ describe("processPhoto", () => {
       .jpeg()
       .toBuffer();
     await expect(processPhoto(small, "test/small")).rejects.toThrow("This photo is too small (under 1000 px).");
+  });
+
+  test("photos are processed one at a time, whoever asks (security review L5)", async () => {
+    // A storage that records which photo each write belongs to: one photo's writes never interleave with another's.
+    const writes: string[] = [];
+    const storage = {
+      put: async (key: string) => void writes.push(key.split("/")[1]!),
+      get: async () => null,
+      delete: async () => {},
+    };
+    await Promise.all(["a", "b", "c"].map((n) => processPhoto(LIME, `test/${n}`, storage)));
+    const runs = writes.filter((w, i) => w !== writes[i - 1]);
+    expect(runs).toHaveLength(3);
+    expect(new Set(runs).size).toBe(3);
+  });
+
+  test('photo storage failing gets its own message, not "try another file" (R2 review minor 4)', async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = {
+      put: async () => {
+        throw new Error("Photo storage PUT test/down/full.jpg failed with status 503");
+      },
+      get: async () => null,
+      delete: async () => {
+        throw new Error("Photo storage DELETE failed: R2 could not be reached");
+      },
+    };
+    await expect(processPhoto(LIME, "test/down", down)).rejects.toThrow("The photo couldn't be saved just now. Try again in a few minutes.");
+    const logged = errors.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(logged).toContain("test/down");
+    errors.mockRestore();
   });
 
   test("a non-image is refused", async () => {
@@ -317,6 +348,31 @@ describe("upload slots", () => {
     expect(await db.pendingUpload.findUnique({ where: { id: old.uploadId } })).toBeNull();
     expect(await mediaStorage().get(`${keyBase}/400.jpg`)).toBeNull();
     expect(await db.pendingUpload.findUnique({ where: { id: fresh.uploadId } })).not.toBeNull();
+  });
+
+  test("the purge carries on past a file that photo storage can't delete (R2 review minor 4)", async () => {
+    const [a, b] = [await slot(staff), await slot(staff)];
+    if (!a.ok || !b.ok) throw new Error("slot");
+    await receiveUpload(actorOf(staff), tokenOf(a.uploadUrl), LIME, "image/jpeg");
+    await receiveUpload(actorOf(staff), tokenOf(b.uploadUrl), LIME, "image/jpeg");
+    await db.pendingUpload.updateMany({ data: { createdAt: new Date(Date.now() - 25 * 3_600_000) } });
+    const { LocalStorage } = await import("@/modules/media/local-storage");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const real = LocalStorage.prototype.delete;
+    const keyA = `uploads/${a.uploadId}`;
+    const flaky = vi.spyOn(LocalStorage.prototype, "delete").mockImplementation(async function (this: InstanceType<typeof LocalStorage>, prefix: string) {
+      if (prefix === keyA) throw new Error("Photo storage DELETE failed with status 503");
+      return real.call(this, prefix);
+    });
+    try {
+      expect(await purgeStaleUploads()).toBe(2);
+      expect(await db.pendingUpload.count()).toBe(0);
+      expect(await mediaStorage().get(`uploads/${b.uploadId}/400.jpg`)).toBeNull();
+      expect(errors.mock.calls.map((c) => c.join(" ")).join("\n")).toContain(`[media] couldn't delete ${keyA}`);
+    } finally {
+      flaky.mockRestore();
+      errors.mockRestore();
+    }
   });
 });
 

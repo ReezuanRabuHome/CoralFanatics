@@ -919,7 +919,8 @@ async function payAtHitPay(page) {
     await staff.goto(BASE + "/admin/livestock/CF-SPS-0143");
     await staff.getByRole("button", { name: "Mark sold in store" }).click();
     const dialog = staff.getByRole("dialog");
-    await dialog.getByLabel("Price paid (S$)").fill("90");
+    // Staff without "Change prices" sell at the listed price (security review L4): the price is shown, not editable.
+    expect(await dialog.getByLabel("Price paid (S$)").isDisabled(), "staff can type another sale price");
     await dialog.getByRole("button", { name: "Mark sold" }).click();
     await staff.getByTestId("coral-status").filter({ hasText: "Sold" }).waitFor();
     await staff.close();
