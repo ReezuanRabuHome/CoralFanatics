@@ -31,8 +31,8 @@ There must always be one active Owner, and nobody can change their own role or d
 **Settings > Staff permissions** has three switches:
 
 - **View revenue:** sales figures on the Overview, and each customer's total spent.
-- **Publish:** put corals and products on the shop, and take them off. When it's off, Staff save drafts and you publish.
-- **Change prices:** change coral and product prices. It also lets Staff use **Products > Import**, because the file sets prices.
+- **Publish:** put corals and products on the shop, and take them off. When it's off, Staff save drafts and you publish. Taking a coral or product off the shop and putting it back doesn't need **Change prices**.
+- **Change prices:** change coral and product prices. A new coral's or product's first publish puts its price on the shop, so without this Staff save new ones as drafts and you publish them; it also covers recording an in-store coral sale at another price. It lets Staff use **Products > Import** too, because the file sets prices.
 
 Press **Save Staff permissions**. Staff see the change on their next page.
 
@@ -109,6 +109,14 @@ Staff see only a customer's name and phone.
 - **System:** how the shop's server is doing: the version, the database, the emails waiting to send and any that failed, and HitPay's webhooks (any "Not processed after a try" or refused). It is read-only.
 
 ![System on a desktop](../design/phase6/10-system-desktop.jpg)
+
+## An email about failed sign-ins
+
+If someone types 10 wrong passwords or codes for one admin account within 15 minutes, from anywhere, that account's sign-in is paused until 15 minutes after the last wrong try, and every Owner gets an email headed "Several failed sign-ins for the Staff account …" (or Owner, or Developer), with the account's address partly hidden (at most once an hour per account). It goes to your own admin account's email address, not to the Settings notification addresses, so use an inbox you read.
+
+- If it was a team member who forgot their password, send them a reset link from **Users & roles**.
+- If not, send a reset link anyway and, for Staff, tick **Require it** under two-factor.
+- **Settings > Audit log** lists each pause as `auth.login_blocked`.
 
 ## What to do if something looks wrong
 

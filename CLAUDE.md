@@ -43,6 +43,7 @@ BASE_URL=http://localhost:3000 OUT=docs/design/phase5 node tests/e2e/phase5-scre
 DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 OUT=docs/design/phase6 node tests/e2e/phase6-screenshots.cjs   # Overview, orders, order, packing slip, customers, customer + PDPA, reports, Settings, audit log, System on desktop, iPad and phone, as the Owner (adds its own paid orders; re-run e2e:setup first)
 npm run admin:create-owner -- --email <email>   # one-time first Owner invite link
 npm run admin:reset-two-factor -- --email <email>   # server-only recovery for a lost two-factor device (audited)
+npm run catalogue:base   # a fresh database's groups and menu sub-categories (Corals with SPS/LPS/SFT codes, Marine life with Fish/Invertebrates, Equipment, Additives); safe to re-run, changes nothing that exists; on the server: dc run --rm worker npm run catalogue:base
 ```
 Run the journey checks after any storefront change, against `npm start`. CI (`.github/workflows/ci.yml`) runs all of the above except the look check on every push.
 Prisma refuses `migrate reset` from an AI agent without the user's explicit consent: don't work around it; tests use `migrate deploy` plus table truncation on `*_test` databases only.

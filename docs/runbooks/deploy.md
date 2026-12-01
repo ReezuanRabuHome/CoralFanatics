@@ -179,7 +179,7 @@ Deploy at a quiet time (not during a livestock drop). A shopper in the middle of
 
 - `curl -fsS -o /dev/null -w '%{http_code}\n' https://coralfanatics.com.sg/api/health` prints `200`, and `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok","outbox":0}` (the number is the emails waiting; it should stay small).
 - `dc ps` shows `app` as `healthy` and `worker` as running.
-- `dc logs --tail 20 worker` shows `[worker] run done` lines every 30 seconds.
+- `dc logs --tail 20 worker` shows `[worker] run done` lines every 30 seconds, and `dc logs worker | grep '\[worker\] started' | tail -n 1` ends `email transport resend` (a worker on `log` also prints `[worker] EMAIL_TRANSPORT is log in production…`: no customer gets an email until `EMAIL_TRANSPORT=resend` and `RESEND_API_KEY` are set).
 - In the admin, **System** shows the new version, "Healthy" for the database and few emails waiting.
 - Open the shop's home page and one coral page in a private window.
 

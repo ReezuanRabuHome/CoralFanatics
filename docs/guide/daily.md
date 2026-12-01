@@ -20,7 +20,7 @@ Each coral is a single piece with its own ID, for example `CF-SPS-0142`. The ID 
 2. Under **1. Photos**, press **Take photos** to use the camera, or **Choose from library**. Up to 8. They upload while you carry on. Photos are never recoloured or cropped, so take them under the light you want shoppers to see.
 3. Under **2. Species**, type part of the name, for example "fox flame", and pick it from the list. If it isn't there, press **New species** and fill in its details once; every coral of that species then shares them.
 4. Under **3. Price and details**, enter the **Price (S$)**, and if you like the **Approximate size** and **Notes for this piece** (notes are shown on the shop).
-5. Press **Publish now** to put it on sale, or **Save as draft** to finish later. Publishing needs at least one photo. If you don't see **Publish now**, the Owner has turned publishing off for Staff: save it as a draft and tell the Owner.
+5. Press **Publish now** to put it on sale, or **Save as draft** to finish later. Publishing needs at least one photo. **Publish now** is there only if the Owner lets Staff publish and change prices, because a coral's first publish puts its price on the shop. If you don't see it, press **Save as draft**: the coral's page says "Ask the Owner to publish this coral", and the Owner publishes it.
 6. You land on the coral's page, with its new ID.
 
 ![New coral on an iPad](../design/phase3/new-coral-ipad.jpg)
@@ -35,7 +35,7 @@ When a customer buys a coral at the counter:
 
 1. **Livestock**, find the coral (search by its ID or name), and open it.
 2. Press **Mark sold in store**.
-3. Check the **Price paid (S$)**; change it if the customer paid a different price. Add a **Note** if useful.
+3. Check the **Price paid (S$)**. If the Owner lets you change prices, change it when the customer paid a different price; otherwise it is the listed price, and the Owner records a different one. Add a **Note** if useful.
 4. Press **Mark sold**. It comes off the shop straight away.
 
 Only the Owner can undo this. If you marked the wrong coral, tell the Owner; they press **Undo sale** and it goes back on sale with the same ID.
