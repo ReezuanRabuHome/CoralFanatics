@@ -1,9 +1,7 @@
 import "server-only";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
-import { isSafeKey, type MediaStorage } from "./storage";
-
-const TYPES: Record<string, string> = { ".jpg": "image/jpeg", ".webp": "image/webp", ".png": "image/png" };
+import { dirname, join, resolve } from "node:path";
+import { contentTypeForKey, isSafeKey, type MediaStorage } from "./storage";
 
 /** Photos in a private folder on the machine running the app (development and this phase). */
 export class LocalStorage implements MediaStorage {
@@ -28,7 +26,7 @@ export class LocalStorage implements MediaStorage {
   async get(key: string): Promise<{ data: Buffer; contentType: string } | null> {
     if (!isSafeKey(key)) return null;
     try {
-      return { data: await readFile(this.path(key)), contentType: TYPES[extname(key)] ?? "application/octet-stream" };
+      return { data: await readFile(this.path(key)), contentType: contentTypeForKey(key) };
     } catch {
       return null;
     }

@@ -13,6 +13,7 @@ describe("parseEnv", () => {
     expect(parseEnv(valid)).toEqual({
       ...valid,
       MEDIA_DIR: ".media",
+      MEDIA_DRIVER: "local",
       SITE_INDEXABLE: false,
       HITPAY_API_BASE: "https://api.sandbox.hit-pay.com",
       HOLD_MINUTES: 15,
@@ -107,5 +108,44 @@ describe("payment and email settings", () => {
     }
     expect(message).toMatch(/HITPAY_API_BASE/);
     expect(message).not.toContain("supersecretvalue");
+  });
+});
+
+describe("photo storage settings", () => {
+  const r2 = {
+    MEDIA_DRIVER: "r2",
+    R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    R2_BUCKET: "cf-photos",
+    R2_ACCESS_KEY_ID: "access-key-id",
+    R2_SECRET_ACCESS_KEY: "secret-access-key-value",
+  };
+  test("the local folder is the default and needs no R2 settings", () => {
+    expect(parseEnv(valid).MEDIA_DRIVER).toBe("local");
+  });
+  test("MEDIA_DRIVER is local or r2", () => {
+    expect(() => parseEnv({ ...valid, MEDIA_DRIVER: "s3" })).toThrow(/MEDIA_DRIVER/);
+  });
+  test("r2 with all four settings is accepted; R2_ENDPOINT is optional", () => {
+    const e = parseEnv({ ...valid, ...r2 });
+    expect(e.MEDIA_DRIVER).toBe("r2");
+    expect(e.R2_BUCKET).toBe("cf-photos");
+    expect(e.R2_ENDPOINT).toBeUndefined();
+    expect(parseEnv({ ...valid, ...r2, R2_ENDPOINT: "http://127.0.0.1:9000" }).R2_ENDPOINT).toBe("http://127.0.0.1:9000");
+  });
+  test.each(["R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"])("r2 without %s fails with a plain message", (name) => {
+    expect(() => parseEnv({ ...valid, ...r2, [name]: undefined })).toThrow(new RegExp(`${name}: is required when MEDIA_DRIVER is r2`));
+  });
+  test("every missing R2 setting is named at once", () => {
+    expect(() => parseEnv({ ...valid, MEDIA_DRIVER: "r2" })).toThrow(/R2_ACCOUNT_ID[\s\S]*R2_BUCKET[\s\S]*R2_ACCESS_KEY_ID[\s\S]*R2_SECRET_ACCESS_KEY/);
+  });
+  test("an account ID or bucket name that could change the address is refused", () => {
+    expect(() => parseEnv({ ...valid, ...r2, R2_ACCOUNT_ID: "evil.example.com/x" })).toThrow(/R2_ACCOUNT_ID/);
+    expect(() => parseEnv({ ...valid, ...r2, R2_BUCKET: "Photos/../x" })).toThrow(/R2_BUCKET/);
+    expect(() => parseEnv({ ...valid, ...r2, R2_ENDPOINT: "not a url" })).toThrow(/R2_ENDPOINT/);
+  });
+  test("the R2 secret is never echoed in an error", () => {
+    expect(() => parseEnv({ ...valid, ...r2, R2_BUCKET: undefined })).toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining("secret-access-key-value") }),
+    );
   });
 });

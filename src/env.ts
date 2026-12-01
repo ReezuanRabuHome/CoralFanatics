@@ -22,8 +22,24 @@ const base = z.object({
   BETTER_AUTH_SECRET: z.string().min(32, "must be at least 32 characters"),
   BETTER_AUTH_URL: z.url("must be a full URL such as http://localhost:3000"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  // Where photos are kept until Cloudflare R2 (Phase 7). Gitignored.
+  // Where photos are kept: "local" (a folder, MEDIA_DIR, the default) or "r2" (Cloudflare R2, the R2_* settings below).
+  MEDIA_DRIVER: z.enum(["local", "r2"]).default("local"),
+  // The local folder for photos (MEDIA_DRIVER=local). Gitignored.
   MEDIA_DIR: z.string().min(1).default(".media"),
+  // Cloudflare R2 (MEDIA_DRIVER=r2). Server-only: never expose these to the browser. All four are required with r2.
+  // The account ID and bucket go into the storage address, so only plain names are accepted.
+  R2_ACCOUNT_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9]+$/, "must be the Cloudflare account ID (letters and digits only)")
+    .optional(),
+  R2_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/, "must be an R2 bucket name (3 to 63 lower-case letters, digits or hyphens)")
+    .optional(),
+  R2_ACCESS_KEY_ID: z.string().min(1).optional(),
+  R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  // Test-only: points the R2 driver at a stand-in server. Production leaves it unset (https://<account>.r2.cloudflarestorage.com).
+  R2_ENDPOINT: z.url("must be a full URL such as http://127.0.0.1:9000").optional(),
   // Whether search engines may index the shop. Off until launch: robots.txt, the X-Robots-Tag header and the page metadata all follow it.
   SITE_INDEXABLE: flag,
   // The one header holding the visitor's IP, set by the proxy in front (e.g. cf-connecting-ip behind Cloudflare).
@@ -46,10 +62,17 @@ const base = z.object({
   WORKER_INTERVAL_SECONDS: z.coerce.number().int("must be a whole number").min(1, "must be at least 1").default(30),
 });
 
-const schema = base.refine((e) => e.EMAIL_TRANSPORT !== "resend" || !!e.RESEND_API_KEY, {
-  path: ["RESEND_API_KEY"],
-  message: "is required when EMAIL_TRANSPORT is resend",
-});
+const R2_REQUIRED = ["R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"] as const;
+
+const schema = base
+  .refine((e) => e.EMAIL_TRANSPORT !== "resend" || !!e.RESEND_API_KEY, {
+    path: ["RESEND_API_KEY"],
+    message: "is required when EMAIL_TRANSPORT is resend",
+  })
+  .superRefine((e, ctx) => {
+    if (e.MEDIA_DRIVER !== "r2") return;
+    for (const name of R2_REQUIRED) if (!e[name]) ctx.addIssue({ code: "custom", path: [name], message: "is required when MEDIA_DRIVER is r2" });
+  });
 
 export type Env = z.infer<typeof schema>;
 
