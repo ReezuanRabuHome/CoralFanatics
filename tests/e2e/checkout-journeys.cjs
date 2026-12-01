@@ -11,8 +11,8 @@
  *   DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs   (BROWSER=webkit for Safari's engine)
  *
  * Test values only: never a real HitPay key or salt. HOLD_MINUTES=1 makes the hold-expiry journey take about a minute
- * (it runs alongside the others, as do the late-webhook and the no-webhook journeys, which wait in real time and
- * never drive the page's clock). Each shopper gets their own address (X-Forwarded-For) so the per-visitor limits
+ * (it runs, with the late-webhook and the no-webhook journeys, after the other checks; all three wait in real time
+ * and never drive the page's clock). Each shopper gets their own address (X-Forwarded-For) so the per-visitor limits
  * don't meet. Exits non-zero if any check fails.
  */
 const { existsSync, readdirSync, readFileSync, mkdirSync } = require("node:fs");
@@ -134,7 +134,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await page.getByRole("button", { name: /^Pay S\$/ }).click();
     const panel = page.getByRole("dialog", { name: "Held for you while you pay" });
     // Placing an order reserves stock and calls the (fake) HitPay; on a busy CI runner with WebKit this can take
-    // longer than 15 s while the long real-time journeys run alongside.
+    // longer than 15 s.
     await panel.waitFor({ timeout: 30_000 });
     const number = (await panel.locator("[data-order-number]").innerText()).trim();
     expect(/^CF-\d{5,}$/.test(number), `odd order number ${number}`);
@@ -166,22 +166,22 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       )
     )[0];
 
-  /* ───────── Started first because it waits out a real one-minute hold; checked near the end ───────── */
-  const expiry = (async () => {
-    const p = await fresh(desktop);
-    await addToBag(p, "/corals/sps/yellow-purple-acropora/cf-sps-0144", { name: "Yellow & Purple Acropora" });
-    await toCheckout(p);
-    await fillContact(p, { email: "expiry@example.com", name: "Lee Wong" });
-    await p.getByRole("checkbox").check();
-    const { panel, number } = await placeOrder(p);
-    const ends = Date.parse(await panel.getAttribute("data-hold-ends-at"));
-    expect(ends - Date.now() < 90_000, "the hold is longer than a minute: start the server with HOLD_MINUTES=1");
-    expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "RESERVED", "the coral isn't shown held");
-    return { p, panel, number, ends };
-  })();
-  expiry.catch(() => {});
+  /* ───────── Real time: waits out a one-minute hold (started near the end, below) ───────── */
+  const startExpiry = () =>
+    (async () => {
+      const p = await fresh(desktop);
+      await addToBag(p, "/corals/sps/yellow-purple-acropora/cf-sps-0144", { name: "Yellow & Purple Acropora" });
+      await toCheckout(p);
+      await fillContact(p, { email: "expiry@example.com", name: "Lee Wong" });
+      await p.getByRole("checkbox").check();
+      const { panel, number } = await placeOrder(p);
+      const ends = Date.parse(await panel.getAttribute("data-hold-ends-at"));
+      expect(ends - Date.now() < 90_000, "the hold is longer than a minute: start the server with HOLD_MINUTES=1");
+      expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "RESERVED", "the coral isn't shown held");
+      return { p, panel, number, ends };
+    })();
 
-  /* ───────── Also started early: a payment whose webhook is held back past the hold's end ───────── */
+  /* ───────── Real time: a payment whose webhook is held back past the hold's end ───────── */
   // The shopper pays at once, but HitPay's webhook for this order alone is held back (the fake's per-order hold) until
   // after the worker has released the hold. The return page must never say the order wasn't paid; it shows
   // "Payment received, confirming…" from HitPay's own word, and the confirmation once the late webhook arrives.
@@ -201,114 +201,116 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     }, words.source);
     return said;
   }
-  const late = (async () => {
-    const p = await fresh(desktop);
-    // Words saying the order wasn't paid, on any page this shopper sees.
-    const said = await watchWords(p, unpaidWords);
-    await addToBag(p, "/corals/lps/orange-teal-chalice/cf-lps-0090", { name: "Orange & Teal Chalice" });
-    await toCheckout(p);
-    await fillContact(p, { email: "latepay@example.com", name: "Wong Mei" });
-    await p.getByRole("checkbox").check();
-    const { panel, number } = await placeOrder(p);
-    const ends = Date.parse(await panel.getAttribute("data-hold-ends-at"));
-    await fake.post("/test/webhooks", { hold: true, reference: number });
-    await payAtHitPay(p, panel);
-    await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
-    // The worker releases the hold (the webhook still hasn't come).
-    await eventually("the worker's release", async () => (await orderRow(number)).status === "EXPIRED", Math.max(20_000, ends - Date.now() + 30_000));
-    // HitPay (the fake) says the payment went through: the page says so, without the link that leads to Cancel.
-    await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 30_000 });
-    // A fresh load after the hold ended asks HitPay before saying anything, and shows the same.
-    await p.reload({ waitUntil: "load" });
-    await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
-    expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words after the hold ended");
-    expect((await p.locator("[data-back-to-checkout]").count()) === 0, "Back to checkout is offered after HitPay took the money");
-    return { p, number, said };
-  })();
-  late.catch(() => {});
+  const startLate = () =>
+    (async () => {
+      const p = await fresh(desktop);
+      // Words saying the order wasn't paid, on any page this shopper sees.
+      const said = await watchWords(p, unpaidWords);
+      await addToBag(p, "/corals/lps/orange-teal-chalice/cf-lps-0090", { name: "Orange & Teal Chalice" });
+      await toCheckout(p);
+      await fillContact(p, { email: "latepay@example.com", name: "Wong Mei" });
+      await p.getByRole("checkbox").check();
+      const { panel, number } = await placeOrder(p);
+      const ends = Date.parse(await panel.getAttribute("data-hold-ends-at"));
+      await fake.post("/test/webhooks", { hold: true, reference: number });
+      await payAtHitPay(p, panel);
+      await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
+      // The worker releases the hold (the webhook still hasn't come).
+      await eventually("the worker's release", async () => (await orderRow(number)).status === "EXPIRED", Math.max(20_000, ends - Date.now() + 30_000));
+      // HitPay (the fake) says the payment went through: the page says so, without the link that leads to Cancel.
+      await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 30_000 });
+      // A fresh load after the hold ended asks HitPay before saying anything, and shows the same.
+      await p.reload({ waitUntil: "load" });
+      await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
+      expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words after the hold ended");
+      expect((await p.locator("[data-back-to-checkout]").count()) === 0, "Back to checkout is offered after HitPay took the money");
+      return { p, number, said };
+    })();
 
-  /* ───────── Also started early: no webhook yet, so after a minute the return page asks HitPay ───────── */
+  /* ───────── Real time: no webhook yet, so after a minute the return page asks HitPay ───────── */
   // In real time, not with page.clock: the page asks with ?check=1 once it has waited a minute (ReturnStatus), and
   // driving its clock from here was not reliable on WebKit (see .superpowers/sdd/2026-12-01-phase6-operations/
-  // webkit-flake-2-report.md). Started early so the minute passes alongside the other journeys. This order's hold
+  // webkit-flake-2-report.md). Started near the end, with the other two real-time journeys. This order's hold
   // is lengthened to 3 minutes in the database (HOLD_MINUTES=1 would end it before the page's minute is up), so the
   // check comes from the "waited a minute" path while the hold lasts; the late-webhook journey covers the ended one.
   const endedWords = /hold (has )?ended/i;
-  const noWebhook = (async () => {
-    const p = await fresh(desktop);
-    // The hold never reads as ended on this shopper's pages: not before "Payment received", not after.
-    const said = await watchWords(p, endedWords);
-    await addToBag(p, "/equipment/alkalinity-test-kit", { name: "Alkalinity Test Kit" });
-    await toCheckout(p);
-    await fillContact(p, { email: "late@example.com", name: "Daniel Goh" });
-    const { panel, number } = await placeOrder(p);
-    // Held for this order only (the fake's per-order hold), like the late-webhook journey running beside this one, so
-    // neither journey's release can send, or keep back, the other's webhook.
-    await fake.post("/test/webhooks", { hold: true, reference: number });
-    const longer = await db.query(
-      `UPDATE "Order" SET "reservationExpiresAt" = now() + interval '3 minutes' WHERE number = $1 AND status = 'PENDING_PAYMENT' RETURNING id`,
-      [number],
-    );
-    expect(longer.rowCount === 1, "couldn't lengthen the order's hold");
-    await db.query(`UPDATE "StockReservation" SET "expiresAt" = now() + interval '3 minutes' WHERE "orderId" = $1 AND status = 'ACTIVE'`, [longer.rows[0].id]);
-    // Every answer the shop gives this page about the order, and when each check=1 request went out.
-    const statusPath = `/api/orders/${number}/status`;
-    const answers = [];
-    const checksSent = [];
-    p.on("request", (r) => void (r.url().includes(`${statusPath}?check=1`) && checksSent.push(Date.now())));
-    p.on("response", (r) => {
-      if (!r.url().includes(statusPath)) return;
-      const a = { check: r.url().includes("check=1"), http: r.status(), word: undefined, error: null };
-      a.read = r.json().then(
-        (b) => void (a.word = b.status),
-        (e) => void ((a.word = null), (a.error = e.message.split("\n")[0])),
+  const startNoWebhook = () =>
+    (async () => {
+      const p = await fresh(desktop);
+      // The hold never reads as ended on this shopper's pages: not before "Payment received", not after.
+      const said = await watchWords(p, endedWords);
+      await addToBag(p, "/equipment/alkalinity-test-kit", { name: "Alkalinity Test Kit" });
+      await toCheckout(p);
+      await fillContact(p, { email: "late@example.com", name: "Daniel Goh" });
+      const { panel, number } = await placeOrder(p);
+      // Held for this order only (the fake's per-order hold), like the late-webhook journey running beside this one, so
+      // neither journey's release can send, or keep back, the other's webhook.
+      await fake.post("/test/webhooks", { hold: true, reference: number });
+      const longer = await db.query(
+        `UPDATE "Order" SET "reservationExpiresAt" = now() + interval '3 minutes' WHERE number = $1 AND status = 'PENDING_PAYMENT' RETURNING id`,
+        [number],
       );
-      answers.push(a);
-    });
-    const told = () => answers.map((a) => `${a.check ? "check " : ""}${a.http} ${a.word ?? a.error ?? "?"}`).join(", ") || "none";
-    // The real response to a check=1 request that says HitPay took the money. Waited for from before the shopper pays.
-    const confirming = p.waitForResponse(
-      async (r) => r.url().includes(`${statusPath}?check=1`) && r.ok() && (await r.json().catch(() => null))?.status === "confirming",
-      { timeout: 100_000 },
-    );
-    confirming.catch(() => {});
-    try {
-      await payAtHitPay(p, panel);
-      await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
-      const openedAt = Date.now();
-      await p.locator('[data-hold-mode="confirming"]').waitFor();
-      // A way out if HitPay never answers: checkout shows this hold again, with Cancel.
-      expect((await p.locator("[data-back-to-checkout]").getAttribute("href")) === "/checkout", "no Back to checkout link");
-      expect((await p.locator("[data-hold-message]").innerText()) === "Confirming your payment…", "confirming words");
-      await confirming.catch((e) => {
-        throw new Error(`no answer to the page's check with HitPay said "confirming" (answers: ${told()}): ${e.message.split("\n")[0]}`);
+      expect(longer.rowCount === 1, "couldn't lengthen the order's hold");
+      await db.query(`UPDATE "StockReservation" SET "expiresAt" = now() + interval '3 minutes' WHERE "orderId" = $1 AND status = 'ACTIVE'`, [
+        longer.rows[0].id,
+      ]);
+      // Every answer the shop gives this page about the order, and when each check=1 request went out.
+      const statusPath = `/api/orders/${number}/status`;
+      const answers = [];
+      const checksSent = [];
+      p.on("request", (r) => void (r.url().includes(`${statusPath}?check=1`) && checksSent.push(Date.now())));
+      p.on("response", (r) => {
+        if (!r.url().includes(statusPath)) return;
+        const a = { check: r.url().includes("check=1"), http: r.status(), word: undefined, error: null };
+        a.read = r.json().then(
+          (b) => void (a.word = b.status),
+          (e) => void ((a.word = null), (a.error = e.message.split("\n")[0])),
+        );
+        answers.push(a);
       });
-      await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 15_000 });
-      expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words");
-      // HitPay took the money: no way back to checkout (and its Cancel) from here.
-      expect((await p.locator("[data-back-to-checkout]").count()) === 0, "Back to checkout is offered after HitPay took the money");
-      // That check never marks the order paid: only the webhook does.
-      expect((await orderRow(number)).paid === "PENDING", "the order was marked paid without the webhook");
-      // The page asked because it had waited a minute, not because the hold ended: no check before then, and every
-      // answer before HitPay's yes was "waiting" (never "expired", which would send the page down the ended path).
-      expect(
-        checksSent.length > 0 && checksSent[0] - openedAt >= 55_000,
-        `the page asked HitPay ${((checksSent[0] - openedAt) / 1000).toFixed(1)} s after it opened`,
+      const told = () => answers.map((a) => `${a.check ? "check " : ""}${a.http} ${a.word ?? a.error ?? "?"}`).join(", ") || "none";
+      // The real response to a check=1 request that says HitPay took the money. Waited for from before the shopper pays.
+      const confirming = p.waitForResponse(
+        async (r) => r.url().includes(`${statusPath}?check=1`) && r.ok() && (await r.json().catch(() => null))?.status === "confirming",
+        { timeout: 100_000 },
       );
-      await Promise.all(answers.map((a) => a.read));
-      const yes = answers.findIndex((a) => a.check && a.word === "confirming");
-      expect(yes >= 0, `the page's own answers have no "confirming" (${told()})`);
-      expect(
-        answers.slice(0, yes).every((a) => a.http === 200 && (a.word === "waiting" || a.error)),
-        `answers before HitPay's yes: ${told()}`,
-      );
-    } finally {
-      await fake.post("/test/webhooks", { hold: false, reference: number });
-    }
-    await confirmationFor(p, number);
-    expect(said.length === 0, `a page said the hold had ended: ${said[0]}`);
-  })();
-  noWebhook.catch(() => {});
+      confirming.catch(() => {});
+      try {
+        await payAtHitPay(p, panel);
+        await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
+        const openedAt = Date.now();
+        await p.locator('[data-hold-mode="confirming"]').waitFor();
+        // A way out if HitPay never answers: checkout shows this hold again, with Cancel.
+        expect((await p.locator("[data-back-to-checkout]").getAttribute("href")) === "/checkout", "no Back to checkout link");
+        expect((await p.locator("[data-hold-message]").innerText()) === "Confirming your payment…", "confirming words");
+        await confirming.catch((e) => {
+          throw new Error(`no answer to the page's check with HitPay said "confirming" (answers: ${told()}): ${e.message.split("\n")[0]}`);
+        });
+        await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 15_000 });
+        expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words");
+        // HitPay took the money: no way back to checkout (and its Cancel) from here.
+        expect((await p.locator("[data-back-to-checkout]").count()) === 0, "Back to checkout is offered after HitPay took the money");
+        // That check never marks the order paid: only the webhook does.
+        expect((await orderRow(number)).paid === "PENDING", "the order was marked paid without the webhook");
+        // The page asked because it had waited a minute, not because the hold ended: no check before then, and every
+        // answer before HitPay's yes was "waiting" (never "expired", which would send the page down the ended path).
+        expect(
+          checksSent.length > 0 && checksSent[0] - openedAt >= 55_000,
+          `the page asked HitPay ${((checksSent[0] - openedAt) / 1000).toFixed(1)} s after it opened`,
+        );
+        await Promise.all(answers.map((a) => a.read));
+        const yes = answers.findIndex((a) => a.check && a.word === "confirming");
+        expect(yes >= 0, `the page's own answers have no "confirming" (${told()})`);
+        expect(
+          answers.slice(0, yes).every((a) => a.http === 200 && (a.word === "waiting" || a.error)),
+          `answers before HitPay's yes: ${told()}`,
+        );
+      } finally {
+        await fake.post("/test/webhooks", { hold: false, reference: number });
+      }
+      await confirmationFor(p, number);
+      expect(said.length === 0, `a page said the hold had ended: ${said[0]}`);
+    })();
 
   /* ───────── Coral only, collection ───────── */
   let paidCoral = null;
@@ -697,7 +699,16 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     }
   });
 
-  /* ───────── No webhook yet: the return page asks HitPay after a minute (started early, above) ───────── */
+  /* ───────── The three real-time journeys, run together after the others ─────────
+     They wait out real minutes (a held webhook, a one-minute hold, the page's one-minute HitPay check). Run alongside
+     the other checks they starved a busy CI runner on WebKit, and a different check timed out on each run; run here,
+     only they share the browser, which adds about a minute and a half. */
+  const expiry = startExpiry();
+  const late = startLate();
+  const noWebhook = startNoWebhook();
+  for (const j of [expiry, late, noWebhook]) j.catch(() => {});
+
+  /* ───────── No webhook yet: the return page asks HitPay after a minute ───────── */
   await check("No webhook after a minute: the return page asks HitPay and shows Payment received, confirming…", async () => {
     await noWebhook;
   });
