@@ -5,6 +5,7 @@
 - The uptime monitor says the shop is down, or `/api/health` answers `503 {"db":"down"}`.
 - Pages error, checkout fails for everyone, or the admin won't load.
 - You suspect someone got in who shouldn't have (a strange admin account, audit log entries nobody made, a leaked key).
+- The Owner can't sign in because of repeated failed sign-ins (the email "Several failed sign-ins…").
 
 For narrower problems use the specific runbook: [HitPay webhook down](hitpay-webhook-down.md), [disk or memory alert](disk-memory-alert.md), [rollback](rollback.md) after a bad deploy.
 
@@ -59,6 +60,18 @@ For narrower problems use the specific runbook: [HitPay webhook down](hitpay-web
 4. **Keep the evidence:** don't delete accounts, logs or the audit log. Save the server logs: `dc logs --since 48h app > /root/incident-$(date -u +%Y%m%d).log`.
 5. **Personal data (PDPA):** if customers' personal data may have been seen or taken, the owner must assess it quickly. Under Singapore's PDPA, a breach that is likely to cause significant harm, or that affects 500 or more people, must be reported to the PDPC within 3 calendar days of deciding it is notifiable; where it is likely to cause them significant harm, the affected people are told too. The owner decides, with their adviser; write down when and why.
 6. **Call the developer** for anything you can't explain.
+
+## Steps: the Owner can't sign in because of repeated failed sign-ins
+
+Ten wrong passwords or codes for one admin account within 15 minutes, from anywhere, pause that account's sign-in until 15 minutes after the last wrong try, and the Owners get the email "Several failed sign-ins for the … account". If someone keeps guessing, the pause keeps going. To get the Owner back in:
+
+1. **Stop the guessing at Cloudflare first.** In Cloudflare, **Security > WAF**, add a rule for the path `/api/auth/sign-in/email`: either a rate-limiting rule (for example 5 requests a minute per IP, action Block), or, while it lasts, a custom rule that blocks every country but Singapore, or everyone but the Owner's own address. Otherwise the next wrong try starts the pause again.
+2. **Clear that account's failures.** The limiter counts rows keyed `email:` plus the address in lower case:
+   ```bash
+   dc exec db psql -U coralfanatics -d coralfanatics -c "DELETE FROM \"LoginFailure\" WHERE key = 'email:owner@example.com'"
+   ```
+   Put the account's address, in lower case, in place of `owner@example.com`. A block from one place (5 tries from one address) uses keys like `pair:<address>|owner@example.com`; it clears itself after 15 minutes, or delete those too: `... WHERE key LIKE 'pair:%|owner@example.com'`.
+3. The Owner signs in. Once the guessing has stopped, loosen the Cloudflare rule again. Send a reset link, or change the password, if the attempts suggest someone knows part of it; check **Settings > Audit log** for `auth.login_blocked`.
 
 ## Telling customers
 

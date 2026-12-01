@@ -133,7 +133,7 @@ The approved checkout layout, fields and Held-for-you motion (with its reduced-m
     - if the shop ever sends email with `EMAIL_TRANSPORT=log` outside development, the email files in `.emails/` (the full email, with name and address) stay on the server until deleted by hand;
     - once the shop is live, Resend (the email service) keeps its own log of sent emails for its own retention period.
 
-    Since the launch fixes, each order also keeps the placing visitor's address (an IPv4 address, or the first half of an IPv6 one) to limit open holds. Anonymise clears it, and it is in no export.
+    Since the launch fixes, an order waiting for payment also keeps the placing visitor's address (an IPv4 address, or the first half of an IPv6 one) to limit open holds. It is cleared as soon as the order is paid, expires or is cancelled (the worker catches any other way out), Anonymise clears it too, and it is in no export.
 14. **An email that may already be on its way.** If the email worker had picked up one of the customer's emails at the moment of anonymising, it can't be stopped. That email is noted "Customer anonymised; may have been sent" rather than "not sent".
 
 ## Reports (Phase 6)

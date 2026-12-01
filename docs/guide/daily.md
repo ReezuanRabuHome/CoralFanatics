@@ -60,7 +60,7 @@ Dry goods, and fish or inverts sold by quantity, are counted rather than listed 
 
 1. **Inventory**, find the product and size, and press **Adjust**.
 2. **Reason:** **In-store sale**.
-3. **Quantity**, and the **Price paid (S$)**.
+3. **Quantity**. If the Owner lets you change prices, also the **Price paid (S$)** (leave it blank for the list price); otherwise the sale is recorded at the list price, and the Owner records a different one.
 4. Press **Save**. The stock goes down and the sale goes into the history (the till sheet).
 
 ## Preparing and handing over orders

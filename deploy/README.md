@@ -147,6 +147,8 @@ The login and checkout limits count requests per visitor, so the app must see th
 - The `servers` block at the top of the `Caddyfile` is on by default. It believes `CF-Connecting-IP` only on requests that come from Cloudflare's own address ranges, so a visitor who connects directly and sends that header is ignored. It is safe before the DNS records are proxied too. Refresh the ranges from https://www.cloudflare.com/ips/ now and then.
 - Leave `TRUSTED_IP_HEADER` unset. The app then trusts only what Caddy sends. Setting it would make the app trust the header itself, which anyone who reaches the droplet directly can set.
 
+If the app ever sees one address for everyone (Cloudflare's, or a Docker or private one), the limits count the whole shop as one visitor: if every visitor shares one address, the third unpaid order anywhere in the shop is refused, and twenty failed sign-ins from anyone block every sign-in for 15 minutes. The visitor-address check in the launch checklist catches this.
+
 To keep everyone except Cloudflare away from the website, use the DigitalOcean Cloud Firewall (First deploy, steps 2 and 7), not `ufw`.
 
 The `Caddyfile` also has a commented-out check for Cloudflare Access on `/admin`. It only checks that Cloudflare's header is present, so it is documented, not enforced. The admin's own sign-in and two-factor are the lock.
