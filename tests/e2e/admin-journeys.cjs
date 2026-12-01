@@ -658,6 +658,51 @@ async function signIn(page, email, { code } = {}) {
     }
   });
 
+  // ── Help: the training guide in the admin (Phase 8) ──
+  await check("Help opens for staff", async () => {
+    const p = await fresh({ ...devices["iPhone 13"] });
+    await signIn(p, "staff@e2e.test");
+    await p.waitForURL(BASE + "/admin");
+    await p.waitForFunction(() => document.querySelector('nav[aria-label="Admin mobile"] [data-hydrates][data-ready="true"]'));
+    await p.getByRole("navigation", { name: "Admin mobile" }).getByRole("button", { name: "More" }).tap();
+    const link = p.getByRole("dialog").getByRole("link", { name: "Help", exact: true });
+    const box = await link.boundingBox();
+    expect(box && box.height >= 44, `the Help row is ${box?.height}px tall`);
+    await link.tap();
+    await p.waitForURL(/\/admin\/help$/);
+    await p.getByRole("heading", { level: 1, name: "Help" }).waitFor();
+    const main = p.locator("main");
+    expect((await main.locator('[data-guide="daily"]').count()) === 1, "the daily tasks are missing");
+    for (const name of ["Adding a coral", "Marking a coral sold in store", "Preparing and handing over orders", "Counting stock", "Receiving a delivery"])
+      expect((await main.getByRole("heading", { name, exact: true }).count()) === 1, `no "${name}" section`);
+    expect((await main.locator('[data-guide="owner"]').count()) === 0, "the owner sections are shown to Staff");
+    const html = await p.content();
+    for (const words of ["Owner tasks", "Customers' data requests", "Record refund"]) expect(!html.includes(words), `"${words}" in the Staff page`);
+    const text = await main.innerText();
+    for (const raw of ["**", "![", "](", "## "]) expect(!text.includes(raw), `markdown "${raw}" shown as text`);
+    expect((await main.locator("script, img, iframe").count()) === 0, "the guide added a script, image or frame");
+    const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow <= 0, `${overflow}px wider than the screen`);
+  });
+
+  await check("Help shows the owner sections to the Owner", async () => {
+    await ownerPage.goto(BASE + "/admin/help");
+    await ownerPage.getByRole("heading", { level: 1, name: "Help" }).waitFor();
+    const nav = ownerPage.getByRole("navigation", { name: "Admin" });
+    expect((await nav.getByRole("link", { name: "Help", exact: true }).count()) === 1, "no Help in the Owner's menu");
+    const main = ownerPage.locator("main");
+    expect((await main.locator('[data-guide="daily"]').count()) === 1, "the daily tasks are missing for the Owner");
+    expect((await main.locator('[data-guide="owner"]').count()) === 1, "the owner sections are missing");
+    for (const name of [
+      "Owner tasks",
+      "Users and roles",
+      "Refunds and cancellations",
+      "Customers' data requests (PDPA)",
+      "What to do if something looks wrong",
+    ])
+      expect((await main.getByRole("heading", { name, exact: true }).count()) >= 1, `no "${name}" section for the Owner`);
+  });
+
   await check("Phone: sign-in page fits without sideways scrolling", async () => {
     const p = await fresh({ ...devices["iPhone 13"] });
     await p.goto(BASE + "/admin/sign-in");

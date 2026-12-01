@@ -6,7 +6,8 @@
 Corals are sold from their own photos, taken in the shop on a phone or iPad. The plan is Cloudflare R2 (Deliverable 9 §4), but there is no live server or R2 bucket until Phase 7, and the owner's sign-off comes from screenshots in this phase. Photos must never have their colours changed and must never keep location data.
 
 ## Decision
-- **Storage interface** (`src/modules/media/storage.ts`: put, get, delete) with a local-folder driver (`MEDIA_DIR`, default `.media/`, gitignored). The R2 driver is added in Phase 7 behind the same interface.
+- **Storage interface** (`src/modules/media/storage.ts`: put, get, delete) with a local-folder driver (`MEDIA_DIR`, default `.media/`, gitignored), still the default.
+- **Cloudflare R2** (added in Phase 7 prep, 1 Dec 2026): `MEDIA_DRIVER=r2` selects `src/modules/media/r2-storage.ts` behind the same interface, with `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (validated in `src/env.ts`, server only). It signs requests with `aws4fetch` (SigV4) and stores the bytes exactly as given, so the colour rule is unaffected. Production sets it (`deploy/.env.production.example`).
 - **Upload flow:**
   - The browser asks `POST /api/uploads` for a one-time address. It is signed, valid for 10 minutes, tied to the signed-in user, and limited to the declared type and size.
   - The browser then sends the file with `PUT /api/uploads/<token>`, and the app processes it straight away. No background worker yet; that comes in Phase 5.
@@ -21,5 +22,6 @@ Corals are sold from their own photos, taken in the shop on a phone or iPad. The
 - **Serving:** `GET /api/media/<key>` is for signed-in admin users only, with `Cache-Control: private`. Public serving comes with the storefront in Phase 4.
 
 ## Consequences
-- Phase 7 needs: the R2 bucket in the shop's Cloudflare account, an R2 driver, and public serving through Cloudflare's cache.
+- Built: the R2 driver (tested against AWS's SigV4 examples and an in-process fake S3) and public serving at `/media/<key>` through Cloudflare's cache (Phase 4).
+- Still needed at launch (`docs/launch-checklist.md`): the R2 photo bucket in the shop's Cloudflare account, a token limited to it, a real-bucket check, and a decision on purging Cloudflare's cache when a photo is deleted (the `afterDelete` hook in `r2-storage.ts` is a documented no-op).
 - Tests prove the colour match, no EXIF or GPS, orientation, one-time addresses and the limits (`tests/integration/media.test.ts`).

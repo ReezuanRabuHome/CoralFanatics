@@ -22,3 +22,6 @@ deploy
 Dockerfile
 .dockerignore
 docker-compose.yml
+# The training guide, which the admin's Help page reads (next.config.ts traces it into the standalone server). Last,
+# so no earlier line (docs, *.md) can exclude it again.
+!docs/guide/*.md

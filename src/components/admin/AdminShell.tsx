@@ -21,6 +21,8 @@ const NAV: (NavItem & { permission: Permission })[] = [
   { label: "Settings", href: "/admin/settings", icon: "settings", permission: "settings.manage" },
   { label: "Audit log", href: "/admin/settings/audit", icon: "audit", permission: "audit.view" },
   { label: "System", href: "/admin/system", icon: "system", permission: "system.view" },
+  // Every role has dashboard.view, so everyone gets the guide.
+  { label: "Help", href: "/admin/help", icon: "help", permission: "dashboard.view" },
 ];
 
 const ROLE: Record<Actor["role"], string> = { OWNER: "Owner", DEVELOPER: "Developer", STAFF: "Staff" };

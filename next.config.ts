@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   // The production image (Dockerfile) runs .next/standalone/server.js: only the files the server needs, no dev
   // dependencies. `npm start` (next start) still serves the same build for the journeys; it prints a warning about it.
   output: "standalone",
+  // The Help page reads the training guide's markdown at run time: ship it with the standalone server.
+  outputFileTracingIncludes: { "/admin/help": ["./docs/guide/*.md"] },
   // Mushrooms moved under Soft corals (owner, 30 Nov): the old page keeps working as a filter on the new one.
   async redirects() {
     return [{ source: "/corals/mushrooms", destination: "/corals/soft-corals?type=Mushrooms", permanent: true }];

@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Boxes,
+  CircleHelp,
   Diamond,
   FolderTree,
   Leaf,
@@ -45,6 +46,7 @@ const ICONS = {
   settings: Settings,
   audit: ScrollText,
   system: Server,
+  help: CircleHelp,
 };
 
 /** The menu item for this page: the one whose address matches it most closely (Audit log, not Settings, on /admin/settings/audit). */

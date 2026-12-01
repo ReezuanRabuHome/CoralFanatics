@@ -1,4 +1,4 @@
-# Handover: project status (1 Dec 2026, updated after Phase 6 operations)
+# Handover: project status (1 Dec 2026, updated after Phase 7 prep and Phase 8)
 
 The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vlqq6`**, frozen at the owner-approved Phase 1 design (`6220c0c`, release `Phase1-Approved`) until the Phase 7 staging server. All Phase 2 work is on **`claude/magical-mayer-s0l9n4`**. There is no `main` yet (created in Phase 7 for the deploy flow).
 
@@ -97,6 +97,15 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **Sample data is gone from the admin:** `src/data/sample.ts` is deleted; the seed's TEST data is `prisma/seed-data.ts`, and each seeded paid order now has a test HitPay payment.
    - **Checking it:** prepare the test database (`DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup`), start the server with the checkout settings from `CLAUDE.md`, then `DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/orders-journeys.cjs` (13 checks: the Overview's Needs attention, tabs, export, advance, delivery, cancel and refund, review, packing slip, customers, anonymise, phone) and `BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs` (36 checks, now including reports, Settings turning off Staff publishing, key status, the audit log and its export, System, and Staff refused Settings). Re-run e2e:setup before each file.
 
+13. **Phase 7 prep and Phase 8: go-live files, runbooks, CSV import, training guide (1 Dec):** design `docs/superpowers/specs/2026-12-01-phase7-8-prep-design.md`, plan `docs/superpowers/plans/2026-12-01-phase7-8-prep.md`. Built and tested here; nothing deployed, bought or created on an account.
+   - **Photos on R2:** `MEDIA_DRIVER=r2` with `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (`src/modules/media/r2-storage.ts`, ADR 0005). Local stays the default.
+   - **Production files** (`Dockerfile`, `deploy/`, explained in `deploy/README.md`): the `app` and `worker` images (non-root), compose with `app`, `worker`, `db` (not published) and `caddy`, one settings file per container (`deploy/.env.production`, `db.env`, `backup.env` for the host only, `.env` for the image tag), encrypted nightly backups (`deploy/backup.sh`, root's crontab at 19:15 UTC) and `deploy/restore.sh` (scratch database only). `GET /api/health` for the uptime monitor; `npm run check:secrets` (and `--history`) in CI.
+   - **CSV import:** **Admin > Products > Import** (Owner and Developer; Staff only with "Change prices"): preview, then all-or-nothing drafts with opening stock, up to 2,000 rows, with a template.
+   - **Runbooks** (`docs/runbooks/`): deploy (first and routine), rollback, restore (monthly test and for real), key rotation (HitPay key and salt, Resend, `BETTER_AUTH_SECRET`, R2, the backup key, the database password), incident, HitPay webhook down, disk or memory alert, staff on- and offboarding.
+   - **Launch checklist** (`docs/launch-checklist.md`): Deliverable 10's list plus every gate in item 11, by stage (before staging, staging, before launch, launch day, first week), each marked "Ready in code", "Needs the owner" or "Needs the developer" with the steps.
+   - **Training guide** (`docs/guide/`): daily tasks and owner tasks with the phase screenshots, also in the admin under **Help** for every role (the owner tasks only for the Owner).
+   - **Rotating `BETTER_AUTH_SECRET`** signs everyone out **and** makes every two-factor setup unreadable (Better Auth encrypts the authenticator secret and backup codes with it), so each two-factor user needs `npm run admin:reset-two-factor` afterwards. Rotate it only if it leaked (`docs/runbooks/key-rotation.md`).
+
 ## Domain, DNS and hosting state (check these first)
 Details: `docs/planning/domain-and-dns.md`.
 - `coralfanatics.com.sg` is registered at **Vodien**, held by the owner. Check that the shop's UEN is on the registration.
@@ -108,6 +117,21 @@ Details: `docs/planning/domain-and-dns.md`.
 - **Preview hosting:** a Cloudflare **Worker** named `coralfanatics` (`coralfanatics.sam-b01.workers.dev`) builds from this repo. Custom domain `coralfanatics.com.sg` was attached; `www` still to add. It builds the frozen preview branch only; the static export it used (`npm run build:preview`) no longer exists on the work branch.
 
 ## Open items (in order)
+0. **Needs the developer or owner before go-live** (the full list with steps: `docs/launch-checklist.md`; nothing here can be done without the shop's accounts):
+   - **The owner:**
+     - open the shop's accounts in the shop's name, with two-factor: DigitalOcean, Cloudflare (DNS, R2, Access), HitPay (a sandbox and the live account, separate for staging and production), Resend, a GitHub organisation, an uptime monitor, a password manager; agree the running costs (about S$20 a month plus HitPay's fees);
+     - make the backup key on their own computer (`age-keygen`) and keep it offline;
+     - answer `docs/planning/placeholders.md`, especially the shop's email (Q15) and the sending address (Q14), delivery, collection, livestock terms, address and hours; write the policies;
+     - save the notification addresses in **Settings > Notifications**;
+     - sign off the open questions in `docs/design-issues-for-review.md` and the Phase 3–6 screenshots;
+     - enter the products (CSV import) and corals with real photos; the live test payment and refund; Google Search Console and Business Profile.
+   - **The developer:**
+     - code still to write: the worker heartbeat (shown on System and in `/api/health`, with an alert), plain-text meta descriptions for products (no `**` or link marks), a styled 500 page, the CDN purge on photo delete (or the manual purge), and the CSP line for Cloudflare Web Analytics if it's used;
+     - decide how staging runs (the compose file serves one site on 80/443; a staging site block or a temporary second droplet);
+     - set up staging then production with [deploy](runbooks/deploy.md): Cloud Firewall, Cloudflare Full (strict) and Access, refresh the Cloudflare ranges in the Caddyfile, R2 bucket and token limited to it plus the real-bucket check, Resend with SPF/DKIM/DMARC and `EMAIL_TRANSPORT=resend`, backups with a second R2 bucket, the first restore test, uptime and DigitalOcean alerts reaching the owner and developer;
+     - in the HitPay sandbox: register the webhook for the completed and failed events, check how HitPay adds to the return address, and check the `fees` field and `PERSONAL_KEYS` against a real webhook body;
+     - Lighthouse, OWASP ZAP and a k6 load test against staging; re-run or retake the look check on their own machine (it differed on all 20 pages in the build container, fonts);
+     - at launch: live HitPay key, salt and webhook; the launch image built with `--build-arg SITE_INDEXABLE=true` and `SITE_INDEXABLE=true` in `deploy/.env.production`; the training sessions.
 1. **Lock the preview (urgent, the owner is doing this):** Cloudflare **Zero Trust Access** (Free) for `coralfanatics.com.sg` and `www`, and either enable Access on or turn off the two `workers.dev` URLs, which are public until then. Steps: `docs/planning/preview-deploy.md`. Confirm with the owner that it is done.
 2. **Zone Active (30 Nov):** the developer confirmed the zone is Active and that testing is done. If not already covered by that testing, check the follow-ups: SPF without `+a`, `www` as a custom domain, email both ways and webmail, Cloudflare DMARC Management.
 3. **Owner sign-off: done (30 Nov 2026).** The owner approved the Phase 1 design as deployed on Cloudflare: commit `6220c0c` on `claude/coral-fanatics-planning-6vlqq6`. That branch is **frozen** until the Phase 7 staging server; Phase 2 runs on `claude/magical-mayer-s0l9n4`. The approved commit is tagged `Phase1-Approved` on GitHub (a published release, pushed by the developer on 30 Nov). If Cloudflare also builds non-production branches, those builds now fail (the static export is retired on the work branch); the live preview is unaffected, and the owner can turn off non-production branch builds in Cloudflare to stop the emails. The owner approved the new admin look (sign-in, two-factor setup, Overview; screenshots in `docs/design/admin-rev4/`) on 30 Nov. Phase 2 design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
