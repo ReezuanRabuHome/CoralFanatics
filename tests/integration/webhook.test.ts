@@ -26,7 +26,7 @@ vi.mock("@/env", async (importOriginal) => {
 
 import { checkoutDates } from "@/modules/checkout/rules";
 import { placeOrder, releaseOrder, type PlaceOrderInput } from "@/modules/checkout/service";
-import { handleHitPayWebhook } from "@/modules/payments/webhook";
+import { handleHitPayWebhook, processPaymentEvent } from "@/modules/payments/webhook";
 import { POST } from "@/app/api/webhooks/hitpay/route";
 
 const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
@@ -255,8 +255,16 @@ describe("HitPay webhook", () => {
       [`invalid:${sha(raw)}`, `invalid:${sha(tampered)}`, `invalid:${sha(Buffer.from("not json at all"))}`].sort(),
     );
     for (const e of stored) expect(e).toMatchObject({ signatureValid: false, paymentId: null });
-    expect(stored.find((e) => e.dedupeKey === `invalid:${sha(raw)}`)!.payload).toEqual(body);
-    expect(stored.find((e) => e.dedupeKey === `invalid:${sha(Buffer.from("not json at all"))}`)!.payload).toEqual({ unparsed: true, bytes: 15 });
+    // Only the hash, the size and the first 256 bytes as plain text: never the parsed JSON.
+    const kept = stored.find((e) => e.dedupeKey === `invalid:${sha(raw)}`)!.payload as Record<string, unknown>;
+    expect(Object.keys(kept).sort()).toEqual(["bytes", "head", "sha256"]);
+    expect(kept).toMatchObject({ sha256: sha(raw), bytes: raw.length });
+    expect(kept.head).toBe(raw.subarray(0, 256).toString("utf8"));
+    expect(stored.find((e) => e.dedupeKey === `invalid:${sha(Buffer.from("not json at all"))}`)!.payload).toEqual({
+      sha256: sha(Buffer.from("not json at all")),
+      bytes: 15,
+      head: "not json at all",
+    });
 
     // The same order still pays normally with a good signature.
     expect(await deliver(body)).toEqual({ status: 200 });
@@ -299,13 +307,32 @@ describe("HitPay webhook", () => {
   test("an order already paid ignores a further payment event", async () => {
     const p = await place([coral(), salt(2)]);
     expect(await deliver(event(p, "completed", {}, "pay_one"))).toEqual({ status: 200 });
-    // The same request reported with another payment id: a different event, but the order is already paid.
-    expect(await deliver(event(p, "completed", {}, "pay_two"))).toEqual({ status: 200 });
+    // A completed event that names no new payment: the order is already paid, nothing changes.
+    expect(await deliver({ ...event(p), payments: [] })).toEqual({ status: 200 });
     await expectSold(p.number, [0], 2);
-    const second = await db.paymentEvent.findFirstOrThrow({ where: { dedupeKey: { endsWith: ":pay_two" } } });
-    expect(second).toMatchObject({ note: "already paid", processingError: null });
-    expect(second.processedAt).toBeInstanceOf(Date);
+    const again = await db.paymentEvent.findFirstOrThrow({ where: { dedupeKey: { endsWith: ":completed:-" } } });
+    expect(again).toMatchObject({ note: "already paid", processingError: null });
+    expect(again.processedAt).toBeInstanceOf(Date);
     expect((await orderOf(p.number)).needsReview).toBe(false);
+    expect(await db.emailOutbox.count()).toBe(2);
+    expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(2);
+  });
+
+  test("a second charge on the same payment request is flagged as paid twice", async () => {
+    const p = await place([coral(), salt(2)]);
+    expect(await deliver(event(p, "completed", {}, "pay_one"))).toEqual({ status: 200 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The same request reported with another payment id: the shopper was charged again.
+    expect(await deliver(event(p, "completed", {}, "pay_two"))).toEqual({ status: 200 });
+    warn.mockRestore();
+    const o = await expectSold(p.number, [0], 2);
+    expect(o).toMatchObject({ needsReview: true, reviewReason: "Paid twice; one payment needs a refund" });
+    // The payment row keeps the first charge; the second is on its event.
+    expect(o.payments[0]).toMatchObject({ providerPaymentId: "pay_one" });
+    expect(await db.paymentEvent.findFirstOrThrow({ where: { dedupeKey: { endsWith: ":pay_two" } } })).toMatchObject({
+      note: "already paid; this payment needs a refund",
+      processingError: null,
+    });
     expect(await db.emailOutbox.count()).toBe(2);
     expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(2);
   });
@@ -366,6 +393,45 @@ describe("HitPay webhook", () => {
     // Logged by order number only.
     expect(JSON.stringify(warn.mock.calls)).toContain(q.number);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("shopper@example.com");
+    warn.mockRestore();
+  });
+
+  test("the payment's own amount and currency are checked too", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const [i, change] of [
+      [0, { amount: "1.00" }],
+      [1, { currency: "USD" }],
+    ] as const) {
+      const p = await place([coral(i)]);
+      const body = event(p, "completed", {}, `pay_${i}`);
+      // The request's amount is right; the payment HitPay actually took is not.
+      body.payments = [{ ...body.payments[0]!, ...change }];
+      expect(await deliver(body)).toEqual({ status: 200 });
+      const o = await orderOf(p.number);
+      expect(o).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true, reviewReason: "Paid amount doesn't match the order total" });
+      expect(o.paymentStatus).not.toBe("PAID");
+      expect(await coralRow(i)).toMatchObject({ status: "RESERVED", reservedOrderId: o.id });
+    }
+    warn.mockRestore();
+    expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(0);
+    expect(await db.emailOutbox.count()).toBe(0);
+  });
+
+  test("review reasons add up, never overwrite one another, and never repeat", async () => {
+    const p = await place([coral(), salt(2)]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A short payment, twice (two charges), then the hold expires, the coral goes to someone else, and the full payment arrives late.
+    expect(await deliver(event(p, "completed", { amount: "1.00" }, "pay_short1"))).toEqual({ status: 200 });
+    expect(await deliver(event(p, "completed", { amount: "1.00" }, "pay_short2"))).toEqual({ status: 200 });
+    expect((await orderOf(p.number)).reviewReason).toBe("Paid amount doesn't match the order total");
+    expect(await releaseOrder(p.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    await place([coral()], { email: "other@example.com" });
+    expect(await deliver(event(p, "completed", {}, "pay_full"))).toEqual({ status: 200 });
+    const late = "Paid amount doesn't match the order total; Paid after the hold expired; some items were sold — refund needed";
+    expect(await orderOf(p.number)).toMatchObject({ status: "EXPIRED", paymentStatus: "PAID", needsReview: true, reviewReason: late });
+    // A later flag is added after it, so "refund needed" can't be hidden.
+    expect(await deliver(event(p, "completed", {}, "pay_again"))).toEqual({ status: 200 });
+    expect((await orderOf(p.number)).reviewReason).toBe(`${late}; Paid twice; one payment needs a refund`);
     warn.mockRestore();
   });
 
@@ -544,6 +610,61 @@ describe("HitPay webhook", () => {
       await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS test_fail_insert()`);
     }
   }
+
+  test("a signed completed event whose name contains the text \\u0000 still marks the order paid", async () => {
+    // A shopper can type a backslash followed by u0000 into the name field; HitPay echoes the name back.
+    const p = await place([coral(), salt(2)], { name: "Sam \\u0000 Tan" });
+    const body = event(p, "completed", { name: "Sam \\u0000 Tan" });
+    expect(Buffer.from(JSON.stringify(body)).toString("utf8")).toContain("\\\\u0000");
+    expect(await deliver(body)).toEqual({ status: 200 });
+    await expectSold(p.number, [0], 2);
+    const ev = await db.paymentEvent.findFirstOrThrow();
+    expect(ev).toMatchObject({ note: "paid", processingError: null });
+    expect((ev.payload as { name: string }).name).toBe("Sam \\u0000 Tan");
+  });
+
+  test("a body with a real NUL in a string is still processed, with the NUL stripped from the stored copy", async () => {
+    const p = await place([coral(), salt(2)]);
+    const body = event(p, "completed", { name: "Sam \u0000 Tan" });
+    expect(await deliver(body)).toEqual({ status: 200 });
+    await expectSold(p.number, [0], 2);
+    const ev = await db.paymentEvent.findFirstOrThrow();
+    expect(ev).toMatchObject({ note: "paid", processingError: null });
+    expect((ev.payload as { name: string }).name).toBe("Sam  Tan");
+  });
+
+  test("a signed event whose stored copy can't be read is retried, never marked processed", async () => {
+    const p = await place([coral()]);
+    const ev = await db.paymentEvent.create({
+      data: { dedupeKey: `${p.requestId}:completed:pay_x`, eventType: "completed", signatureValid: true, payload: { unparsed: true, bytes: 10 } },
+    });
+    await expect(processPaymentEvent(ev.id)).rejects.toThrow(/can't be read/);
+    expect(await db.paymentEvent.findUniqueOrThrow({ where: { id: ev.id } })).toMatchObject({ processedAt: null });
+    expect((await orderOf(p.number)).paymentStatus).toBe("PENDING");
+    // HitPay's retry brings the verified bytes again, and the event is processed from those.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_x"))).toEqual({ status: 200 });
+    errors.mockRestore();
+    await expectSold(p.number, [0], 0);
+    expect(await db.paymentEvent.findUniqueOrThrow({ where: { id: ev.id } })).toMatchObject({ note: "paid", processingError: null, attempts: 1 });
+  });
+
+  test("bad-signature rows are capped per hour", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (let i = 0; i < 4; i++)
+      expect(await handleHitPayWebhook(Buffer.from(`junk ${i}`), new Headers({ "hitpay-signature": "0".repeat(64) }), { invalidPerHour: 2 })).toEqual({
+        status: 401,
+      });
+    expect(await db.paymentEvent.count({ where: { signatureValid: false } })).toBe(2);
+    expect(JSON.stringify(warn.mock.calls)).toContain("not stored");
+    // Rows older than an hour don't count.
+    await db.paymentEvent.updateMany({ data: { receivedAt: new Date(Date.now() - 2 * 3_600_000) } });
+    expect(await handleHitPayWebhook(Buffer.from("junk 9"), new Headers({ "hitpay-signature": "0".repeat(64) }), { invalidPerHour: 2 })).toEqual({
+      status: 401,
+    });
+    expect(await db.paymentEvent.count({ where: { signatureValid: false } })).toBe(3);
+    warn.mockRestore();
+  });
 
   test("a stored but unprocessed event is processed on retry", async () => {
     const p = await place([coral(), salt(2)]);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { dedupeKey, invalidKey, readHitPayEvent, STORED_PAYLOAD_MAX_BYTES, storedPayload } from "@/modules/payments/webhook-event";
+import { dedupeKey, invalidKey, junkPayload, readHitPayEvent, STORED_PAYLOAD_MAX_BYTES, storedPayload } from "@/modules/payments/webhook-event";
 
 const body = {
   id: "9a1b2c3d-req",
@@ -21,11 +21,19 @@ describe("readHitPayEvent", () => {
       currency: "SGD",
       paymentId: "pay_abc",
       paymentType: "paynow_online",
+      paymentAmount: "210.00",
+      paymentCurrency: "SGD",
     });
   });
 
   test("a failed event has no payments", () => {
-    expect(readHitPayEvent({ ...body, status: "failed", payments: [] })).toMatchObject({ status: "failed", paymentId: null, paymentType: null });
+    expect(readHitPayEvent({ ...body, status: "failed", payments: [] })).toMatchObject({
+      status: "failed",
+      paymentId: null,
+      paymentType: null,
+      paymentAmount: null,
+      paymentCurrency: null,
+    });
     expect(readHitPayEvent({ ...body, payments: undefined })).toMatchObject({ paymentId: null });
   });
 
@@ -78,7 +86,25 @@ describe("storedPayload", () => {
     // Over the stored-payload cap (well under the 64 KB request cap): only its size is kept.
     const big = Buffer.from(JSON.stringify({ pad: "x".repeat(STORED_PAYLOAD_MAX_BYTES) }));
     expect(storedPayload(big)).toEqual({ unparsed: true, bytes: big.length });
-    // PostgreSQL's jsonb can't hold a NUL character, so such a body is kept as its size too.
-    expect(storedPayload(Buffer.from('{"a":"\\u0000"}'))).toEqual({ unparsed: true, bytes: 14 });
+    // The text "\u0000" (an escaped backslash, e.g. typed into a name) is ordinary text and is kept.
+    expect(storedPayload(Buffer.from(JSON.stringify({ name: "Sam \\u0000 Tan" })))).toEqual({ name: "Sam \\u0000 Tan" });
+    // A real NUL character (which PostgreSQL's jsonb can't hold) is stripped from strings and keys, never the whole body.
+    expect(storedPayload(Buffer.from(JSON.stringify({ name: "Sam \u0000 Tan", ["k\u0000"]: ["a\u0000", { b: "\u0000c" }] })))).toEqual({
+      name: "Sam  Tan",
+      k: ["a", { b: "c" }],
+    });
+  });
+});
+
+describe("junkPayload", () => {
+  test("keeps the hash, the size and the first 256 bytes as text without control characters, never parsed JSON", () => {
+    const raw = Buffer.from(JSON.stringify({ a: "x\n\u0000y", pad: "z".repeat(400) }));
+    const j = junkPayload(raw);
+    expect(Object.keys(j).sort()).toEqual(["bytes", "head", "sha256"]);
+    expect(j.sha256).toBe(invalidKey(raw).slice("invalid:".length));
+    expect(j.bytes).toBe(raw.length);
+    expect(Buffer.byteLength(j.head)).toBeLessThanOrEqual(256);
+    expect(j.head.startsWith('{"a":"x\\n\\u0000y","pad":"zzz')).toBe(true);
+    expect(junkPayload(Buffer.from("a\u0000b\nc\td\u007fe\u009bf"))).toMatchObject({ head: "abcdef", bytes: 12 });
   });
 });

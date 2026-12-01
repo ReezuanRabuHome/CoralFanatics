@@ -680,6 +680,9 @@ model PaymentEvent {
   note            String?
   processingError String?
   attempts        Int             @default(0)
+
+  /// The webhook counts recent bad-signature rows to cap how many it keeps per hour.
+  @@index([signatureValid, receivedAt])
 }
 
 model OrderStatusHistory {

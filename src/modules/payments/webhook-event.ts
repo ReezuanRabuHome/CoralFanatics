@@ -22,6 +22,9 @@ export type HitPayEvent = {
   /** The first payment's id, when there is one (completed events). */
   paymentId: string | null;
   paymentType: string | null;
+  /** What the first payment itself took: checked against the order total as well as the request's own amount. */
+  paymentAmount: string | null;
+  paymentCurrency: string | null;
 };
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null);
@@ -44,6 +47,8 @@ export function readHitPayEvent(body: unknown): HitPayEvent | null {
     currency: text(body.currency, 10),
     paymentId: first ? id(first.id) : null,
     paymentType: first ? text(first.payment_type, 40) : null,
+    paymentAmount: first ? text(first.amount, 20) : null,
+    paymentCurrency: first ? text(first.currency, 10) : null,
   };
 }
 
@@ -57,19 +62,42 @@ export const invalidKey = (raw: Buffer): string => `invalid:${sha256(raw)}`;
 /** The key a correctly signed body that isn't a payment request is stored under (one colon, like invalidKey). */
 export const unreadableKey = (raw: Buffer): string => `unreadable:${sha256(raw)}`;
 
+/** Removes U+0000 (which PostgreSQL's jsonb can't hold) from every string and key, keeping everything else. */
+function stripNul(v: unknown): unknown {
+  if (typeof v === "string") return v.replaceAll("\u0000", "");
+  if (Array.isArray(v)) return v.map(stripNul);
+  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k.replaceAll("\u0000", ""), stripNul(x)]));
+  return v;
+}
+
 /**
- * What is stored for a body: the parsed JSON when it is a small object or array that PostgreSQL's jsonb can hold,
- * otherwise `{ unparsed: true, bytes }`.
+ * What is stored for a signed body: the parsed JSON when it is an object or array within `max` bytes, with any real
+ * NUL character stripped from its strings (the text "\\u0000", say an escaped backslash in a name, is ordinary text and
+ * is kept). Otherwise `{ unparsed: true, bytes }`. Processing never reads this copy back when it has the verified bytes.
  */
 export function storedPayload(raw: Buffer, max = STORED_PAYLOAD_MAX_BYTES): object {
   const fallback = { unparsed: true, bytes: raw.length };
   if (raw.length > max) return fallback;
-  const s = raw.toString("utf8");
-  if (s.includes("\\u0000")) return fallback;
   try {
-    const parsed: unknown = JSON.parse(s);
-    return typeof parsed === "object" && parsed !== null ? parsed : fallback;
+    const parsed: unknown = JSON.parse(raw.toString("utf8"));
+    return typeof parsed === "object" && parsed !== null ? (stripNul(parsed) as object) : fallback;
   } catch {
     return fallback;
   }
+}
+
+/** How much of a refused body is kept, as text. */
+export const JUNK_HEAD_BYTES = 256;
+
+/**
+ * What is stored for a body with a bad signature: its hash, its size and its first 256 bytes as text with control
+ * characters removed. Never the parsed JSON: an unsigned body is nobody's data to keep.
+ */
+export function junkPayload(raw: Buffer): { sha256: string; bytes: number; head: string } {
+  const head = raw
+    .subarray(0, JUNK_HEAD_BYTES)
+    .toString("utf8")
+    .replace(/\uFFFD+$/, "") // a character cut in half at the end
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, "");
+  return { sha256: sha256(raw), bytes: raw.length, head };
 }

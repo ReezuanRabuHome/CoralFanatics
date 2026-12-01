@@ -7,7 +7,7 @@ import { ORDER_CONFIRMATION_TEMPLATE, ORDER_NEW_OWNER_TEMPLATE, orderEmailPayloa
 import { ascending, withDeadlockRetry } from "@/modules/checkout/service";
 import { fromHitPayAmount } from "./money";
 import { verifySignature } from "./signature";
-import { dedupeKey, invalidKey, readHitPayEvent, storedPayload, unreadableKey, WEBHOOK_MAX_BYTES, type HitPayEvent } from "./webhook-event";
+import { dedupeKey, invalidKey, junkPayload, readHitPayEvent, storedPayload, unreadableKey, WEBHOOK_MAX_BYTES, type HitPayEvent } from "./webhook-event";
 
 /**
  * HitPay's payment webhook (Phase 5 spec, decision 5). Only this marks an order paid.
@@ -48,6 +48,9 @@ export const REVIEW = {
 
 export type WebhookResult = { status: 200 | 400 | 401 | 500 };
 
+/** At most this many bad-signature bodies are kept per hour; past it they are only logged, so junk can't fill the table. */
+export const INVALID_PER_HOUR = 1_000;
+
 /** An invariant the database should already guarantee was broken. The transaction rolls back and HitPay retries. */
 class WebhookInvariantError extends Error {
   constructor(message: string) {
@@ -66,7 +69,7 @@ const refForLog = (ref: string | null | undefined) => (ref && /^[A-Za-z0-9-]{1,4
  * 200: handled (or a repeat, or for an order we don't know). 401: no salt configured or a bad signature.
  * 400: signed, but not a payment request. 500: processing failed; the event is kept and HitPay's retry processes it.
  */
-export async function handleHitPayWebhook(raw: Buffer, headers: Headers): Promise<WebhookResult> {
+export async function handleHitPayWebhook(raw: Buffer, headers: Headers, opts: { invalidPerHour?: number } = {}): Promise<WebhookResult> {
   const salt = env.HITPAY_WEBHOOK_SALT;
   if (!salt) {
     console.error("[webhook] webhook salt not configured (HITPAY_WEBHOOK_SALT is missing): refusing every HitPay webhook");
@@ -75,7 +78,7 @@ export async function handleHitPayWebhook(raw: Buffer, headers: Headers): Promis
   const eventType = (headers.get("hitpay-event-type") ?? "").slice(0, 40) || "unknown";
   if (!verifySignature(raw, headers.get("hitpay-signature"), salt)) {
     console.warn("[webhook] refused a webhook with a bad signature");
-    await storeOnce(invalidKey(raw), eventType, false, raw, "Signature didn't match; ignored");
+    await storeJunk(raw, eventType, opts.invalidPerHour ?? INVALID_PER_HOUR);
     return { status: 401 };
   }
 
@@ -88,7 +91,7 @@ export async function handleHitPayWebhook(raw: Buffer, headers: Headers): Promis
   const e = readHitPayEvent(body);
   if (!e) {
     console.error("[webhook] a signed webhook wasn't a payment request we can read");
-    await storeOnce(unreadableKey(raw), eventType, true, raw, "Not a payment request; ignored");
+    await storeOnce(unreadableKey(raw), eventType, true, storedPayload(raw), "Not a payment request; ignored");
     return { status: 400 };
   }
 
@@ -109,22 +112,46 @@ export async function handleHitPayWebhook(raw: Buffer, headers: Headers): Promis
   if (stored.processedAt) return { status: 200 };
 
   try {
-    await processPaymentEvent(stored.id);
+    // Processed from the event read off the verified bytes, never from the stored copy.
+    await processPaymentEvent(stored.id, e);
     return { status: 200 };
   } catch (err) {
     console.error(`[webhook] ${refForLog(e.reference)}: processing a ${e.status} event failed: ${errorName(err)}`);
+    // Only while still unprocessed: a concurrent delivery that succeeded meanwhile keeps its clean result.
     await prisma.paymentEvent
-      .update({ where: { id: stored.id }, data: { processingError: errorName(err).slice(0, 500), attempts: { increment: 1 } } })
+      .updateMany({ where: { id: stored.id, processedAt: null }, data: { processingError: errorName(err).slice(0, 500), attempts: { increment: 1 } } })
       .catch(() => {});
     return { status: 500 };
   }
 }
 
+/**
+ * Keeps a bad-signature body as its hash, size and first 256 bytes of text, once per distinct body, and only while
+ * fewer than `perHour` such rows arrived in the last hour (counted up to the cap, on an index).
+ */
+async function storeJunk(raw: Buffer, eventType: string, perHour: number): Promise<void> {
+  try {
+    const since = new Date(Date.now() - 3_600_000);
+    const [row] = await prisma.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM (
+        SELECT 1 FROM "PaymentEvent" WHERE "signatureValid" = false AND "receivedAt" > ${since}::timestamp LIMIT ${perHour}
+      ) recent`;
+    if ((row?.n ?? 0) >= perHour) {
+      console.warn(`[webhook] bad-signature body not stored: ${perHour} already kept in the last hour`);
+      return;
+    }
+  } catch (err) {
+    console.error(`[webhook] counting refused webhooks failed: ${errorName(err)}`);
+    return;
+  }
+  await storeOnce(invalidKey(raw), eventType, false, junkPayload(raw), "Signature didn't match; ignored");
+}
+
 /** Keeps a refused body once per distinct body (ON CONFLICT DO NOTHING), so junk can't pile up rows for one body. */
-async function storeOnce(key: string, eventType: string, signatureValid: boolean, raw: Buffer, note: string): Promise<void> {
+async function storeOnce(key: string, eventType: string, signatureValid: boolean, payload: object, note: string): Promise<void> {
   try {
     await prisma.paymentEvent.createMany({
-      data: [{ dedupeKey: key, eventType, signatureValid, payload: storedPayload(raw), note, processedAt: new Date() }],
+      data: [{ dedupeKey: key, eventType, signatureValid, payload, note, processedAt: new Date() }],
       skipDuplicates: true,
     });
   } catch (err) {
@@ -150,17 +177,26 @@ export type ProcessResult = { processed: boolean; note: string | null; error: st
 /**
  * Processes one stored, correctly signed event in one transaction (lock order at the top of this file). A no-op when
  * the event was already processed. Throws when processing fails; nothing is kept and the event stays unprocessed.
+ *
+ * `verified` is the event read from the signed bytes of this delivery; the webhook always passes it. Without it the
+ * stored copy is read, and a copy that can't be read throws (HitPay's retry brings the bytes again): a signed event is
+ * never marked processed without being applied.
  */
-export async function processPaymentEvent(eventId: string): Promise<ProcessResult> {
+export async function processPaymentEvent(eventId: string, verified?: HitPayEvent): Promise<ProcessResult> {
   const result = await withDeadlockRetry(() =>
     prisma.$transaction(async (tx): Promise<(Outcome & { status: string }) | null> => {
       // 0. The event row: a second delivery of this event waits here, then sees it processed.
       const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "PaymentEvent" WHERE id = ${eventId} FOR UPDATE`;
       if (!locked) return null;
-      const ev = await tx.paymentEvent.findUniqueOrThrow({ where: { id: eventId }, select: { payload: true, processedAt: true, signatureValid: true } });
+      const ev = await tx.paymentEvent.findUniqueOrThrow({
+        where: { id: eventId },
+        select: { payload: true, processedAt: true, signatureValid: true, dedupeKey: true },
+      });
       if (ev.processedAt || !ev.signatureValid) return null;
-      const e = readHitPayEvent(ev.payload);
-      const out: Outcome = e ? await apply(tx, e) : { error: "Unreadable event" };
+      const e = verified ?? readHitPayEvent(ev.payload);
+      if (!e) throw new WebhookInvariantError("the stored event can't be read; waiting for HitPay's retry");
+      if (dedupeKey(e) !== ev.dedupeKey) throw new WebhookInvariantError("the event doesn't match its stored row");
+      const out: Outcome = await apply(tx, e);
       await tx.paymentEvent.update({
         where: { id: eventId },
         data: {
@@ -171,7 +207,7 @@ export async function processPaymentEvent(eventId: string): Promise<ProcessResul
           ...(out.paymentId ? { paymentId: out.paymentId } : {}),
         },
       });
-      return { ...out, status: e?.status ?? "unreadable" };
+      return { ...out, status: e.status };
     }, TX),
   );
   if (!result) return { processed: false, note: null, error: null };
@@ -196,16 +232,16 @@ function apply(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   }
 }
 
-type LockedOrder = { id: string; number: string; status: OrderStatus; paymentStatus: PaymentStatus; totalCents: number };
+type LockedOrder = { id: string; number: string; status: OrderStatus; paymentStatus: PaymentStatus; totalCents: number; reviewReason: string | null };
 
 /** 1. The Order row, FOR UPDATE: whoever holds it decides (releaseOrder takes it first too). */
 async function lockOrder(tx: Tx, by: { number: string } | { id: string }): Promise<LockedOrder | null> {
   const rows =
     "number" in by
       ? await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents", "reviewReason" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
       : await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents", "reviewReason" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
   return rows[0] ?? null;
 }
 
@@ -221,8 +257,19 @@ async function findOrder(tx: Tx, e: HitPayEvent): Promise<{ order: LockedOrder |
   return { order, paymentId: payment?.id ?? null, matched };
 }
 
+/**
+ * The order's review reasons with `reason` added at the end: distinct reasons joined with "; ", none repeated, so a
+ * later flag can never hide an earlier one ("refund needed", say). Reads and updates `o` (its row is locked).
+ */
+function withReason(o: LockedOrder, reason: string): string {
+  const now = o.reviewReason;
+  const has = !!now && (now === reason || now.startsWith(`${reason}; `) || now.endsWith(`; ${reason}`) || now.includes(`; ${reason}; `));
+  o.reviewReason = !now ? reason : has ? now : `${now}; ${reason}`;
+  return o.reviewReason;
+}
+
 async function flag(tx: Tx, o: LockedOrder, reason: string): Promise<void> {
-  await tx.order.update({ where: { id: o.id }, data: { needsReview: true, reviewReason: reason } });
+  await tx.order.update({ where: { id: o.id }, data: { needsReview: true, reviewReason: withReason(o, reason) } });
   await tx.auditLog.create({
     data: { actorType: "WEBHOOK", action: "order.review_flagged", entityType: "order", entityId: o.id, after: { number: o.number, reason } },
   });
@@ -264,9 +311,12 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   const base = { paymentId, number: o.number };
 
   if (o.paymentStatus === "PAID") {
-    const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { status: true } });
-    if (payment.status === "COMPLETED") return { ...base, note: "already paid" };
-    // A second payment request for this order was paid too (a retry after a failure, say): money to give back.
+    const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { status: true, providerPaymentId: true } });
+    // A repeat of the payment already recorded (or one that names no payment) changes nothing.
+    const sameCharge = !e.paymentId || !payment.providerPaymentId || e.paymentId === payment.providerPaymentId;
+    if (payment.status === "COMPLETED" && sameCharge) return { ...base, note: "already paid" };
+    // A second charge: on another payment request for this order (a retry after a failure, say), or on the same
+    // request under a new payment id. Money to give back.
     await recordPayment(tx, paymentId, e, now);
     await flag(tx, o, REVIEW.paidTwice);
     return { ...base, note: "already paid; this payment needs a refund", review: REVIEW.paidTwice };
@@ -277,7 +327,17 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   try {
     cents = e.amount === null ? null : fromHitPayAmount(e.amount);
   } catch {}
-  if (cents !== o.totalCents || e.currency?.toUpperCase() !== "SGD") {
+  // When the event carries the payment itself, what it took must match too.
+  let paidCents: number | null = cents;
+  const hasPayment = e.paymentId !== null || e.paymentAmount !== null || e.paymentCurrency !== null;
+  if (hasPayment)
+    try {
+      paidCents = e.paymentAmount === null ? null : fromHitPayAmount(e.paymentAmount);
+    } catch {
+      paidCents = null;
+    }
+  const sgd = (c: string | null) => c?.toUpperCase() === "SGD";
+  if (cents !== o.totalCents || !sgd(e.currency) || (hasPayment && (paidCents !== o.totalCents || !sgd(e.paymentCurrency)))) {
     await recordPayment(tx, paymentId, e, now);
     await flag(tx, o, REVIEW.amount);
     return { ...base, note: "amount mismatch", review: REVIEW.amount };
@@ -299,7 +359,7 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
       }
       const moved = await tx.order.updateMany({
         where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
-        data: { paymentStatus: "PAID", needsReview: true, reviewReason: REVIEW.lateGone },
+        data: { paymentStatus: "PAID", needsReview: true, reviewReason: withReason(o, REVIEW.lateGone) },
       });
       if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
       await recordPayment(tx, paymentId, e, now);
@@ -455,7 +515,7 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
 async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent, now: Date, review: string | null): Promise<void> {
   const moved = await tx.order.updateMany({
     where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
-    data: { status: "CONFIRMED", paymentStatus: "PAID", ...(review ? { needsReview: true, reviewReason: review } : {}) },
+    data: { status: "CONFIRMED", paymentStatus: "PAID", ...(review ? { needsReview: true, reviewReason: withReason(o, review) } : {}) },
   });
   if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
   await recordPayment(tx, paymentId, e, now);
