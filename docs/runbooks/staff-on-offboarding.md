@@ -61,4 +61,4 @@
 - **"Only an Owner can manage Owner or Developer accounts":** ask an Owner to do it.
 - **The invite link says it has expired or was used:** send a new invite (revoke the old one).
 - **Nobody can sign in as Owner** (the only Owner lost their phone and backup codes): the server command above, run by the developer.
-- **No Owner exists at all** (a new server): `npm run admin:create-owner` makes the first Owner's invite ([deploy](deploy.md), first deploy step 7).
+- **No Owner exists at all** (a new server): `npm run admin:create-owner` makes the first Owner's invite ([deploy](deploy.md), first deploy step 8).

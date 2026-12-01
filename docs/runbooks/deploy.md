@@ -43,8 +43,8 @@ docker save coralfanatics-app:<tag> coralfanatics-worker:<tag> | ssh <server> do
    ```bash
    sudo apt install age rclone
    ```
-   Add a 2 GB swap file. Set `ufw` to allow SSH (22) only from where you work.
-2. **Firewall for the website:** in the DigitalOcean dashboard, add a **Cloud Firewall** (free) to the droplet. Allow 80 and 443 from Cloudflare's ranges only (https://www.cloudflare.com/ips/) once the DNS records are proxied, and 22 from where you work. `ufw` can't do this part: Docker's published ports bypass its rules.
+   Add a 2 GB swap file. Set `ufw` to allow SSH (22) only from where you work. Harden SSH: sign-in with keys only and no password for root (`PasswordAuthentication no` and `PermitRootLogin prohibit-password` in `/etc/ssh/sshd_config`, then `sudo systemctl reload ssh`), after checking that your key works.
+2. **Firewall, first part:** in the DigitalOcean dashboard, add a **Cloud Firewall** (free) to the droplet: 22 from where you work, and **80 and 443 from everywhere for now**. Let's Encrypt has to reach Caddy to issue the first certificate, so 80 and 443 are only closed to Cloudflare's ranges in step 7, once the certificate is in place. `ufw` can't do the website part: Docker's published ports bypass its rules.
 3. **Settings files**, one per container:
    ```bash
    for f in .env.production db.env backup.env .env; do cp "deploy/$f.example" "deploy/$f"; done
@@ -59,18 +59,27 @@ docker save coralfanatics-app:<tag> coralfanatics-worker:<tag> | ssh <server> do
    ```bash
    dc run --rm worker npx prisma migrate deploy
    ```
-6. **Start everything:**
-   ```bash
-   dc up -d
-   ```
-   Caddy gets the certificate on its first start.
-7. **Create the first Owner** (once only; it refuses if an active Owner exists). It prints a one-time invite link, valid 72 hours:
+6. **Proxy the DNS, then start everything.**
+   - In Cloudflare DNS, point `coralfanatics.com.sg` and `www` at the droplet with **A records only** (no AAAA record for the droplet), **proxied** (orange cloud).
+   - Start the rest:
+     ```bash
+     dc up -d
+     ```
+   - Caddy gets the certificate on its first start. Check it worked before going on: `dc logs caddy | grep -i certificate` shows it was obtained, and `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok",…}`. If Cloudflare's "Always Use HTTPS" stops the certificate check, see "If it goes wrong".
+7. **Firewall, second part: the website from Cloudflare only.** Now that the records are proxied and the certificate is in place, change the Cloud Firewall's inbound rules for 80 and 443 to Cloudflare's IPv4 ranges only (https://www.cloudflare.com/ips/). Renewals still work, because Let's Encrypt's checks now arrive through Cloudflare. Check that the shop still answers (`curl -fsS https://coralfanatics.com.sg/api/health`).
+   - **If you do add an AAAA record** for the droplet's IPv6 address, add Cloudflare's IPv6 ranges to the same rules, or IPv6 visitors get intermittent Cloudflare errors.
+8. **Create the first Owner** (once only; it refuses if an active Owner exists). It prints a one-time invite link, valid 72 hours:
    ```bash
    dc run --rm worker npm run admin:create-owner -- --email <the owner's email>
    ```
    Send the link to the owner yourself. They set a password and two-factor login, then invite everyone else from **Users & roles** ([staff on- and offboarding](staff-on-offboarding.md)).
-8. **Backups:** set them up now, following "Backups" in [`deploy/README.md`](../../deploy/README.md) (the owner makes the `age` key on their own computer; the cron line runs at 19:15 UTC, 03:15 in Singapore). Then do a first restore test ([restore](restore.md), "Monthly restore test").
-9. **Uptime monitor:** point UptimeRobot (free) or Cloudflare Health Checks at `https://coralfanatics.com.sg/api/health`, alerting both the owner and the developer.
+   - **Check the app sees visitors' own addresses** (the login and checkout limits count per visitor). After someone signs in, the newest sessions must show their own address, never a Cloudflare one (compare with https://www.cloudflare.com/ips/; Cloudflare's include `172.64.`–`172.71.`, `104.16.`–`104.27.`, `162.158.`–`162.159.` and `2606:4700:`):
+     ```bash
+     dc exec db psql -U coralfanatics -d coralfanatics -c 'SELECT "ipAddress", "createdAt" FROM "Session" ORDER BY "createdAt" DESC LIMIT 3'
+     ```
+     With an AAAA record, sign in once over IPv6 too (a phone on mobile data usually uses it) and check that row as well. A Cloudflare address means Caddy's `trusted_proxies` ranges are out of date: refresh them in `deploy/Caddyfile` and validate it.
+9. **Backups:** set them up now, following "Backups" in [`deploy/README.md`](../../deploy/README.md) (the owner makes the `age` key on their own computer; the cron line runs at 19:15 UTC, 03:15 in Singapore). Then do a first restore test ([restore](restore.md), "Monthly restore test").
+10. **Uptime monitor:** point UptimeRobot (free) or Cloudflare Health Checks at `https://coralfanatics.com.sg/api/health`, alerting both the owner and the developer.
 
 ## Routine deploy (each new version)
 
@@ -107,7 +116,7 @@ Deploy at a quiet time (not during a livestock drop). A shopper in the middle of
 
 ## If it goes wrong
 
-- **The app or worker stops at start with a message naming a setting:** a value it can't run without is blank. `dc logs app` (or `worker`) names the line. Fill it in `deploy/.env.production`, then `dc up -d app worker`.
+- **A setting it can't run without is blank:** the worker stops at start, and the app on its first request, so its health check fails (`dc ps` shows it unhealthy), each with an error naming the line. `dc logs app` (or `worker`) shows which. Fill it in `deploy/.env.production`, then `dc up -d app worker`.
 - **The migration fails:** nothing has changed for shoppers, because the old version is still running. Don't start the new version. Copy the error and call the developer. `dc run --rm worker npx prisma migrate status` shows which migrations are applied.
 - **The new version is unhealthy or misbehaves:** [rollback](rollback.md).
 - **Caddy can't get a certificate:** if Cloudflare's "Always Use HTTPS" blocks the HTTP check, use a Cloudflare Origin CA certificate instead (the comment above the site block in `deploy/Caddyfile`). Check the Caddyfile after any change:

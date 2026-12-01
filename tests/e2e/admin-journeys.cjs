@@ -701,6 +701,13 @@ async function signIn(page, email, { code } = {}) {
       "What to do if something looks wrong",
     ])
       expect((await main.getByRole("heading", { name, exact: true }).count()) >= 1, `no "${name}" section for the Owner`);
+    // Every "On this page" link leads to exactly one heading on the page, across both parts of the guide.
+    const targets = await ownerPage
+      .getByRole("navigation", { name: "On this page" })
+      .locator("a")
+      .evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    expect(targets.length > 10 && targets.some((t) => t.startsWith("#owner-")), `only ${targets.length} section links`);
+    for (const t of targets) expect((await ownerPage.locator(`[id="${t.slice(1)}"]`).count()) === 1, `${t} doesn't lead to exactly one heading`);
   });
 
   await check("Phone: sign-in page fits without sideways scrolling", async () => {

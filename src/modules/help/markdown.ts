@@ -93,12 +93,13 @@ function itemInline(lines: string[]): GuideInline[] {
   return out;
 }
 
-export function parseGuide(src: string): GuideBlock[] {
+/** `idPrefix` keeps heading ids unique when several files share one page ("daily" gives `daily-adding-a-coral`). */
+export function parseGuide(src: string, idPrefix = ""): GuideBlock[] {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const blocks: GuideBlock[] = [];
   const ids = new Map<string, number>();
   const uniqueId = (text: string) => {
-    const base = slug(text) || "section";
+    const base = [idPrefix, slug(text) || "section"].filter(Boolean).join("-");
     const n = (ids.get(base) ?? 0) + 1;
     ids.set(base, n);
     return n === 1 ? base : `${base}-${n}`;

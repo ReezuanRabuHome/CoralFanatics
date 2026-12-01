@@ -79,6 +79,16 @@ describe("parseGuide (the Help page's markdown subset)", () => {
     expect(ids).toEqual(["steps", "steps-2", "owners-tasks-pdpa"]);
   });
 
+  test("a prefix keeps ids apart when two files share the page", () => {
+    const ids = (md: string, prefix: string) => parseGuide(md, prefix).flatMap((b) => (b.type === "h" ? [b.id] : []));
+    expect(ids("## Reports\n\n## Reports", "daily")).toEqual(["daily-reports", "daily-reports-2"]);
+    expect(ids("## Reports", "owner")).toEqual(["owner-reports"]);
+    const daily = ids(readFileSync("docs/guide/daily.md", "utf8"), "daily");
+    const owner = ids(readFileSync("docs/guide/owner.md", "utf8"), "owner");
+    expect(daily.every((id) => id.startsWith("daily-")) && owner.every((id) => id.startsWith("owner-"))).toBe(true);
+    expect(new Set([...daily, ...owner]).size).toBe(daily.length + owner.length);
+  });
+
   test("the guide files parse with no markdown left in the text", () => {
     for (const name of ["daily", "owner"]) {
       const blocks = parseGuide(readFileSync(`docs/guide/${name}.md`, "utf8"));

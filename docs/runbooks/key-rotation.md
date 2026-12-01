@@ -135,7 +135,7 @@ Backups are encrypted to a public key (`BACKUP_AGE_RECIPIENT` in `deploy/backup.
 
 ## If it goes wrong
 
-- **The app or worker won't start and names a setting:** the value is blank or in the wrong form. `dc logs app` shows which line. Fix it and run `dc up -d --force-recreate app worker` again.
+- **A setting is blank or in the wrong form:** the worker stops at start, and the app on its first request, so its health check fails (`dc ps` shows it unhealthy), each naming the line. `dc logs app` (or `worker`) shows which. Fix it and run `dc up -d --force-recreate app worker` again.
 - **Payments start but orders stay "Awaiting payment":** the webhook salt on the server doesn't match HitPay's. Check System, "Refused (signature didn't match)", then [HitPay webhook down](hitpay-webhook-down.md).
 - **Checkout says it can't start the payment:** the HitPay API key is wrong or was removed before the new one was in place. Put the right key in and recreate.
 - **Emails stop:** check the Resend key and that the sending domain is still verified in Resend.

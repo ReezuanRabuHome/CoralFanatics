@@ -59,7 +59,7 @@ Agree this with the owner first. Everything written after the backup was taken (
    ```bash
    dc stop app worker
    ```
-   Shoppers now see an error page from Caddy. Keep this window short.
+   Shoppers now see Cloudflare's 502 error page. Keep this window short.
 3. **Restore into a new database** named for the day (lower-case letters, digits and `_` only):
    ```bash
    deploy/restore.sh --key /media/usb/coralfanatics-backup-key.txt \
@@ -77,6 +77,10 @@ Agree this with the owner first. Everything written after the backup was taken (
    ```bash
    dc run --rm worker npx prisma migrate deploy
    dc up -d app worker
+   ```
+   On a new droplet, start everything instead (Caddy isn't running yet), then carry on with steps 6 to 8 of the first deploy in [deploy](deploy.md) (DNS, the firewall's second part, the visitor address check):
+   ```bash
+   dc up -d
    ```
 6. **Take the key away.**
 7. **Catch up on what the backup missed.** In HitPay's dashboard, list the payments made after the backup's time. Each one is an order the shop no longer has: contact the customer, and refund or re-enter it with the owner. Re-enter stock changes and new corals from the day. Photos uploaded after the backup stay in R2 unused (harmless); photos deleted after it show as missing on the corals that the backup brings back.

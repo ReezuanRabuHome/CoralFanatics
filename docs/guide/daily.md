@@ -25,6 +25,8 @@ Each coral is a single piece with its own ID, for example `CF-SPS-0142`. The ID 
 
 ![New coral on an iPad](../design/phase3/new-coral-ipad.jpg)
 
+There is a screen recording of these steps on an iPad in the docs folder: [adding a coral](../design/phase3/new-coral-ipad.webm).
+
 To list another piece of the same species, open a coral and press **Duplicate as new coral**: same species, new photos, a new ID, as a draft.
 
 ## Marking a coral sold in store
@@ -40,7 +42,7 @@ Only the Owner can undo this. If you marked the wrong coral, tell the Owner; the
 
 ![Mark sold in store on a phone](../design/phase3/mark-sold-confirm-phone.jpg)
 
-If a coral shows "In a customer's checkout", a shopper is paying for it right now. It can't be changed until the checkout ends (at most 15 minutes).
+If a coral shows "In checkout CF-…" (an order number), a shopper is paying for it right now. It can't be changed until the checkout ends (at most 15 minutes).
 
 ## Taking a coral off sale
 
@@ -103,6 +105,8 @@ The **Low** and **Out** filters on Inventory show what needs reordering. The Ove
 5. Press **Receive**. All the sizes go up together, under one reference.
 
 ![Receive stock on an iPad](../design/phase3-part2/receive-ipad.jpg)
+
+There is a screen recording on an iPad in the docs folder: [receiving a delivery, then counting a size](../design/phase3-part2/receive-and-count-ipad.webm).
 
 ## Exporting a sheet for the tank count or the till
 

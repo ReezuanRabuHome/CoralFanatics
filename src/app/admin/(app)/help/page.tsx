@@ -3,6 +3,9 @@ import { Card } from "@/components/ui/card";
 import { GuideBlocks } from "@/components/admin/GuideBlocks";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { readGuide } from "@/modules/help/guide";
+import type { GuideBlock } from "@/modules/help/markdown";
+
+type Heading = Extract<GuideBlock, { type: "h" }>;
 
 export const metadata: Metadata = { title: "Help" };
 
@@ -14,7 +17,8 @@ export default async function HelpPage() {
   const actor = await requirePermission("dashboard.view");
   const owner = await isActorAllowed(actor, "settings.manage");
   const [daily, ownerTasks] = await Promise.all([readGuide("daily"), owner ? readGuide("owner") : Promise.resolve(null)]);
-  const sections = [daily, ownerTasks].flatMap((blocks) => (blocks ? [blocks.filter((b) => b.type === "h" && b.level === 3)] : []));
+  // The "On this page" links: each file's task headings (## in the markdown, h3 here).
+  const sections = [daily, ownerTasks ?? []].flatMap((blocks) => blocks.filter((b): b is Heading => b.type === "h" && b.level === 3));
 
   return (
     <div className="mx-auto max-w-[880px]">
@@ -26,19 +30,16 @@ export default async function HelpPage() {
 
       <nav aria-label="On this page" className="mt-5">
         <ul className="flex flex-wrap gap-2">
-          {sections.flat().map(
-            (h) =>
-              h.type === "h" && (
-                <li key={h.id}>
-                  <a
-                    href={`#${h.id}`}
-                    className="inline-flex min-h-11 items-center rounded-[6px] border border-field px-3 text-[14px] font-medium text-fg-2 hover:border-glow hover:text-fg"
-                  >
-                    {h.children.map((c) => c.text).join("")}
-                  </a>
-                </li>
-              ),
-          )}
+          {sections.map((h) => (
+            <li key={h.id}>
+              <a
+                href={`#${h.id}`}
+                className="inline-flex min-h-11 items-center rounded-[6px] border border-field px-3 text-[14px] font-medium text-fg-2 hover:border-glow hover:text-fg"
+              >
+                {h.children.map((c) => c.text).join("")}
+              </a>
+            </li>
+          ))}
         </ul>
       </nav>
 
