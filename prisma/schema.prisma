@@ -601,6 +601,8 @@ model Order {
   reviewReason          String?
   customerNote          String?
   idempotencyKey        String?              @unique
+  /// SHA-256 (hex) of the random token in the customer's order link. The token itself is never stored. Unique so a link resolves by one indexed lookup.
+  accessTokenHash       String?              @unique
   items                 OrderItem[]
   reservations          StockReservation[]
   reservedSpecimens     Specimen[]           @relation("SpecimenReservations")

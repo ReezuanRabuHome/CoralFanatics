@@ -5,7 +5,7 @@
  *
  * 1. No source maps are published (they would expose readable source code).
  * 2. No real secrets in files sent to the browser: private keys, API keys, AWS keys, bearer tokens, database URLs,
- *    and the actual values of BETTER_AUTH_SECRET / DATABASE_URL from the environment or .env.
+ *    and the actual values of BETTER_AUTH_SECRET / DATABASE_URL / HITPAY_API_KEY / HITPAY_WEBHOOK_SALT / RESEND_API_KEY from the environment or .env.
  * 3. No .env files are tracked in git.
  *
  * Security headers are checked on live responses by the journey check
@@ -53,7 +53,7 @@ const secretPatterns = [
 try {
   process.loadEnvFile();
 } catch {}
-for (const name of ["BETTER_AUTH_SECRET", "DATABASE_URL", "DATABASE_URL_TEST"]) {
+for (const name of ["BETTER_AUTH_SECRET", "DATABASE_URL", "DATABASE_URL_TEST", "HITPAY_API_KEY", "HITPAY_WEBHOOK_SALT", "RESEND_API_KEY"]) {
   const value = process.env[name];
   if (value && value.length >= 16) secretPatterns.push([new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `value of ${name}`]);
 }

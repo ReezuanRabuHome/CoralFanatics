@@ -10,7 +10,7 @@ const valid = {
 
 describe("parseEnv", () => {
   test("returns the values when everything is valid", () => {
-    expect(parseEnv(valid)).toEqual({ ...valid, MEDIA_DIR: ".media", SITE_INDEXABLE: false });
+    expect(parseEnv(valid)).toMatchObject({ ...valid, MEDIA_DIR: ".media", SITE_INDEXABLE: false });
   });
 
   test("defaults NODE_ENV to development", () => {
@@ -56,5 +56,42 @@ describe("parseDollars", async () => {
   });
   test("rejects anything that isn't a price", () => {
     for (const bad of ["", "-1", "1.234", "abc", "1e3", "12,50"]) expect(parseDollars(bad)).toBeNull();
+  });
+});
+
+describe("payment and email settings", () => {
+  test("defaults", () => {
+    const e = parseEnv(valid);
+    expect(e.HITPAY_API_BASE).toBe("https://api.sandbox.hit-pay.com");
+    expect(e.HITPAY_API_KEY).toBeUndefined();
+    expect(e.HITPAY_WEBHOOK_SALT).toBeUndefined();
+    expect(e.HOLD_MINUTES).toBe(15);
+    expect(e.EMAIL_TRANSPORT).toBe("log");
+    expect(e.EMAIL_FROM).toMatch(/@/);
+  });
+  test("HOLD_MINUTES is an integer from 1 to 60", () => {
+    expect(parseEnv({ ...valid, HOLD_MINUTES: "1" }).HOLD_MINUTES).toBe(1);
+    expect(parseEnv({ ...valid, HOLD_MINUTES: "60" }).HOLD_MINUTES).toBe(60);
+    for (const bad of ["0", "61", "1.5", "abc", "-3"]) expect(() => parseEnv({ ...valid, HOLD_MINUTES: bad })).toThrow(/HOLD_MINUTES/);
+  });
+  test("HITPAY_API_BASE must be a URL", () => {
+    expect(() => parseEnv({ ...valid, HITPAY_API_BASE: "nope" })).toThrow(/HITPAY_API_BASE/);
+  });
+  test("EMAIL_TRANSPORT is log or resend", () => {
+    expect(() => parseEnv({ ...valid, EMAIL_TRANSPORT: "smtp" })).toThrow(/EMAIL_TRANSPORT/);
+  });
+  test("resend needs RESEND_API_KEY", () => {
+    expect(() => parseEnv({ ...valid, EMAIL_TRANSPORT: "resend" })).toThrow(/RESEND_API_KEY.*EMAIL_TRANSPORT|EMAIL_TRANSPORT.*RESEND_API_KEY/s);
+    expect(parseEnv({ ...valid, EMAIL_TRANSPORT: "resend", RESEND_API_KEY: "k" }).EMAIL_TRANSPORT).toBe("resend");
+  });
+  test("error messages never echo secret values", () => {
+    let message = "";
+    try {
+      parseEnv({ ...valid, HITPAY_API_BASE: "supersecretvalue" });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/HITPAY_API_BASE/);
+    expect(message).not.toContain("supersecretvalue");
   });
 });
