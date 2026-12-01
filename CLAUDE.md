@@ -19,7 +19,7 @@ npm run typecheck
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 56 shopper checks incl. axe, JSON-LD, sitemap, live status; needs Playwright, e2e:setup first and the server started with the checkout settings below (it starts the fake HitPay itself)
 # Checkout settings for the journeys (test values only): start the server with
 #   DATABASE_URL=$DATABASE_URL_TEST HITPAY_API_BASE=http://localhost:4010 HITPAY_API_KEY=e2e-hitpay-key HITPAY_WEBHOOK_SALT=e2e-hitpay-salt HOLD_MINUTES=1 EMAIL_TRANSPORT=log npm start
-DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs   # 15 checkout checks (pay, fail + Try again, hold expiry, lookup, cookie, phone); starts the fake HitPay (port 4010) and a worker itself (BROWSER=webkit for Safari's engine)
+DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs   # 16 checkout checks (pay, fail + Try again, hold expiry, late payment, lookup, cookie, phone); starts the fake HitPay (port 4010) and a worker itself (BROWSER=webkit for Safari's engine)
 FAKE_HITPAY_PORT=4010 APP_WEBHOOK_URL=http://localhost:3000/api/webhooks/hitpay HITPAY_WEBHOOK_SALT=<salt> HITPAY_API_KEY=<key> node tests/fakes/hitpay-server.cjs   # fake HitPay for local checkout (Pay, Fail, Cancel buttons); start the app with HITPAY_API_BASE=http://localhost:4010 and the same key and salt
 npm test                 # unit tests (Vitest): permission matrix, guards, env, motion helpers
 npm run worker           # background worker: releases expired holds, sends the email outbox, prunes old junk webhook rows (WORKER_INTERVAL_SECONDS, default 30; EMAIL_TRANSPORT=log writes .emails/); SIGTERM finishes the run then stops
