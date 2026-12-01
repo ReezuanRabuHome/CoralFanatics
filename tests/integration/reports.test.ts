@@ -40,6 +40,8 @@ async function fixtures() {
   const equipment = await cat("Equipment", "equipment");
   const additives = await cat("Additives", "additives");
   const pumps = await cat("Pumps", "pumps", equipment.id); // a deeper category still belongs to its section
+  const clearance = await cat("Clearance", "clearance", additives.id, { status: "HIDDEN" }); // hidden: still Additives
+  const gifts = await cat("Gift cards", "gift-cards"); // in no shop section: "Other"
 
   const product = (categoryId: string, name: string, slug: string, inventoryModel: "QUANTITY" | "SPECIMEN" = "QUANTITY") =>
     db.product.create({ data: { categoryId, name, slug, inventoryModel, status: "PUBLISHED" } });
@@ -48,6 +50,12 @@ async function fixtures() {
   const shrimp = await product(inverts.id, "Cleaner Shrimp", "shrimp");
   const pump = await product(pumps.id, "Return Pump", "pump");
   const salt = await product(additives.id, "Reef Salt", "salt");
+  const mandarin = await product(fish.id, "Mandarin Dragonet", "mandarin", "SPECIMEN"); // unique fish, with their own IDs
+  // For the section mapping (January order): filed directly under section roots, in a hidden category, in no section.
+  const fragPack = await product(corals.id, "Mixed Frag Pack", "frag-pack");
+  const heater = await product(equipment.id, "Titanium Heater", "heater");
+  const oldSalt = await product(clearance.id, "Old Salt", "old-salt");
+  const giftCard = await product(gifts.id, "Gift Card", "gift-card");
 
   const variant = async (
     productId: string,
@@ -69,6 +77,13 @@ async function fixtures() {
   const vSalt20 = await variant(salt.id, "20 kg", "SKU-SALT20", 4_500, 3_000, 10);
   const vSalt10 = await variant(salt.id, "10 kg", "SKU-SALT10", 2_500, null, 4);
   await variant(salt.id, "5 kg", "SKU-SALT5", 1_500, 1_000, 7, true); // archived: not counted anywhere
+  // The January products' sizes are archived since, so valuation doesn't see them.
+  const [vFrag, vHeater, vOld, vGift] = [
+    await variant(fragPack.id, "Pack", "SKU-FRAG", 3_000, null, null, true),
+    await variant(heater.id, "300 W", "SKU-HEATER", 4_000, null, null, true),
+    await variant(oldSalt.id, "Bag", "SKU-OLD", 1_000, null, null, true),
+    await variant(giftCard.id, "S$50", "SKU-GIFT", 5_000, null, null, true),
+  ];
 
   // ── Corals ──
   const coral = (n: number, data: object) =>
@@ -113,6 +128,18 @@ async function fixtures() {
   await loss(c5.id, "2026-10-15T05:00:00Z");
   await loss(c6.id, "2026-11-15T05:00:00Z");
   await loss(c6.id, "2026-11-16T05:00:00Z", "REVERSAL");
+  // Unique fish: one published and sold online, one published and lost, both in the range.
+  const fishSpecimen = (n: number, data: object) =>
+    db.specimen.create({ data: { code: `CF-FSH-${String(n).padStart(4, "0")}`, productId: mandarin.id, priceCents: 8_000, status: "AVAILABLE", ...data } });
+  await fishSpecimen(1, {
+    firstPublishedAt: at("2026-11-03T00:00:00Z"),
+    status: "SOLD",
+    soldChannel: "ONLINE",
+    soldAt: at("2026-11-05T12:00:00Z"),
+    soldPriceCents: 8_000,
+  });
+  const f2 = await fishSpecimen(2, { firstPublishedAt: at("2026-11-04T00:00:00Z"), status: "UNAVAILABLE", unavailableReason: "LOST" });
+  await loss(f2.id, "2026-11-06T00:00:00Z");
 
   // ── Orders ──
   let n = 10_000;
@@ -123,6 +150,7 @@ async function fixtures() {
     status?: "PENDING_PAYMENT" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "EXPIRED";
     paymentStatus: "UNPAID" | "PAID" | "PARTIALLY_REFUNDED" | "REFUNDED" | "EXPIRED";
     delivery?: number;
+    discount?: number;
     lines: Line[];
     pays: Pay[];
   }) {
@@ -141,7 +169,8 @@ async function fixtures() {
         fulfilmentMethod: o.delivery ? "DELIVERY" : "COLLECTION",
         subtotalCents: subtotal,
         deliveryFeeCents: o.delivery ?? 0,
-        totalCents: subtotal + (o.delivery ?? 0),
+        discountCents: o.discount ?? 0,
+        totalCents: subtotal + (o.delivery ?? 0) - (o.discount ?? 0),
         items: {
           create: o.lines.map((l) => ({
             productId: l.productId,
@@ -270,6 +299,19 @@ async function fixtures() {
     lines: [{ productId: clown.id, variantId: vClown.id, name: "Ocellaris Clownfish", price: 3_500 }],
     pays: [{ amount: 3_500, status: "CREATED" }],
   });
+  // CF-10010: paid on 10 Jan 2027 (outside the main range), for the section mapping. Products filed directly under
+  // Corals and Equipment, one in a hidden category, one in no section; and a S$10 discount (unused by checkout today).
+  await order({
+    paymentStatus: "PAID",
+    discount: 1_000,
+    lines: [
+      { productId: fragPack.id, variantId: vFrag.id, name: "Mixed Frag Pack", price: 3_000, qty: 2 },
+      { productId: heater.id, variantId: vHeater.id, name: "Titanium Heater", price: 4_000 },
+      { productId: oldSalt.id, variantId: vOld.id, name: "Old Salt", price: 1_000 },
+      { productId: giftCard.id, variantId: vGift.id, name: "Gift Card", price: 5_000 },
+    ],
+    pays: [{ amount: 15_000, paidAt: "2027-01-10T04:00:00Z" }],
+  });
   void vDoser;
 }
 
@@ -327,7 +369,7 @@ describe("sales", () => {
   });
 
   test("a range with no paid orders: zero totals and no average", async () => {
-    const r = ok(await salesReport(actorOf(owner), q({ from: "2027-01-01", to: "2027-01-03" })));
+    const r = ok(await salesReport(actorOf(owner), q({ from: "2027-01-01", to: "2027-01-03" }))); // CF-10010 is on 10 Jan
     expect(r.rows.map((x) => x.orders)).toEqual([0, 0, 0]);
     expect(r.total).toEqual({ orders: 0, grossCents: 0, refundsCents: 0, netCents: 0, averageCents: null });
   });
@@ -342,11 +384,25 @@ describe("sales", () => {
       ["additives", "Additives", 3, 11_500],
       ["delivery", "Delivery fees", null, 4_000],
       // CF-10004 was paid twice: the second S$35 is in the gross but in no item line.
-      ["difference", "Paid more or less than the order totals", null, 3_500],
+      ["difference", "Paid more or less than the order total", null, 3_500],
     ]);
     expect(r.totalCents).toBe(69_000);
+    // January: a product directly under Corals is a coral, directly under Equipment is equipment, a hidden category
+    // keeps its section, a category in no section is "Other"; the discount has its own row, and nothing was overpaid.
+    const jan = ok(await salesBySection(actorOf(owner), q({ from: "2027-01-01", to: "2027-01-31" })));
+    expect(jan.rows.map((x) => [x.key, x.label, x.quantity, x.amountCents])).toEqual([
+      ["corals", "Corals", 2, 6_000],
+      ["fish", "Fish", 0, 0],
+      ["invertebrates", "Invertebrates", 0, 0],
+      ["equipment", "Equipment", 1, 4_000],
+      ["additives", "Additives", 1, 1_000],
+      ["other", "Other", 1, 5_000],
+      ["delivery", "Delivery fees", null, 0],
+      ["discounts", "Discounts", null, -1_000],
+    ]);
+    expect(jan.totalCents).toBe(15_000);
     // The two reports agree, for this range and for a narrower one.
-    for (const range of [RANGE, { from: "2026-11-30", to: "2026-11-30" }, { from: "2027-01-01", to: "2027-01-31" }]) {
+    for (const range of [RANGE, { from: "2026-11-30", to: "2026-11-30" }, { from: "2027-01-01", to: "2027-01-31" }, { from: "2026-10-01", to: "2027-02-28" }]) {
       const sales = ok(await salesReport(actorOf(owner), q(range)));
       const sections = ok(await salesBySection(actorOf(owner), q(range)));
       expect(sections.totalCents, JSON.stringify(range)).toBe(sales.total.grossCents);
@@ -355,23 +411,26 @@ describe("sales", () => {
 });
 
 describe("livestock, valuation and payments", () => {
-  test("livestock: listed, sold by channel, average days to sell and losses", async () => {
+  test("livestock: all unique livestock, by section: listed, sold by channel, average days to sell and losses", async () => {
     const r = ok(await livestockReport(actorOf(owner), q({ report: "livestock" })));
-    expect({ listed: r.listed, sold: r.sold, soldOnline: r.soldOnline, soldInStore: r.soldInStore, avg: r.averageDaysToSell, losses: r.losses }).toEqual({
-      listed: 5, // 2, 3, 4, 8 and 7 (published 00:30 on 30 Nov in Singapore, 29 Nov in UTC)
-      sold: 4, // 1 online; 2, 9 and 7 (sold 00:30 on 1 Dec in Singapore) in store; 8 sold on 2 Dec is outside
-      soldOnline: 1,
-      soldInStore: 3,
-      avg: 5.8, // (13 days 1 hour + 3.5 days + 1 day) / 3; coral 9 was never published here
-      losses: 1, // 4; 5 was lost in October, 6's loss was undone
-    });
-    expect(r.corals.map((c) => [c.code, c.species, c.channel, c.priceCents, c.daysToSell])).toEqual([
-      ["CF-SPS-0001", "Fox Flame Acropora", "ONLINE", 12_000, 13.0],
-      ["CF-SPS-0002", "Fox Flame Acropora", "IN_STORE", 9_000, 3.5],
-      ["CF-SPS-0009", "Fox Flame Acropora", "IN_STORE", 5_000, null],
-      ["CF-SPS-0007", "Fox Flame Acropora", "IN_STORE", 15_000, 1.0],
+    const figures = (f: (typeof r)["total"]) => [f.listed, f.sold, f.soldOnline, f.soldInStore, f.averageDaysToSell, f.losses, f.soldValueCents];
+    // Corals: listed 2, 3, 4, 8 and 7 (published 00:30 on 30 Nov in Singapore, 29 Nov in UTC); sold 1 online, 2, 9 and 7
+    // (sold 00:30 on 1 Dec in Singapore) in store, 8 (2 Dec) is outside; average (13 days 1 hour + 3.5 + 1) / 3 = 5.85,
+    // coral 9 was never published here; lost 4 (5 was lost in October, 6's loss was undone).
+    // Fish: both listed, 1 sold online after 2.5 days, 1 lost.
+    expect(r.sections.map((x) => [x.key, x.label, ...figures(x)])).toEqual([
+      ["corals", "Corals", 5, 4, 1, 3, 5.8, 1, 41_000],
+      ["fish", "Fish", 2, 1, 1, 0, 2.5, 1, 8_000],
     ]);
-    expect(r.soldValueCents).toBe(41_000);
+    // All of them: (13.04 + 3.5 + 1 + 2.5) / 4 = 5.01.
+    expect(figures(r.total)).toEqual([7, 5, 2, 3, 5.0, 2, 49_000]);
+    expect(r.items.map((c) => [c.code, c.section, c.species, c.channel, c.priceCents, c.daysToSell])).toEqual([
+      ["CF-SPS-0001", "Corals", "Fox Flame Acropora", "ONLINE", 12_000, 13.0],
+      ["CF-FSH-0001", "Fish", "Mandarin Dragonet", "ONLINE", 8_000, 2.5],
+      ["CF-SPS-0002", "Corals", "Fox Flame Acropora", "IN_STORE", 9_000, 3.5],
+      ["CF-SPS-0009", "Corals", "Fox Flame Acropora", "IN_STORE", 5_000, null],
+      ["CF-SPS-0007", "Corals", "Fox Flame Acropora", "IN_STORE", 15_000, 1.0],
+    ]);
     expect(r.capped).toBe(false);
   });
 
@@ -401,7 +460,7 @@ describe("livestock, valuation and payments", () => {
       ["CF-10002", "2026-11-30T15:59:59.000Z", 9_000, "req-10002-0", "pay-10002-0", "paynow_online", 30, 2_000, "PARTIALLY_REFUNDED"],
       ["CF-10003", "2026-11-30T16:00:00.000Z", 33_500, "req-10003-0", "pay-10003-0", "card", 110, 33_500, "REFUNDED"],
     ]);
-    expect(r.total).toEqual({ payments: 7, amountCents: 69_000, feeCents: 207, refundedCents: 35_500 });
+    expect(r.total).toEqual({ payments: 7, amountCents: 69_000, feeCents: 207, feesKnown: 4, refundedCents: 35_500 });
     expect(JSON.stringify(r)).not.toMatch(/Ana Lim|ana\.lim/);
   });
 
@@ -411,7 +470,7 @@ describe("livestock, valuation and payments", () => {
     expect(r.rows.map((x) => x.number)).toEqual(["CF-10008", "CF-10001", "CF-10004"]);
     expect(r.total.amountCents).toBe(69_000);
     const l = ok(await livestockReport(actorOf(owner), q({ report: "livestock" }), { limit: 2 }));
-    expect([l.capped, l.corals.length, l.sold, l.soldValueCents]).toEqual([true, 2, 4, 41_000]);
+    expect([l.capped, l.items.length, l.total.sold, l.total.soldValueCents]).toEqual([true, 2, 5, 49_000]);
     const v = ok(await inventoryValuation(actorOf(owner), { limit: 1 }));
     expect([v.capped, v.rows.length, v.totalCents]).toEqual([true, 1, 93_000]);
     const s = ok(await salesReport(actorOf(owner), q(), { limit: 10 }));
@@ -487,25 +546,36 @@ describe("permissions and exports", () => {
       ["Total", undefined, 690],
     ]);
 
-    // Livestock: the summary and the corals sold.
+    // Livestock: the summary, the sections and the livestock sold.
     const livestockFile = (await file(q({ report: "livestock" }))).file;
     expect(await sheetRows(livestockFile, "Livestock")).toEqual([
       ["Measure", "Number"],
-      ["Corals listed", 5],
-      ["Corals sold", 4],
-      ["Sold online", 1],
+      ["Listed", 7],
+      ["Sold", 5],
+      ["Sold online", 2],
       ["Sold in store", 3],
-      ["Average days to sell", 5.8],
-      ["Losses", 1],
+      ["Average days to sell", 5],
+      ["Losses", 2],
     ]);
-    const sold = await sheetRows(livestockFile, "Corals sold");
-    expect(sold[0]).toEqual(["Coral ID", "Species", "Channel", "Sold", "Price", "Days to sell"]);
-    expect(sold.slice(1).map((r) => [r[0], r[1], r[2], r[4], r[5]])).toEqual([
-      ["CF-SPS-0001", "Fox Flame Acropora", "Online", 120, 13],
-      ["CF-SPS-0002", "Fox Flame Acropora", "In store", 90, 3.5],
-      ["CF-SPS-0009", "Fox Flame Acropora", "In store", 50, undefined],
-      ["CF-SPS-0007", "Fox Flame Acropora", "In store", 150, 1],
-      ["Total", undefined, undefined, 410, 5.8],
+    expect(await sheetRows(livestockFile, "By section")).toEqual([
+      ["Section", "Listed", "Sold online", "Sold in store", "Average days to sell", "Losses", "Sold value"],
+      ["Corals", 5, 1, 3, 5.8, 1, 410],
+      ["Fish", 2, 1, 0, 2.5, 1, 80],
+      ["Total", 7, 2, 3, 5, 2, 490],
+    ]);
+    const sold = await sheetRows(livestockFile, "Livestock sold");
+    expect(sold[0]).toEqual(["ID", "Section", "Species", "Channel", "Sold", "Price", "Days to sell"]);
+    expect(sold.slice(1).map((r) => [r[0], r[1], r[2], r[3], r[5], r[6]])).toEqual([
+      ["CF-SPS-0001", "Corals", "Fox Flame Acropora", "Online", 120, 13],
+      ["CF-FSH-0001", "Fish", "Mandarin Dragonet", "Online", 80, 2.5],
+      ["CF-SPS-0002", "Corals", "Fox Flame Acropora", "In store", 90, 3.5],
+      ["CF-SPS-0009", "Corals", "Fox Flame Acropora", "In store", 50, undefined],
+      ["CF-SPS-0007", "Corals", "Fox Flame Acropora", "In store", 150, 1],
+      ["Total", undefined, undefined, undefined, 490, 5],
+    ]);
+    expect(await sheetRows(livestockFile, "About this export")).toContainEqual([
+      "Counts",
+      "Unique livestock: corals, fish and invertebrates with their own ID. Listed means first published in the range.",
     ]);
 
     // Inventory valuation (a snapshot: no range in the name).
@@ -531,11 +601,14 @@ describe("permissions and exports", () => {
       ["Total", 690, undefined, undefined, undefined, 2.07, 355, undefined],
     ]);
     expect(payRows[7]![8]).toBe("Refunded");
+    const payAbout = await sheetRows((await file(q({ report: "payments" }))).file, "About this export");
+    expect(payAbout).toContainEqual(["Fee total", "S$2.07 (fees known for 4 of 7 payments)"]);
+    expect(payAbout).toContainEqual(["Second payments", "A second payment for the same order is listed with that order, even if it was paid on a later day."]);
 
     // Each export is audited with the report and range, and nothing personal.
     const audits = await db.auditLog.findMany({ where: { action: "report.exported" }, orderBy: { createdAt: "asc" } });
     expect(audits.map((a) => [a.entityType, a.entityId, a.actorUserId])).toEqual(
-      ["sales", "sections", "livestock", "valuation", "payments"].map((r) => ["report", r, owner.id]),
+      ["sales", "sections", "livestock", "valuation", "payments", "payments"].map((r) => ["report", r, owner.id]),
     );
     expect(audits[0]!.after).toEqual({ report: "sales", from: "2026-11-01", to: "2026-12-01", group: "month", rows: 2 });
     expect(audits[3]!.after).toEqual({ report: "valuation", rows: 4 });

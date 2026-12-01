@@ -21,19 +21,22 @@ export const sgDaySql = (column: Prisma.Sql) => Prisma.sql`to_char((${column} AT
 export const PAID_STATUSES = Prisma.sql`'PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'`;
 /** The Payment rows that took money: COMPLETED, or REFUNDED once given back in full (Task 1's "paid"). */
 export const MONEY_PAYMENTS = Prisma.sql`'COMPLETED', 'REFUNDED'`;
-/** When a money payment was confirmed. `paidAt` is always set by the webhook; `updatedAt` only covers a row without it. */
-const PAID_AT = Prisma.sql`COALESCE(pay."paidAt", pay."updatedAt")`;
+/**
+ * When a money payment (alias `pay`) was confirmed. The webhook always sets `paidAt`; `createdAt` only covers a row
+ * without it, and never moves (unlike `updatedAt`, which a recorded refund changes).
+ */
+export const PAID_AT = Prisma.sql`COALESCE(pay."paidAt", pay."createdAt")`;
 
 /**
  * The paid orders whose first payment was confirmed inside the range, one row each: id, `paidAt` (the first money
- * payment), `gross` (what their money payments took, delivery included), `refunds` (what was refunded of them) and the
- * delivery fee. "Paid" is the order's payment status (PAID, PARTIALLY_REFUNDED, REFUNDED), so a late payment on an
+ * payment), `gross` (what their money payments took, delivery included), `refunds` (what was refunded of them), the
+ * delivery fee and `orderTotal` (what the order asked for). "Paid" is the order's payment status (PAID, PARTIALLY_REFUNDED, REFUNDED), so a late payment on an
  * expired order counts: the money was taken. Use it as a CTE: `WITH paid AS (${paidOrdersSql(range)})`.
  */
 export function paidOrdersSql(range: DayRange): Prisma.Sql {
   const { from, to } = rangeInstants(range);
   return Prisma.sql`
-    SELECT o.id, o."deliveryFeeCents" AS delivery, MIN(${PAID_AT}) AS "paidAt",
+    SELECT o.id, o."deliveryFeeCents" AS delivery, o."totalCents" AS "orderTotal", MIN(${PAID_AT}) AS "paidAt",
       SUM(pay."amountCents")::bigint AS gross, SUM(pay."refundedCents")::bigint AS refunds
     FROM "Order" o
     JOIN "Payment" pay ON pay."orderId" = o.id AND pay.status IN (${MONEY_PAYMENTS})

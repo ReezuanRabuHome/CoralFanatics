@@ -3,12 +3,13 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { run, type Result } from "@/modules/shared/service";
-import { limitOf, MONEY_PAYMENTS, num, paidOrdersSql, requireReports, type ListOpts } from "./common";
+import { limitOf, MONEY_PAYMENTS, num, PAID_AT, paidOrdersSql, requireReports, type ListOpts } from "./common";
 import type { DayRange } from "./range";
 
 /**
  * Payments reconciliation (Deliverable 6 §8), for matching against HitPay's payouts: the paid orders of the range (the
- * same set as Sales), one row per payment that took money, oldest first, with HitPay's payment request id and payment
+ * same set as Sales), one row per payment that took money, oldest first. An order is in the range by its first payment, so
+ * a second payment for it is listed with it even when that one was paid on a later day. Each row has HitPay's payment request id and payment
  * id, the method, HitPay's fee and what was refunded. Order numbers only, never customer names.
  *
  * The fee isn't a column: it is read from HitPay's own record of the payment, the `fees` of the matching payment in a
@@ -28,7 +29,8 @@ export type ReconciliationRow = {
 };
 export type ReconciliationReport = {
   rows: ReconciliationRow[];
-  total: { payments: number; amountCents: number; feeCents: number; refundedCents: number };
+  /** `feeCents` sums the fees HitPay's records give; `feesKnown` says for how many of the payments. */
+  total: { payments: number; amountCents: number; feeCents: number; feesKnown: number; refundedCents: number };
   capped: boolean;
 };
 
@@ -37,7 +39,7 @@ function paymentsSql(range: DayRange): Prisma.Sql {
   return Prisma.sql`
     WITH paid AS (${paidOrdersSql(range)}),
     rows AS (
-      SELECT o.number, o."paymentStatus"::text AS "paymentStatus", COALESCE(pay."paidAt", pay."updatedAt") AS "paidAt",
+      SELECT o.number, o."paymentStatus"::text AS "paymentStatus", ${PAID_AT} AS "paidAt",
         pay."amountCents", pay."providerPaymentRequestId" AS "requestId", pay."providerPaymentId" AS "paymentId",
         pay.method, pay."refundedCents",
         (SELECT x->>'fees'
@@ -66,14 +68,14 @@ export function paymentsReconciliation(actor: Actor, q: DayRange, opts: ListOpts
         SELECT number, "paidAt", "amountCents", "requestId", "paymentId", method, "feeCents", "refundedCents", "paymentStatus"
         FROM fees ORDER BY "paidAt", number, "requestId"
         LIMIT ${limit + 1}`,
-      prisma.$queryRaw<{ payments: number; amount: bigint | null; fee: bigint | null; refunded: bigint | null }[]>`
+      prisma.$queryRaw<{ payments: number; amount: bigint | null; fee: bigint | null; feesKnown: number; refunded: bigint | null }[]>`
         ${paymentsSql(q)}
-        SELECT count(*)::int AS payments, SUM("amountCents")::bigint AS amount, SUM("feeCents")::bigint AS fee, SUM("refundedCents")::bigint AS refunded
+        SELECT count(*)::int AS payments, SUM("amountCents")::bigint AS amount, SUM("feeCents")::bigint AS fee, count("feeCents")::int AS "feesKnown", SUM("refundedCents")::bigint AS refunded
         FROM fees`,
     ]);
     return {
       rows: rows.slice(0, limit),
-      total: { payments: num(t?.payments), amountCents: num(t?.amount), feeCents: num(t?.fee), refundedCents: num(t?.refunded) },
+      total: { payments: num(t?.payments), amountCents: num(t?.amount), feeCents: num(t?.fee), feesKnown: num(t?.feesKnown), refundedCents: num(t?.refunded) },
       capped: rows.length > limit,
     };
   });

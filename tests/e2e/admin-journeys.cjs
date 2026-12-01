@@ -289,6 +289,11 @@ async function signIn(page, email, { code } = {}) {
       // Sales and Sales by section always have a Total row; the range stays when switching tabs.
       if (key === "sales" || key === "sections") expect((await p.locator('[data-report-row="total"]:visible').count()) === 1, `${name}: no visible Total row`);
       if (key !== "valuation") expect(await p.locator("[data-report-range]").isVisible(), `${name}: the range isn't shown`);
+      if (key === "livestock")
+        expect(
+          (await p.locator("[data-report-subtitle]").innerText()).includes("Unique livestock: corals, fish and invertebrates with their own ID"),
+          "Livestock doesn't say it covers all unique livestock",
+        );
       const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow <= 0, `${name}: ${overflow}px wider than the screen`);
     }

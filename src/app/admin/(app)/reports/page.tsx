@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
 import { PAYMENT_LABEL } from "@/modules/orders/fulfilment";
-import { cappedNote, CHANNEL_LABEL, noCostNote } from "@/modules/reports/export";
+import { cappedNote, CHANNEL_LABEL, LIVESTOCK_SCOPE, noCostNote, SECOND_PAYMENT_NOTE } from "@/modules/reports/export";
 import { livestockReport } from "@/modules/reports/livestock";
 import {
   addDays,
@@ -30,6 +30,15 @@ import { Figures, None, ReportTable } from "./table";
 export const metadata: Metadata = { title: "Reports" };
 
 /** Reports (Deliverable 6 §8, Phase 6 Goal 6): Owner and Developer. Every report exports to Excel with the same rows. */
+
+/** What each tab shows, under the page title. */
+const SUBTITLE: Record<ReportQuery["report"], string> = {
+  sales: "Paid orders by Singapore day, week or month. Money in S$.",
+  sections: "What the paid orders bought, by shop section, with delivery fees. Money in S$.",
+  livestock: LIVESTOCK_SCOPE,
+  valuation: "Stock on hand now, valued at cost. Money in S$.",
+  payments: "Each payment HitPay took, for matching HitPay's payouts. Money in S$.",
+};
 
 const href = (q: ReportQuery, path = "/admin/reports") => `${path}?${reportQueryToParams(q)}`;
 const money = (cents: number | null) => (cents === null ? <None /> : formatPrice(cents));
@@ -65,7 +74,9 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   return (
     <div className="mx-auto max-w-[1280px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">Reports</h1>
-      <p className="mt-1 text-fg-2">Paid orders only, by Singapore day. Money in S$. Every report exports to Excel with the same rows and totals.</p>
+      <p className="mt-1 text-fg-2" data-report-subtitle>
+        {SUBTITLE[q.report]}
+      </p>
 
       <nav aria-label="Reports" className="mt-4 -mx-4 overflow-x-auto px-4">
         <ul className="flex min-w-max gap-1 border-b border-line">
@@ -88,7 +99,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
 
       <div className="mt-5 flex flex-wrap items-end gap-3">
         {snapshot ? (
-          <p className="min-w-0 flex-1 basis-60 text-fg-2">Stock on hand now, at cost. Not tied to a date range.</p>
+          <p className="min-w-0 flex-1 basis-60 text-fg-2">Not tied to a date range.</p>
         ) : (
           <form className="flex min-w-0 flex-1 basis-72 flex-wrap items-end gap-3" aria-label="Date range">
             <input type="hidden" name="report" value={q.report} />
@@ -220,41 +231,63 @@ async function Sections({ actor, q }: { actor: Actor; q: ReportQuery }) {
 
 async function Livestock({ actor, q }: { actor: Actor; q: ReportQuery }) {
   const r = ok(await livestockReport(actor, q));
+  const t = r.total;
+  const figureCells = (f: typeof t) => [f.listed, f.soldOnline, f.soldInStore, days(f.averageDaysToSell), f.losses, money(f.soldValueCents)];
   return (
     <>
       <p className="mt-1 text-fg-2">
-        Corals only. Listed means first published in the range. Days to sell run from first published to sold. Losses are corals marked lost in the range and
-        still lost.
+        Listed means first published in the range. Days to sell run from first published to sold. Losses are marked lost in the range and still lost.
       </p>
       <Figures
         items={[
-          { label: "Corals listed", value: r.listed },
-          { label: "Corals sold", value: r.sold, note: `${r.soldOnline} online, ${r.soldInStore} in store` },
-          { label: "Average days to sell", value: days(r.averageDaysToSell) },
-          { label: "Losses", value: r.losses },
+          { label: "Listed", value: t.listed },
+          { label: "Sold", value: t.sold, note: `${t.soldOnline} online, ${t.soldInStore} in store` },
+          { label: "Average days to sell", value: days(t.averageDaysToSell) },
+          { label: "Losses", value: t.losses },
         ]}
       />
-      <h3 className="mt-6 font-semibold">Corals sold</h3>
-      {r.corals.length === 0 ? (
-        <p className="mt-2 text-fg-2">No corals sold in this range.</p>
+      <h3 className="mt-6 font-semibold">By section</h3>
+      {r.sections.length === 0 ? (
+        <p className="mt-2 text-fg-2">No unique livestock yet.</p>
       ) : (
         <ReportTable
-          caption="Corals sold"
+          caption="Unique livestock by section"
           columns={[
-            { label: "Coral ID" },
+            { label: "Section" },
+            { label: "Listed", numeric: true },
+            { label: "Sold online", numeric: true },
+            { label: "Sold in store", numeric: true },
+            { label: "Average days to sell", numeric: true },
+            { label: "Losses", numeric: true },
+            { label: "Sold value", numeric: true },
+          ]}
+          rows={r.sections.map((x) => ({ key: x.key, id: `section-${x.key}`, cells: [x.label, ...figureCells(x)] }))}
+          foot={["Total", ...figureCells(t)]}
+        />
+      )}
+      <h3 className="mt-6 font-semibold">Sold</h3>
+      {r.items.length === 0 ? (
+        <p className="mt-2 text-fg-2">No unique livestock sold in this range.</p>
+      ) : (
+        <ReportTable
+          caption="Unique livestock sold"
+          columns={[
+            { label: "ID" },
+            { label: "Section" },
             { label: "Species" },
             { label: "Channel" },
             { label: "Sold" },
             { label: "Price", numeric: true },
             { label: "Days to sell", numeric: true },
           ]}
-          rows={r.corals.map((c) => ({
+          rows={r.items.map((c) => ({
             key: c.code,
             id: c.code,
             cells: [
               <Link key="code" href={`/admin/livestock/${c.code}`} className="inline-flex min-h-11 items-center font-mono hover:underline md:min-h-0">
                 {c.code}
               </Link>,
+              c.section,
               c.species,
               CHANNEL_LABEL[c.channel],
               placedAtLong(c.soldAt),
@@ -262,7 +295,7 @@ async function Livestock({ actor, q }: { actor: Actor; q: ReportQuery }) {
               days(c.daysToSell),
             ],
           }))}
-          foot={[`Total (${r.sold} coral${r.sold === 1 ? "" : "s"})`, null, null, null, money(r.soldValueCents), days(r.averageDaysToSell)]}
+          foot={[`Total (${t.sold} sold)`, null, null, null, null, money(t.soldValueCents), days(t.averageDaysToSell)]}
         />
       )}
       <Capped show={r.capped} />
@@ -274,7 +307,7 @@ async function Valuation({ actor }: { actor: Actor }) {
   const r = ok(await inventoryValuation(actor));
   return (
     <>
-      <p className="mt-1 text-fg-2">Active sizes with a cost price, valued at on hand × cost. Corals aren&apos;t included.</p>
+      <p className="mt-1 text-fg-2">Active sizes with a cost price, valued at on hand × cost. Unique livestock (with its own ID) isn&apos;t included.</p>
       <Figures
         items={[
           { label: "Value at cost", value: formatPrice(r.totalCents) },
@@ -321,6 +354,7 @@ async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
         Each payment HitPay took for the paid orders of the range, for matching against HitPay&apos;s payouts. Fees come from HitPay&apos;s own record of the
         payment, where it gives one.
       </p>
+      <p className="mt-1 text-fg-2">{SECOND_PAYMENT_NOTE}</p>
       {r.rows.length === 0 ? (
         <p className="mt-4 text-fg-2">No paid orders in this range.</p>
       ) : (
@@ -362,7 +396,14 @@ async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
             null,
             null,
             null,
-            formatPrice(t.feeCents),
+            <>
+              {formatPrice(t.feeCents)}
+              {t.feesKnown < t.payments && (
+                <span className="block text-[12px] font-normal whitespace-normal text-fg-2">
+                  (fees known for {t.feesKnown} of {t.payments} payments)
+                </span>
+              )}
+            </>,
             formatPrice(t.refundedCents),
             null,
           ]}

@@ -1,4 +1,5 @@
 import "server-only";
+import { formatPrice } from "@/lib/money";
 import { writeWorkbook, type Sheet, type SheetColumn, type SheetValue } from "@/lib/xlsx";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
@@ -23,6 +24,11 @@ export const cappedNote = (snapshot = false, limit = ROW_LIMIT) =>
   snapshot
     ? `Only the ${limit.toLocaleString("en-SG")} highest-value sizes are listed. The totals count every size.`
     : `Only the first ${limit.toLocaleString("en-SG")} rows are listed. The totals cover the whole range; narrow it to see the rest.`;
+export const LIVESTOCK_SCOPE = "Unique livestock: corals, fish and invertebrates with their own ID.";
+export const SECOND_PAYMENT_NOTE = "A second payment for the same order is listed with that order, even if it was paid on a later day.";
+/** "S$2.07", or "S$2.07 (fees known for 4 of 7 payments)" when HitPay's records don't give every fee. */
+export const feeTotalText = (t: { feeCents: number; feesKnown: number; payments: number }) =>
+  formatPrice(t.feeCents) + (t.feesKnown < t.payments ? ` (fees known for ${t.feesKnown} of ${t.payments} payments)` : "");
 export const noCostNote = (n: number) => `${n} size${n === 1 ? " has" : "s have"} no cost price and ${n === 1 ? "isn't" : "aren't"} counted.`;
 
 const sgTime = (d: Date) =>
@@ -91,26 +97,50 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
     case "livestock": {
       const r = unwrap(await livestockReport(actor, q));
       capped(r.capped);
+      about.push(["Counts", `${LIVESTOCK_SCOPE} Listed means first published in the range.`]);
+      const figureRow = (label: string, f: (typeof r)["total"]): Row => ({
+        section: label,
+        listed: f.listed,
+        online: f.soldOnline,
+        inStore: f.soldInStore,
+        days: f.averageDaysToSell,
+        losses: f.losses,
+        value: f.soldValueCents,
+      });
       return {
-        rows: r.corals.length,
+        rows: r.items.length,
         about,
         sheets: [
           {
             name: "Livestock",
             columns: [col("Measure", "measure", "text", 24), col("Number", "value", "number", 10)],
             rows: [
-              { measure: "Corals listed", value: r.listed },
-              { measure: "Corals sold", value: r.sold },
-              { measure: "Sold online", value: r.soldOnline },
-              { measure: "Sold in store", value: r.soldInStore },
-              { measure: "Average days to sell", value: r.averageDaysToSell },
-              { measure: "Losses", value: r.losses },
+              { measure: "Listed", value: r.total.listed },
+              { measure: "Sold", value: r.total.sold },
+              { measure: "Sold online", value: r.total.soldOnline },
+              { measure: "Sold in store", value: r.total.soldInStore },
+              { measure: "Average days to sell", value: r.total.averageDaysToSell },
+              { measure: "Losses", value: r.total.losses },
             ],
           },
           {
-            name: "Corals sold",
+            name: "By section",
             columns: [
-              col("Coral ID", "code", "text", 14),
+              col("Section", "section", "text", 18),
+              col("Listed", "listed", "int", 9),
+              col("Sold online", "online", "int", 12),
+              col("Sold in store", "inStore", "int", 13),
+              col("Average days to sell", "days", "decimal", 20),
+              col("Losses", "losses", "int", 9),
+              col("Sold value", "value", "money", 13),
+            ],
+            rows: [...r.sections.map((x) => figureRow(x.label, x)), figureRow("Total", r.total)],
+          },
+          {
+            name: "Livestock sold",
+            columns: [
+              col("ID", "code", "text", 14),
+              col("Section", "section", "text", 16),
               col("Species", "species", "text", 30),
               col("Channel", "channel", "text", 10),
               col("Sold", "sold", "datetime", 18),
@@ -118,15 +148,16 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
               col("Days to sell", "days", "decimal", 13),
             ],
             rows: [
-              ...r.corals.map((c) => ({
+              ...r.items.map((c) => ({
                 code: c.code,
+                section: c.section,
                 species: c.species,
                 channel: CHANNEL_LABEL[c.channel],
                 sold: c.soldAt,
                 price: c.priceCents,
                 days: c.daysToSell,
               })),
-              { code: "Total", species: null, channel: null, sold: null, price: r.soldValueCents, days: r.averageDaysToSell },
+              { code: "Total", section: null, species: null, channel: null, sold: null, price: r.total.soldValueCents, days: r.total.averageDaysToSell },
             ],
           },
         ],
@@ -135,7 +166,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
     case "valuation": {
       const r = unwrap(await inventoryValuation(actor));
       capped(r.capped);
-      about.push(["Counts", "Active sizes with a cost price, on hand × cost, as of the export. Corals aren't included."]);
+      about.push(["Counts", "Active sizes with a cost price, on hand × cost, as of the export. Unique livestock (with its own ID) isn't included."]);
       about.push(["Not counted", noCostNote(r.noCost)]);
       return {
         rows: r.rows.length,
@@ -163,6 +194,8 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
       const r = unwrap(await paymentsReconciliation(actor, q));
       capped(r.capped);
       about.push(["Counts", "Each payment that took money, for the paid orders of the range. Fees are HitPay's, where its record gives one."]);
+      about.push(["Second payments", SECOND_PAYMENT_NOTE]);
+      about.push(["Fee total", feeTotalText(r.total)]);
       return {
         rows: r.rows.length,
         about,
