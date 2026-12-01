@@ -163,7 +163,15 @@ export default async function SettingsPage() {
         <Facts facts={STORE} />
         <h3 className="mt-4 font-semibold">Fulfilment</h3>
         <Facts
-          facts={[...FULFILMENT, { label: "Checkout hold", value: `${env.HOLD_MINUTES} minutes`, setting: true, note: "Set on the server (HOLD_MINUTES)." }]}
+          facts={[
+            ...FULFILMENT,
+            {
+              label: "Checkout hold",
+              value: `${env.HOLD_MINUTES} ${env.HOLD_MINUTES === 1 ? "minute" : "minutes"}`,
+              setting: true,
+              note: "Set on the server (HOLD_MINUTES).",
+            },
+          ]}
         />
         <h3 className="mt-4 font-semibold">Policies</h3>
         <Facts facts={POLICIES} />

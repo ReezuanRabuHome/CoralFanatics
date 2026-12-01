@@ -110,7 +110,8 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
                       <NoPhoto small />
                     )}
                   </div>
-                  <div className="min-w-0 flex-1">
+                  {/* On a phone the name takes the line beside the photo; the price and line total go below it. */}
+                  <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
                     <p className="font-semibold">{i.title}</p>
                     {i.code ? (
                       <p className="t-id text-fg-2">{i.code}</p>
@@ -118,10 +119,10 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
                       <p className="text-[13px] text-fg-2">{[i.size, i.sku].filter(Boolean).join(" · ")}</p>
                     )}
                   </div>
-                  <span className="tabular text-fg-2">
+                  <span className="tabular ml-16 text-fg-2 sm:ml-0">
                     {formatPrice(i.unitCents)} × {i.quantity}
                   </span>
-                  <span className="tabular w-24 text-right font-semibold">{formatPrice(i.lineCents)}</span>
+                  <span className="tabular ml-auto w-24 text-right font-semibold sm:ml-0">{formatPrice(i.lineCents)}</span>
                 </li>
               ))}
             </ul>

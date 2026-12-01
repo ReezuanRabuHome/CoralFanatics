@@ -184,7 +184,7 @@ export default async function AdminOverview() {
         </ul>
       </Card>
 
-      <section aria-label="Today in numbers" className={cn("mt-6 grid grid-cols-2 gap-4", cards ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-3")}>
+      <section aria-label="Today in numbers" className={cn("mt-6 grid grid-cols-2 gap-4", cards ? "md:grid-cols-3 xl:grid-cols-6" : "md:grid-cols-3")}>
         {cards && (
           <>
             <Tile
@@ -253,7 +253,7 @@ export default async function AdminOverview() {
                     <span className="flex-1">
                       <PaymentPill v={o.paymentStatus} />
                     </span>
-                    <span className="text-[13px] text-fg-2">{placedAt(o.placedAt)}</span>
+                    <span className="hidden text-[13px] text-fg-2 sm:inline">{placedAt(o.placedAt)}</span>
                     {o.totalCents !== null && (
                       <span className="tabular" data-revenue="">
                         {formatPrice(o.totalCents)}
