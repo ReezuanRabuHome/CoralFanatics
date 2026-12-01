@@ -48,6 +48,12 @@ export function previousFulfilment(method: FulfilmentMethod, to: FulfilmentStatu
   return i > 0 ? path[i - 1]! : null;
 }
 
+/** The steps that email the customer (unless staff tick "Don't email the customer"); the service's STEP_EMAIL agrees. */
+export const CUSTOMER_EMAIL_STEPS: readonly FulfilmentStatus[] = ["READY_FOR_COLLECTION", "OUT_FOR_DELIVERY"];
+
+/** The words on the Advance button for a step: "Mark ready for collection". */
+export const stepButton = (step: FulfilmentStatus) => `Mark ${FULFILMENT_LABEL[step].toLowerCase()}`;
+
 export const canAdvance = (method: FulfilmentMethod, from: FulfilmentStatus, to: FulfilmentStatus): boolean => nextFulfilment(method, from) === to;
 
 /** Money came in (and may have gone back): such an order is cancelled by the Owner only. */

@@ -34,7 +34,7 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
       <a href="#admin-main" className="sr-only z-[80] rounded bg-surface-2 px-4 py-2 focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
         Skip to content
       </a>
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface-2 lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface-2 lg:flex print:hidden">
         <Link href="/admin" className="flex h-16 items-center gap-3 border-b border-line px-5">
           <Image src="/brand/mark.png" alt="" width={36} height={21} className="h-auto w-9" />
           <span className="leading-tight">
@@ -50,8 +50,8 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
         </div>
       </aside>
 
-      <div className="lg:pl-60">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface/95 px-4 backdrop-blur lg:h-16 lg:px-8">
+      <div className="lg:pl-60 print:pl-0">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface/95 px-4 backdrop-blur lg:h-16 lg:px-8 print:hidden">
           <Image src="/brand/mark.png" alt="Coral Fanatics" width={32} height={19} className="h-auto w-8 lg:hidden" />
           <label className="relative max-w-md flex-1">
             <span className="sr-only">Search (prototype)</span>
@@ -72,7 +72,7 @@ export async function AdminShell({ actor, children }: { actor: Actor; children: 
           )}
           <SignOutButton className="lg:hidden" compact />
         </header>
-        <main id="admin-main" className="px-4 py-6 pb-24 lg:px-8 lg:py-8">
+        <main id="admin-main" className="px-4 py-6 pb-24 lg:px-8 lg:py-8 print:p-0">
           {children}
         </main>
       </div>

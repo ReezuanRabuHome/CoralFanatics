@@ -2,7 +2,7 @@ import "server-only";
 import { writeWorkbook, type SheetColumn, type SheetValue } from "@/lib/xlsx";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
-import { requireCan, run, type Result } from "@/modules/shared/service";
+import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { allows } from "./common";
 import { sgDay } from "@/modules/shared/table-query";
 import { FULFILMENT_LABEL, METHOD_LABEL, PAYMENT_LABEL } from "./fulfilment";
@@ -36,16 +36,28 @@ const ORDER_COLUMNS: SheetColumn[] = [
   { header: "Needs review", key: "review", type: "text", width: 40 },
 ];
 
+/** The most rows one export holds. A bigger result is refused with a message asking to narrow the filters. */
+export const EXPORT_LIMIT = 5000;
+export const exportTooBig = (limit = EXPORT_LIMIT) =>
+  `This export would hold more than ${limit.toLocaleString("en-SG")} orders. Narrow the filters (a date range, say) and try again.`;
+
 const sgTime = (d: Date) =>
   new Intl.DateTimeFormat("en-SG", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Singapore" }).format(
     d,
   );
 
-export function exportOrders(actor: Actor, query: OrderQuery, opts: { now?: Date } = {}): Promise<Result<{ file: Buffer; filename: string; rows: number }>> {
+/** The whole filtered list (every page of it), up to `limit` rows (EXPORT_LIMIT; the tests pass a small one). */
+export function exportOrders(
+  actor: Actor,
+  query: OrderQuery,
+  opts: { now?: Date; limit?: number } = {},
+): Promise<Result<{ file: Buffer; filename: string; rows: number }>> {
   return run(async () => {
     await requireCan(actor, "orders.view", "You don't have permission to see orders.");
-    const listed = await listOrders(actor, query, opts);
+    const limit = opts.limit ?? EXPORT_LIMIT;
+    const listed = await listOrders(actor, query, { now: opts.now, take: limit + 1 });
     if (!listed.ok) throw new Error(listed.error);
+    if (listed.orders.length > limit) refuse(exportTooBig(limit));
     const withContacts = (await allows(actor))("customers.export");
     const columns = [...LEAD_COLUMNS, ...(withContacts ? CONTACT_COLUMNS : []), ...ORDER_COLUMNS];
 

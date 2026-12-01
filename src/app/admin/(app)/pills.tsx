@@ -7,6 +7,7 @@ const payment = {
   FAILED: ["danger", "Failed"],
   EXPIRED: ["neutral", "Expired"],
   REFUNDED: ["neutral", "Refunded"],
+  PARTIALLY_REFUNDED: ["warning", "Partially refunded"],
 } as const;
 
 const fulfilment = {

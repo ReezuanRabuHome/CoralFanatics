@@ -148,6 +148,27 @@
 html:has(body .surface-actinic[data-surface]) {
   background-color: #0a1733;
 }
+/* Printed (the packing slip): white paper and black text, whatever the screen colours. The admin hides its menus
+   with print:hidden. */
+@media print {
+  html:has(body .surface-actinic[data-surface]),
+  body {
+    background-color: #fff;
+  }
+  .surface-actinic {
+    --color-surface: #fff;
+    --color-surface-2: #fff;
+    --color-surface-3: #fff;
+    --color-line: #000;
+    --color-field: #000;
+    --color-fg: #000;
+    --color-fg-2: #000;
+    --color-fg-3: #000;
+    --color-accent: #000;
+    --color-accent-fg: #fff;
+    color-scheme: light;
+  }
+}
 
 @layer base {
   .surface-actinic :focus-visible,

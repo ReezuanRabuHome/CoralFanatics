@@ -197,10 +197,9 @@ async function signIn(page, email, { code } = {}) {
     expect((await ownerPage.locator("[data-revenue]").count()) > 0, "no revenue for owner");
   });
 
+  // The order screens became real in Phase 6 (no marker); they stay in the Deep sea check below.
   const screens = [
     ["/admin", 6],
-    ["/admin/orders", 6],
-    ["/admin/orders/CF-10042", 6],
     ["/admin/customers", 6],
     ["/admin/reports", 6],
     ["/admin/settings", 6],
@@ -219,6 +218,9 @@ async function signIn(page, email, { code } = {}) {
   await check("Admin screens are Deep sea throughout (no leftover white panels)", async () => {
     for (const [path] of [
       ...screens,
+      ["/admin/orders"],
+      ["/admin/orders/CF-10042"],
+      ["/admin/orders/CF-10042/packing-slip"],
       ["/admin/livestock"],
       ["/admin/livestock/CF-SPS-0142"],
       ["/admin/livestock/new"],

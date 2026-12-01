@@ -98,7 +98,7 @@ export function MobileTabs({ items }: { items: NavItem[] }) {
   const tabs = overflow ? items.slice(0, TAB_COUNT) : items;
   const more = overflow ? items.slice(TAB_COUNT) : [];
   return (
-    <nav aria-label="Admin mobile" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface-2 lg:hidden">
+    <nav aria-label="Admin mobile" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface-2 lg:hidden print:hidden">
       {tabs.map((n) => {
         const Icon = ICONS[n.icon];
         return (

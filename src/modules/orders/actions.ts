@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { parseDollars } from "@/lib/money";
 import { requireActor } from "@/modules/auth/session";
 import * as orders from "./service";
 
@@ -29,7 +30,11 @@ export async function cancelOrderAdminAction(input: unknown) {
 
 export async function recordRefundAction(input: unknown) {
   const actor = await requireActor();
-  const r = await orders.recordRefund(actor, input);
+  // The screen sends the amount as typed in S$ ("85" or "85.50"); it becomes integer cents here, on the server.
+  const typed = input && typeof input === "object" && "amount" in input ? (input as { amount: unknown }).amount : undefined;
+  if (typed !== undefined && (typeof typed !== "string" || parseDollars(typed) === null))
+    return { ok: false as const, error: "Enter the amount refunded in dollars, e.g. 85 or 85.50." };
+  const r = await orders.recordRefund(actor, typed === undefined ? input : { ...(input as object), amountCents: parseDollars(typed as string) });
   refresh(input);
   return r;
 }

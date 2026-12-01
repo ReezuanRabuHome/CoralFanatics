@@ -1,13 +1,16 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { Role } from "@/modules/auth/permissions";
 import {
   canAdvance,
   canCancel,
+  CUSTOMER_EMAIL_STEPS,
   FULFILMENT_STATUSES,
   isPaidStatus,
   nextFulfilment,
   PAYMENT_STATUSES,
   previousFulfilment,
+  stepButton,
   type FulfilmentMethod,
   type FulfilmentStatus,
 } from "@/modules/orders/fulfilment";
@@ -107,5 +110,29 @@ describe("canCancel", () => {
 
   test("every payment status is one or the other", () => {
     expect(PAYMENT_STATUSES.filter(isPaidStatus)).toEqual(["PAID", "REFUNDED", "PARTIALLY_REFUNDED"]);
+  });
+});
+
+describe("the Advance button", () => {
+  test("names the step it moves to", () => {
+    expect(["PREPARING", "READY_FOR_COLLECTION", "COLLECTED", "OUT_FOR_DELIVERY", "DELIVERED"].map((s) => stepButton(s as FulfilmentStatus))).toEqual([
+      "Mark preparing",
+      "Mark ready for collection",
+      "Mark collected",
+      "Mark out for delivery",
+      "Mark delivered",
+    ]);
+  });
+
+  test("only Ready for collection and Out for delivery email the customer (the service's STEP_EMAIL)", () => {
+    expect(CUSTOMER_EMAIL_STEPS).toEqual(["READY_FOR_COLLECTION", "OUT_FOR_DELIVERY"]);
+    const service = readFileSync("src/modules/orders/service.ts", "utf8");
+    const keys = [
+      ...(service
+        .split("const STEP_EMAIL")[1]!
+        .split("};")[0]!
+        .matchAll(/^\s+([A-Z_]+):/gm) ?? []),
+    ].map((m) => m[1]);
+    expect(keys).toEqual([...CUSTOMER_EMAIL_STEPS]);
   });
 });

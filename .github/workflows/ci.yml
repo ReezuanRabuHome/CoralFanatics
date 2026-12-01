@@ -72,12 +72,15 @@ jobs:
       - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
       # Checkout: the script starts the fake HitPay and a worker (every 2 seconds) itself, against DATABASE_URL.
       - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs
+      # Orders: the script adds its own paid orders to the test database (no HitPay) and reads the outbox from DATABASE_URL.
+      - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/orders-journeys.cjs
       # Safari's engine (the developer and shop use iPad and iPhone).
       - run: npx playwright install --with-deps webkit
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs
+      - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/orders-journeys.cjs
       - name: Keep the server log and failure screenshots when something fails
         if: failure()
         uses: actions/upload-artifact@v4

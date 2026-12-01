@@ -143,6 +143,7 @@ async function refundTx(tx: Tx, actor: Actor, o: LockedOrder, r: { amountCents: 
 
 // ── Advance ──
 
+/** Keep in step with CUSTOMER_EMAIL_STEPS (fulfilment.ts), which the Advance dialog reads. */
 const STEP_EMAIL: Partial<Record<FulfilmentStatus, string>> = {
   READY_FOR_COLLECTION: READY_FOR_COLLECTION_TEMPLATE,
   OUT_FOR_DELIVERY: OUT_FOR_DELIVERY_TEMPLATE,

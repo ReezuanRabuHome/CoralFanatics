@@ -1,166 +1,252 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { PrototypeMarker } from "@/components/admin/PrototypeMarker";
 import { notFound } from "next/navigation";
-import { ChevronLeft, MessageCircle, Printer } from "lucide-react";
-import { getProduct, getSpecimen, sampleOrders } from "@/data/sample";
+import { ChevronLeft, MessageCircle, Phone, Printer } from "lucide-react";
+import { mediaUrl, NoPhoto } from "@/components/admin/CoralCard";
+import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatPrice } from "@/lib/money";
-import { PhotoPlaceholder } from "@/components/PhotoPlaceholder";
-import { FulfilmentPill, PaymentPill } from "../../pills";
-import { fulfilment } from "@/config/placeholders";
 import { requirePermission } from "@/modules/auth/session";
+import { METHOD_LABEL } from "@/modules/orders/fulfilment";
+import { getOrder } from "@/modules/orders/read";
+import { FulfilmentPill, PaymentPill } from "../../pills";
+import { addressLines, placedAt, placedAtLong, scheduledText } from "../format";
+import { NoteForm, OrderActions } from "./OrderActions";
+import { Timeline } from "./Timeline";
 
-export default async function OrderDetail({ params }: { params: Promise<{ number: string }> }) {
-  await requirePermission("orders.view");
-  const { number } = await params;
-  const order = sampleOrders.find((o) => o.number === number);
-  if (!order) notFound();
+export async function generateMetadata({ params }: { params: Promise<{ number: string }> }): Promise<Metadata> {
+  return { title: (await params).number.toUpperCase() };
+}
 
-  // Sample line items for the detail layout
-  const coral = getSpecimen("CF-SPS-0142")!;
-  const salt = getProduct("reef-salt-mix")!;
-  const lines = [
-    { title: coral.species, sub: coral.code, unit: coral.priceCents, qty: 1, livestock: true },
-    { title: salt.name, sub: salt.variants[0]!.name, unit: salt.variants[0]!.priceCents, qty: 1, livestock: false },
-  ];
-  const subtotal = lines.reduce((n, l) => n + l.unit * l.qty, 0);
-  const delivery = fulfilment.deliveryFeeCents;
+/** Singapore numbers for WhatsApp: digits only, with 65 in front of an 8-digit local number. */
+const whatsapp = (phone: string) => {
+  const digits = phone.replace(/\D/g, "");
+  return digits.length === 8 ? `65${digits}` : digits;
+};
 
-  const timeline: [string, string, string][] = [
-    ["14:22", "Checkout created · 1 specimen + 1 item reserved", "System"],
-    ["14:24", "Payment confirmed via HitPay webhook (PayNow)", "Webhook"],
-    ["14:24", "Stock committed · CF-SPS-0142 marked sold", "System"],
-    ["14:24", "Confirmation email sent to customer", "System"],
-    ["15:10", "Fulfilment → Preparing", "Staff (sample)"],
-  ];
+export default async function OrderPage({ params }: { params: Promise<{ number: string }> }) {
+  const actor = await requirePermission("orders.view");
+  const r = await getOrder(actor, (await params).number);
+  if (!r.ok) notFound();
+  const o = r.order;
+  const card = o.payments.find((p) => p.status === "COMPLETED" || p.status === "REFUNDED");
 
   return (
     <div className="mx-auto max-w-[1200px]">
-      <PrototypeMarker phase={6} />
-      <Link href="/admin/orders" className="inline-flex items-center gap-1 text-fg-2 hover:text-fg">
-        <ChevronLeft className="size-4" />
+      <Link href="/admin/orders" className="-my-2 inline-flex min-h-11 items-center gap-1 text-fg-2 hover:text-fg">
+        <ChevronLeft className="size-4" aria-hidden />
         Orders
       </Link>
-      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+      <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="tabular font-heading text-[30px] leading-tight font-medium">#{order.number}</h1>
+          <h1 className="tabular font-heading text-[30px] leading-tight font-medium">{o.number}</h1>
           <p className="mt-1 text-fg-2">
-            {order.date} · {order.method}
+            Placed {placedAtLong(o.placedAt)} · {METHOD_LABEL[o.method]}
           </p>
         </div>
-        <div className="flex gap-2">
-          <button className="inline-flex h-9 items-center gap-2 rounded-[6px] border border-line bg-surface-2 px-3 font-semibold hover:bg-surface-3/50">
-            <Printer className="size-4" />
-            Packing slip
-          </button>
-          <button className="inline-flex h-9 items-center rounded-[6px] bg-accent px-3 font-semibold text-accent-fg hover:bg-[color-mix(in_oklab,var(--color-accent)_88%,var(--color-fg))]">
-            Mark out for delivery
-          </button>
-        </div>
+        <Link
+          href={`/admin/orders/${o.number}/packing-slip`}
+          className="inline-flex h-11 items-center gap-2 rounded-[6px] border border-field px-4 font-semibold text-fg hover:border-glow"
+        >
+          <Printer className="size-4" aria-hidden />
+          Print packing slip
+        </Link>
       </div>
 
       <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3 rounded-[10px] border border-line bg-surface-2 px-5 py-4">
         <div>
           <p className="text-xs text-fg-2">Payment</p>
-          <div className="mt-1 flex items-center gap-2">
-            <PaymentPill v={order.payment} />
-            <span className="text-xs text-fg-2">Set by HitPay only</span>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span data-testid="payment-status">
+              <PaymentPill v={o.paymentStatus} />
+            </span>
+            <span className="text-xs text-fg-2">
+              Set by HitPay{card?.method ? ` · ${card.method.replace(/_/g, " ")}` : ""}
+              {card?.reference ? ` · ref ${card.reference}` : ""}
+            </span>
           </div>
         </div>
         <div>
           <p className="text-xs text-fg-2">Fulfilment</p>
-          <div className="mt-1">
-            <FulfilmentPill v={order.fulfilment} />
+          <div className="mt-1" data-testid="fulfilment-status">
+            <FulfilmentPill v={o.fulfilmentStatus} />
           </div>
         </div>
         <div>
-          <p className="text-xs text-fg-2">Scheduled</p>
-          <p className="mt-1 font-semibold">{order.scheduled} · PM [window TBC]</p>
+          <p className="text-xs text-fg-2">{o.method === "COLLECTION" ? "Collection" : "Delivery"}</p>
+          <p className="mt-1 font-semibold">{scheduledText(o.scheduledDate, o.scheduledWindow)}</p>
         </div>
       </div>
 
+      <OrderActions
+        order={{
+          number: o.number,
+          status: o.status,
+          paymentStatus: o.paymentStatus,
+          fulfilmentStatus: o.fulfilmentStatus,
+          method: o.method,
+          nextStep: o.nextStep,
+          needsReview: o.needsReview,
+          reviewReason: o.reviewReason,
+          refundableCents: o.refundableCents,
+          items: o.items.map((i) => ({ title: i.title, code: i.code, size: i.size, variantId: i.variantId, quantity: i.quantity })),
+          can: { advance: o.can.advance, cancel: o.can.cancel, refund: o.can.refund, resolveReview: o.can.resolveReview },
+        }}
+      />
+
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <section className="rounded-[10px] border border-line bg-surface-2">
-            <h2 className="border-b border-line px-5 py-3 font-semibold">Items</h2>
+        <div className="min-w-0 space-y-6 lg:col-span-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Items</CardTitle>
+            </CardHeader>
             <ul className="divide-y divide-line">
-              {lines.map((l) => (
-                <li key={l.sub} className="flex items-center gap-4 px-5 py-3">
-                  <div className="w-12 shrink-0">
-                    <PhotoPlaceholder label={l.title} tone={l.livestock ? "specimen" : "dark"} compact rounded={false} />
+              {o.items.map((i, n) => (
+                <li key={n} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3">
+                  <div className="size-12 shrink-0 overflow-hidden rounded-[6px] bg-[#06090b]">
+                    {i.imageKey ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- admin-only photo from our own media route
+                      <img src={mediaUrl(i.imageKey)} alt="" className="size-full object-cover" loading="lazy" />
+                    ) : (
+                      <NoPhoto small />
+                    )}
                   </div>
-                  <div className="flex-1">
-                    <p className="font-semibold">
-                      {l.livestock && (
-                        <span className="mr-1 text-gold-text" title="Livestock">
-                          ◆
-                        </span>
-                      )}
-                      {l.title}
-                    </p>
-                    <p className={l.livestock ? "t-id text-fg-2" : "text-[13px] text-fg-2"}>{l.sub}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{i.title}</p>
+                    {i.code ? (
+                      <p className="t-id text-fg-2">{i.code}</p>
+                    ) : (
+                      <p className="text-[13px] text-fg-2">{[i.size, i.sku].filter(Boolean).join(" · ")}</p>
+                    )}
                   </div>
                   <span className="tabular text-fg-2">
-                    {formatPrice(l.unit)} × {l.qty}
+                    {formatPrice(i.unitCents)} × {i.quantity}
                   </span>
-                  <span className="tabular w-24 text-right font-semibold">{formatPrice(l.unit * l.qty)}</span>
+                  <span className="tabular w-24 text-right font-semibold">{formatPrice(i.lineCents)}</span>
                 </li>
               ))}
             </ul>
             <dl className="space-y-1.5 border-t border-line px-5 py-4">
               <div className="flex justify-between">
                 <dt className="text-fg-2">Subtotal</dt>
-                <dd className="tabular">{formatPrice(subtotal)}</dd>
+                <dd className="tabular">{formatPrice(o.subtotalCents)}</dd>
               </div>
-              <div className="flex justify-between">
-                <dt className="text-fg-2">Delivery</dt>
-                <dd className="tabular">{formatPrice(delivery)}</dd>
-              </div>
+              {o.method === "DELIVERY" && (
+                <div className="flex justify-between">
+                  <dt className="text-fg-2">Delivery</dt>
+                  <dd className="tabular">{formatPrice(o.deliveryFeeCents)}</dd>
+                </div>
+              )}
+              {o.discountCents > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-fg-2">Discount</dt>
+                  <dd className="tabular">−{formatPrice(o.discountCents)}</dd>
+                </div>
+              )}
               <div className="flex justify-between pt-1 text-base font-semibold">
                 <dt>Total</dt>
-                <dd className="tabular">{formatPrice(subtotal + delivery)}</dd>
+                <dd className="tabular">{formatPrice(o.totalCents)}</dd>
               </div>
             </dl>
-          </section>
+          </Card>
 
-          <section className="rounded-[10px] border border-line bg-surface-2">
-            <h2 className="border-b border-line px-5 py-3 font-semibold">Timeline</h2>
-            <ol className="space-y-3 px-5 py-4">
-              {timeline.map(([t, e, who]) => (
-                <li key={t + e} className="flex gap-4">
-                  <span className="tabular w-12 shrink-0 text-fg-2">{t}</span>
-                  <span className="flex-1">{e}</span>
-                  <span className="text-xs text-fg-2">{who}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
+          <Card>
+            <CardHeader>
+              <CardTitle>Timeline</CardTitle>
+            </CardHeader>
+            <Timeline entries={o.timeline} />
+          </Card>
         </div>
 
-        <div className="space-y-6">
-          <section className="rounded-[10px] border border-line bg-surface-2 p-5">
-            <h2 className="font-semibold">Customer</h2>
-            <p className="mt-3">{order.customer}</p>
-            <p className="text-fg-2">customer@example.com</p>
-            <p className="text-fg-2">+65 8XXX XXXX</p>
-            <button className="mt-3 inline-flex items-center gap-1.5 font-semibold hover:underline">
-              <MessageCircle className="size-4" />
-              WhatsApp customer
-            </button>
-          </section>
-          <section className="rounded-[10px] border border-line bg-surface-2 p-5">
-            <h2 className="font-semibold">{order.method}</h2>
-            <p className="mt-3 text-fg-2">[Sample address] Blk 123 Sample Street 45, #12-345, Singapore 123456</p>
-            <p className="mt-2">{order.scheduled}, [window TBC]</p>
-          </section>
-          <section className="rounded-[10px] border border-line bg-surface-2 p-5">
-            <h2 className="font-semibold">Internal notes</h2>
-            <p className="mt-3 rounded-[6px] bg-surface-3 p-3 text-[13px]">Customer prefers WhatsApp updates. (sample)</p>
-            <textarea
-              className="mt-3 w-full rounded-[6px] border border-field bg-surface-2 p-2.5 text-[13px] text-fg placeholder:text-fg-3 focus:border-focus focus:outline-none"
-              rows={2}
-              placeholder="Add a note (staff only)"
-            />
-          </section>
+        <div className="min-w-0 space-y-6">
+          <Card className="p-5">
+            <CardTitle>Customer</CardTitle>
+            <p className="mt-3">{o.customer.name}</p>
+            {o.customer.email && <p className="break-all text-fg-2">{o.customer.email}</p>}
+            {o.customer.phone && (
+              <div className="mt-2 flex flex-wrap gap-x-4">
+                <a href={`tel:${o.customer.phone.replace(/\s/g, "")}`} className="inline-flex min-h-11 items-center gap-1.5 hover:underline">
+                  <Phone className="size-4" aria-hidden />
+                  {o.customer.phone}
+                </a>
+                <a
+                  href={`https://wa.me/${whatsapp(o.customer.phone)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-1.5 font-semibold hover:underline"
+                >
+                  <MessageCircle className="size-4" aria-hidden />
+                  WhatsApp
+                </a>
+              </div>
+            )}
+            {o.customer.anonymised && <p className="mt-2 text-[13px] text-fg-2">This customer&apos;s personal data was removed.</p>}
+          </Card>
+
+          <Card className="p-5">
+            <CardTitle>{o.method === "COLLECTION" ? "Collection" : "Delivery"}</CardTitle>
+            <p className="mt-3">{scheduledText(o.scheduledDate, o.scheduledWindow)}</p>
+            {o.delivery && (
+              <address className="mt-2 text-fg-2 not-italic">
+                {addressLines(o.delivery).map((l) => (
+                  <span key={l} className="block">
+                    {l}
+                  </span>
+                ))}
+              </address>
+            )}
+            {o.addressHidden && <p className="mt-2 text-[13px] text-fg-2">The delivery address is shown to the Owner and the Developer only.</p>}
+            {o.customerNote && (
+              <p className="mt-3 rounded-[6px] bg-surface-3 p-3 text-[13px]">
+                <span className="font-semibold">Customer note:</span> {o.customerNote}
+              </p>
+            )}
+          </Card>
+
+          <Card className="p-5">
+            <CardTitle>Payment</CardTitle>
+            <dl className="mt-3 space-y-1.5">
+              <div className="flex justify-between gap-3">
+                <dt className="text-fg-2">Paid</dt>
+                <dd className="tabular">{formatPrice(o.paidCents)}</dd>
+              </div>
+              {o.refundedCents > 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-fg-2">Refunded</dt>
+                  <dd className="tabular">{formatPrice(o.refundedCents)}</dd>
+                </div>
+              )}
+            </dl>
+            {o.payments.length > 0 && (
+              <ul className="mt-3 space-y-1 text-[13px] text-fg-2">
+                {o.payments.map((p) => (
+                  <li key={p.requestId} className="break-words">
+                    {formatPrice(p.amountCents)} · {p.status.toLowerCase()}
+                    {p.paidAt ? ` ${placedAt(p.paidAt)}` : ""}
+                    {p.reference ? ` · ref ${p.reference}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card className="p-5">
+            <CardTitle>Internal notes</CardTitle>
+            {o.notes.length === 0 ? (
+              <p className="mt-3 text-fg-2">No notes yet.</p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {o.notes.map((n) => (
+                  <li key={n.id} className="rounded-[6px] bg-surface-3 p-3 text-[13px]">
+                    <p className="whitespace-pre-wrap">{n.body}</p>
+                    <p className="mt-1 text-fg-2">
+                      {n.by} · {placedAt(n.at)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {o.can.addNote && <NoteForm number={o.number} />}
+          </Card>
         </div>
       </div>
     </div>

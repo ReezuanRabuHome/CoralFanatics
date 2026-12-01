@@ -778,6 +778,43 @@ describe("the list", () => {
     }
   });
 
+  test("the list pages its rows; the export holds every page, up to its limit", async () => {
+    const made = [];
+    for (let i = 0; i < 5; i++) made.push(await bare({ createdAt: new Date(Date.UTC(2026, 10, 20 + i)) }));
+    const newestFirst = [...made].reverse();
+    const page = async (skip: number, take: number) => ok(await listOrders(staff(), { tab: "all" }, { now: NOW, skip, take }));
+    expect((await page(0, 2)).orders.map((o) => o.number)).toEqual(newestFirst.slice(0, 2));
+    expect((await page(2, 2)).orders.map((o) => o.number)).toEqual(newestFirst.slice(2, 4));
+    expect((await page(4, 2)).orders.map((o) => o.number)).toEqual(newestFirst.slice(4));
+    // The counts cover the whole tab, whichever page is shown.
+    expect((await page(2, 2)).counts.all).toBe(5);
+
+    const all = ok(await exportOrders(owner(), { tab: "all" }, { now: NOW, limit: 5 }));
+    expect(all.rows).toBe(5);
+    expect(await exportOrders(owner(), { tab: "all" }, { now: NOW, limit: 4 })).toEqual({
+      ok: false,
+      error: "This export would hold more than 4 orders. Narrow the filters (a date range, say) and try again.",
+    });
+    // A narrower filter fits again.
+    expect(ok(await exportOrders(owner(), { tab: "all", placed: { from: new Date("2026-11-22T00:00:00+08:00") } }, { now: NOW, limit: 4 })).rows).toBe(3);
+  });
+
+  test("Staff don't see a delivery's address or the email; the Owner does", async () => {
+    const p = await paidOrder([salt(1)], "DELIVERY");
+    const s = ok(await getOrder(staff(), p.number)).order;
+    expect(s.delivery).toBeNull();
+    expect(s.addressHidden).toBe(true);
+    expect(JSON.stringify(s)).not.toContain("Bayfront");
+    const o = ok(await getOrder(owner(), p.number)).order;
+    expect(o.addressHidden).toBe(false);
+    expect(o.delivery).toMatchObject({ postalCode: "018956", street: "10 Bayfront Avenue" });
+    // The counted line carries its size id, which the cancel dialog's "Keep off the shelf" sends.
+    expect(o.items[0]).toMatchObject({ code: null, variantId: f.salt, quantity: 1 });
+    const c = ok(await getOrder(owner(), (await paidOrder([coral(1)])).number)).order;
+    expect(c.addressHidden).toBe(false);
+    expect(c.items[0]).toMatchObject({ code: f.corals[1]!.code, variantId: null });
+  });
+
   test("getOrder shows the detail and what the viewer may do", async () => {
     const p = await paidOrder([coral(0), salt(2)]);
     ok(await advanceOrder(staff(), { number: p.number, to: "PREPARING", emailCustomer: true }));

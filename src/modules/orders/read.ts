@@ -121,8 +121,14 @@ export type OrderRow = {
 
 export type OrderList = { orders: OrderRow[]; counts: Record<OrderTab, number> };
 
-/** The orders list and the counts of every tab under the same filters (the page and the export read this). */
-export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date } = {}): Promise<Result<OrderList>> {
+/** The most rows the list shows on one page; the page links Previous and Next (`skip`, `take`). */
+export const ORDERS_PAGE_SIZE = 200;
+
+/**
+ * The orders list and the counts of every tab under the same filters (the page and the export read this).
+ * `skip`/`take` page the rows; the counts always cover the whole filtered tab.
+ */
+export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date; skip?: number; take?: number } = {}): Promise<Result<OrderList>> {
   return run(async () => {
     await requireCan(actor, "orders.view", NO_VIEW);
     const may = await allows(actor);
@@ -133,6 +139,8 @@ export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date }
       prisma.order.findMany({
         where: { AND: [tabWhere(query.tab, now), ...filters] },
         orderBy: orderBy(query),
+        ...(opts.skip ? { skip: opts.skip } : {}),
+        ...(opts.take !== undefined ? { take: opts.take } : {}),
         include: { items: { select: { quantity: true, imageKey: true, specimenCode: true, productName: true } } },
       }),
       ...ORDER_TABS.map((t) => prisma.order.count({ where: { AND: [tabWhere(t, now), ...filters] } })),
@@ -182,6 +190,8 @@ export function getOrder(actor: Actor, number: string) {
   return run(async () => {
     await requireCan(actor, "orders.view", NO_VIEW);
     const may = await allows(actor);
+    // Staff see the customer's name and phone only; the email and the delivery address need customers.viewFull.
+    const viewFull = may("customers.viewFull");
     const parsed = orderNumber.safeParse(number);
     if (!parsed.success) refuse(NOT_FOUND);
     const o =
@@ -227,12 +237,14 @@ export function getOrder(actor: Actor, number: string) {
         customer: {
           id: o.customer.id,
           name: o.contactName,
-          email: may("customers.viewFull") ? o.contactEmail : null,
+          email: viewFull ? o.contactEmail : null,
           phone: o.contactPhone,
           anonymised: !!o.customer.anonymisedAt,
         },
+        /** True when this is a delivery whose address the viewer may not see (Staff). */
+        addressHidden: o.fulfilmentMethod === "DELIVERY" && !viewFull,
         delivery:
-          o.fulfilmentMethod === "DELIVERY"
+          o.fulfilmentMethod === "DELIVERY" && viewFull
             ? {
                 recipient: o.deliveryRecipient,
                 phone: o.deliveryPhone,
@@ -244,6 +256,8 @@ export function getOrder(actor: Actor, number: string) {
               }
             : null,
         items: items.map((i) => ({
+          /** The size (variant) id of a counted line: what cancelOrder's keepOffShelf takes. Null for a coral. */
+          variantId: i.specimenCode ? null : i.variantId,
           title: i.productName,
           code: i.specimenCode,
           size: i.specimenCode ? null : i.variantName,
