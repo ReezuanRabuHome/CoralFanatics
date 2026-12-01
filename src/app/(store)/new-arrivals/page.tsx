@@ -1,18 +1,21 @@
 import type { Metadata } from "next";
 import { SpecimenCard, ProductCard } from "@/components/store/cards";
-import { products, specimens } from "@/data/sample";
+import { newCorals } from "@/modules/storefront/corals";
+import { newLivestock } from "@/modules/storefront/products";
 import { WordsIn } from "@/components/motion/Text";
 
 export const metadata: Metadata = { title: "New arrivals" };
 
-export default function NewArrivalsPage() {
-  const available = specimens.filter((s) => s.status === "AVAILABLE" || s.status === "RESERVED");
+export const dynamic = "force-dynamic";
+
+export default async function NewArrivalsPage() {
+  // Corals on sale or held in a checkout, newest first; sold ones are left out.
+  const [available, livestock] = await Promise.all([newCorals(), newLivestock(4)]);
   const groups = [
     { title: "Today", items: available.filter((s) => s.listedDaysAgo === 0) },
     { title: "This week", items: available.filter((s) => s.listedDaysAgo > 0 && s.listedDaysAgo <= 6) },
     { title: "Earlier", items: available.filter((s) => s.listedDaysAgo > 6) },
   ].filter((g) => g.items.length);
-  const livestock = products.filter((p) => p.isLivestock).slice(0, 4);
 
   return (
     <div className="bg-surface">
@@ -39,16 +42,18 @@ export default function NewArrivalsPage() {
             </ul>
           </section>
         ))}
-        <section>
-          <h2 className="t-h3 mb-6 md:text-[24px]">Fish and invertebrates</h2>
-          <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-            {livestock.map((p) => (
-              <li key={p.slug}>
-                <ProductCard p={p} className="h-full" />
-              </li>
-            ))}
-          </ul>
-        </section>
+        {livestock.length > 0 && (
+          <section>
+            <h2 className="t-h3 mb-6 md:text-[24px]">Fish and invertebrates</h2>
+            <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+              {livestock.map((p) => (
+                <li key={p.slug}>
+                  <ProductCard p={p} className="h-full" />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </div>
   );

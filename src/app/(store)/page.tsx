@@ -1,64 +1,85 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { Photo } from "@/components/Photo";
 import { LightsOnHero } from "@/components/home/LightsOnHero";
 import { CurrentRail } from "@/components/home/CurrentRail";
 import { DepthDive, type DepthStop } from "@/components/home/DepthDive";
-import { getProduct, getSpecimen, productHref, products, specimens, type CoralType } from "@/data/sample";
+import { MediaPhoto } from "@/components/MediaPhoto";
+import { listCoralTypes, newCorals } from "@/modules/storefront/corals";
+import { featuredProduct, listProducts } from "@/modules/storefront/products";
+import { loadCategoryTree } from "@/modules/storefront/visibility";
+import { fromPrice, productHref } from "@/modules/storefront/map";
 import { formatPriceShort } from "@/lib/money";
 import { store } from "@/config/placeholders";
 
-const available = (t: CoralType) => specimens.filter((s) => s.type === t && s.status === "AVAILABLE").length;
+export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  // Homepage only features pieces with real photographs.
-  const featured = specimens.filter((s) => s.status === "AVAILABLE" && s.photo).sort((a, b) => a.listedDaysAgo - b.listedDaysAgo);
-  const heroPiece = getSpecimen("CF-SPS-0146") ?? featured[0]!;
-  const skimmer = getProduct("nyos-quantum-protein-skimmer");
-  const fish = products.filter((p) => p.section === "fish").length;
+/** The photo and line for each coral page's stop in the depth dive: decorative, so they stay static files. */
+const depthCopy: Record<string, { line: string; photo: string }> = {
+  sps: {
+    line: "Acropora and Montipora want bright light and strong flow, so they sit near the top of the tank.",
+    photo: "/photos/acropora-green-yellow-polyps.jpg",
+  },
+  lps: { line: "Hammers and chalices do well mid-tank, with moderate light and gentle flow.", photo: "/photos/hammer-green.jpg" },
+  "soft-corals": { line: "Mushrooms like Ricordea and Rhodactis are happy low down, in the shade.", photo: "/photos/ricordea-yuma-orange.jpg" },
+};
+
+export default async function HomePage() {
+  // Homepage only features pieces with real photographs: the newest on sale, newest first.
+  const [rail, coralTypes, fish, featured, tree] = await Promise.all([
+    newCorals({ availableOnly: true, withPhoto: true, take: 12 }),
+    listCoralTypes(),
+    listProducts("fish"),
+    featuredProduct(),
+    loadCategoryTree(),
+  ]);
+  const heroPiece = rail[0] ?? null;
 
   // Ordered by the light each group needs, from the bright top of the tank down.
+  const coralStops: DepthStop[] = coralTypes.flatMap((t) => {
+    const copy = depthCopy[t.slug];
+    if (!copy) return [];
+    return [
+      {
+        title: t.title,
+        line: copy.line,
+        href: `/corals/${t.slug}`,
+        photo: copy.photo,
+        count: t.available,
+        cta: t.code === "SFT" ? `Shop ${t.available} soft corals` : `Shop ${t.available} ${t.label} pieces`,
+      },
+    ];
+  });
   const stops: DepthStop[] = [
-    {
-      title: "SPS corals",
-      line: "Acropora and Montipora want bright light and strong flow, so they sit near the top of the tank.",
-      href: "/corals/sps",
-      photo: "/photos/acropora-green-yellow-polyps.jpg",
-      count: available("sps"),
-      cta: `Shop ${available("sps")} SPS pieces`,
-    },
-    {
-      title: "LPS corals",
-      line: "Hammers and chalices do well mid-tank, with moderate light and gentle flow.",
-      href: "/corals/lps",
-      photo: "/photos/hammer-green.jpg",
-      count: available("lps"),
-      cta: `Shop ${available("lps")} LPS pieces`,
-    },
-    {
-      title: "Mushrooms",
-      line: "Ricordea and Rhodactis are happy low down, in the shade.",
-      href: "/corals/mushrooms",
-      photo: "/photos/ricordea-yuma-orange.jpg",
-      count: available("mushrooms"),
-      cta: `Shop ${available("mushrooms")} mushrooms`,
-    },
+    ...coralStops,
     {
       title: "Marine life",
       line: "Tangs, gobies and clownfish, plus hermit crabs, shrimp and snails for the clean-up crew.",
       href: "/marine-life/fish",
       photo: "/photos/blue-tangs.jpg",
-      count: fish,
+      count: fish.length,
       cta: "Shop marine fish",
       extra: { label: "Shop invertebrates", href: "/marine-life/invertebrates" },
     },
   ];
 
+  // The equipment links follow the shop's own categories, in the admin's order, plus Additives.
+  const equipmentRoot = tree.sectionRoot("equipment");
+  const equipmentLinks: [string, string][] = [
+    ...tree
+      .subtree(equipmentRoot?.id ?? "")
+      .map((id) => tree.get(id)!)
+      .filter((c) => c.parentId === equipmentRoot?.id && !tree.hidden(c.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+      .map((c): [string, string] => [c.name, `/equipment?sub=${encodeURIComponent(c.name).replace(/%20/g, "+")}`]),
+    ["Additives", "/additives"],
+  ];
+  const skimmer = featured;
+
   return (
     <>
       <LightsOnHero piece={heroPiece} />
 
-      <CurrentRail items={featured} />
+      {rail.length > 0 && <CurrentRail items={rail} />}
 
       <DepthDive stops={stops} />
 
@@ -70,16 +91,10 @@ export default function HomePage() {
             <h2 className="t-section mt-3">Everything else your reef needs</h2>
             <p className="t-sub mt-4 max-w-[34ch] text-fg-2">Skimmers, lighting, pumps, salt, testing and additives.</p>
             <ul className="mt-10 border-t border-line">
-              {[
-                ["Filtration", "/equipment?sub=Filtration"],
-                ["Lighting", "/equipment?sub=Lighting"],
-                ["Pumps", "/equipment?sub=Pumps"],
-                ["Salt & Testing", "/equipment?sub=Salt+%26+Testing"],
-                ["Additives", "/additives"],
-              ].map(([label, href]) => (
+              {equipmentLinks.map(([label, href]) => (
                 <li key={label} className="border-b border-line">
                   <Link
-                    href={href!}
+                    href={href}
                     className="group flex items-center justify-between py-4 text-[19px] font-medium transition-[padding] duration-300 hover:pl-2"
                   >
                     {label}
@@ -95,16 +110,17 @@ export default function HomePage() {
               <p className="mt-8 text-[15px] text-fg-2">
                 Featured:{" "}
                 <Link href={productHref(skimmer)} className="link">
-                  {skimmer.brand} {skimmer.name}, {formatPriceShort(skimmer.variants[0]!.priceCents)}
+                  {skimmer.brand ? `${skimmer.brand} ` : ""}
+                  {skimmer.name}, {formatPriceShort(fromPrice(skimmer))}
                 </Link>
               </p>
             )}
           </div>
           {skimmer && (
             <Link href={productHref(skimmer)} className="group block overflow-hidden rounded-[10px] bg-white p-6 lg:order-1">
-              <Photo
-                src={skimmer.photo}
-                alt={`${skimmer.brand} ${skimmer.name}`}
+              <MediaPhoto
+                photo={skimmer.photo}
+                alt={`${skimmer.brand ? skimmer.brand + " " : ""}${skimmer.name}`}
                 tone="white"
                 sizes="(min-width: 1024px) 45vw, 100vw"
                 className="!bg-white"

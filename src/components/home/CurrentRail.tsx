@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { SpecimenCard } from "@/components/store/cards";
-import type { Specimen } from "@/data/sample";
+import type { SpecimenView } from "@/modules/storefront/types";
 import { useInView } from "@/lib/motion";
 
 /**
@@ -15,7 +15,7 @@ import { useInView } from "@/lib/motion";
  * wide screens): hidden from screen readers and not focusable.
  * Under reduced motion it is a plain row you scroll yourself (CSS in globals.css).
  */
-export function CurrentRail({ items }: { items: Specimen[] }) {
+export function CurrentRail({ items }: { items: SpecimenView[] }) {
   const ref = useRef<HTMLElement>(null);
   const firstSet = useRef<HTMLDivElement>(null);
   const inView = useInView(ref);

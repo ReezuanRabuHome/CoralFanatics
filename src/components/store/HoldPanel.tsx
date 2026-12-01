@@ -7,7 +7,7 @@ import type { PhotoRef } from "@/modules/storefront/types";
 import { holdView } from "@/lib/hold";
 import { formatPrice } from "@/lib/money";
 
-export type HoldItem = { title: string; subtitle?: string; code?: string; photo?: PhotoRef | string; qty: number; unitCents: number };
+export type HoldItem = { title: string; subtitle?: string; code?: string; photo?: PhotoRef; qty: number; unitCents: number };
 
 /**
  * Prototype stand-in for the HitPay payment page, with the "Held for you"

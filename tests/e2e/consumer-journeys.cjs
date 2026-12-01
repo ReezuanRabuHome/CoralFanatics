@@ -143,11 +143,36 @@ function expect(cond, msg) {
   watch(d);
 
   await check("Search finds by name and by specimen ID", async () => {
+    // Results come from the server after the box has updated the address, so wait for them.
     await d.goto(BASE + "/search", { waitUntil: "load" });
+    await d.locator("[data-hydrates][data-ready]").waitFor();
     await d.getByPlaceholder(/Search corals/).fill("tang");
-    expect(await d.getByText("Regal Blue Tang").first().isVisible(), "name search failed");
+    await d.getByText("Regal Blue Tang").first().waitFor({ timeout: 8000 });
     await d.getByPlaceholder(/Search corals/).fill("0146");
-    expect(await d.getByText("Lime Acropora").first().isVisible(), "specimen ID search failed");
+    await d.getByText("Lime Acropora").first().waitFor({ timeout: 8000 });
+  });
+
+  await check("Typing in the search box updates the address and results without losing focus", async () => {
+    await d.goto(BASE + "/search", { waitUntil: "load" });
+    await d.locator("[data-hydrates][data-ready]").waitFor();
+    const box = d.getByPlaceholder(/Search corals/);
+    await box.click();
+    const entries = await d.evaluate(() => history.length);
+    await box.pressSequentially("lime acro", { delay: 60 });
+    await d.waitForURL((u) => u.pathname === "/search" && u.searchParams.get("q") === "lime acro", { timeout: 8000 });
+    await d.getByText("Lime Acropora").first().waitFor({ timeout: 8000 });
+    expect(await box.evaluate((el) => el === document.activeElement), "the search box lost focus");
+    // The caret stays at the end, so more typing continues the word.
+    await box.pressSequentially("pora", { delay: 60 });
+    await d.waitForURL((u) => u.searchParams.get("q") === "lime acropora", { timeout: 8000 });
+    expect((await box.inputValue()) === "lime acropora", `box says "${await box.inputValue()}"`);
+    expect((await d.evaluate(() => history.length)) === entries, "typing added history entries");
+    // A word that matches nothing shows the empty message; clearing the box shows the popular searches.
+    await box.fill("zzzzq");
+    await d.getByText(/No results for/).waitFor({ timeout: 8000 });
+    await d.getByRole("button", { name: "Clear search" }).click();
+    await d.getByText("Popular searches").waitFor();
+    await d.waitForURL((u) => u.pathname === "/search" && u.search === "", { timeout: 8000 });
   });
 
   await check("Just landed rail drifts, and pauses on hover (desktop)", async () => {

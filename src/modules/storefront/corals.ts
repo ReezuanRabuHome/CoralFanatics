@@ -28,7 +28,7 @@ async function corals(tree: CategoryTree, where: Prisma.SpecimenWhereInput, take
 const inCategories = (ids: string[]): Prisma.SpecimenWhereInput => ({ product: { categoryId: { in: ids } } });
 
 /** Every category under Corals that isn't hidden: what the coral listings read from. */
-function listedCoralIds(tree: CategoryTree): string[] {
+export function listedCoralIds(tree: CategoryTree): string[] {
   return tree.coralTypes().flatMap((t) => listedCategoryIds(tree, t.id));
 }
 

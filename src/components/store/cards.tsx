@@ -1,10 +1,9 @@
 import Link from "next/link";
 import { MediaPhoto } from "@/components/MediaPhoto";
-import { Photo } from "@/components/Photo";
 import { IdDecode } from "@/components/motion/IdDecode";
 import { fromPrice, productHref, specimenHref, totalStock } from "@/modules/storefront/map";
 import { StorePhoto } from "@/components/store/StorePhoto";
-import type { PhotoRef, ProductView, SpecimenView } from "@/modules/storefront/types";
+import type { ProductView, SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
 
 /**
@@ -29,13 +28,8 @@ function NewLabel() {
 
 const titleClass = "font-heading text-[19px] leading-tight font-medium tracking-[-0.01em]";
 
-/**
- * What a coral card needs. The database view fits; so does the sample coral the home page, search and new
- * arrivals still read until they move to the database (its photo is a file path, not a photo reference).
- */
-export type CardSpecimen = Pick<SpecimenView, "code" | "speciesSlug" | "species" | "type" | "priceCents" | "status" | "listedDaysAgo"> & {
-  photo?: PhotoRef | string;
-};
+/** What a coral card needs from the shop's view of a coral. */
+export type CardSpecimen = Pick<SpecimenView, "code" | "speciesSlug" | "species" | "type" | "priceCents" | "status" | "listedDaysAgo" | "photo">;
 
 export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen; className?: string; tabIndex?: number }) {
   const sold = s.status === "SOLD";
@@ -45,21 +39,12 @@ export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen;
       <span aria-hidden className="fluoro-glow" />
       <div className="fluoro-body">
         <div className={`overflow-hidden ${sold ? "opacity-50" : ""}`}>
-          {typeof s.photo === "object" ? (
-            <MediaPhoto
-              photo={s.photo}
-              alt={`${s.species}, specimen ${s.code}`}
-              sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
-              imgClassName="fluoro-photo"
-            />
-          ) : (
-            <Photo
-              src={s.photo}
-              alt={`${s.species}, specimen ${s.code}`}
-              sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
-              imgClassName="fluoro-photo"
-            />
-          )}
+          <MediaPhoto
+            photo={s.photo}
+            alt={`${s.species}, specimen ${s.code}`}
+            sizes="(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw"
+            imgClassName="fluoro-photo"
+          />
         </div>
         <div className="px-4 pt-4 pb-5">
           {s.listedDaysAgo <= 1 && !sold && <NewLabel />}
@@ -75,21 +60,14 @@ export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen;
   );
 }
 
-/**
- * What a product card needs. The database view fits; so does the sample product the home page, search and new
- * arrivals still read (its photo is a file path, and its low-stock number is for the whole product).
- */
-export type CardProduct = Pick<ProductView, "slug" | "name" | "section" | "isLivestock" | "brand" | "scientificName"> & {
-  variants: { priceCents: number; stock: number; lowStockThreshold?: number }[];
-  lowStockThreshold?: number;
-  photo?: PhotoRef | string;
-};
+/** What a product card needs from the shop's view of a product. */
+export type CardProduct = Pick<ProductView, "slug" | "name" | "section" | "isLivestock" | "brand" | "scientificName" | "variants" | "photo">;
 
 export function ProductCard({ p, className = "" }: { p: CardProduct; className?: string }) {
   const stock = totalStock(p);
   const multi = p.variants.length > 1;
-  // "Only N left" when what is left is at or below the low-stock number (a size's own, or the product's); none set means never.
-  const low = p.lowStockThreshold ?? Math.max(0, ...p.variants.map((v) => v.lowStockThreshold ?? 0));
+  // "Only N left" when what is left is at or below the low-stock number of a size; none set means never.
+  const low = Math.max(0, ...p.variants.map((v) => v.lowStockThreshold));
   const note = stock <= 0 ? "Sold out" : low > 0 && stock <= low ? `Only ${stock} left` : null;
   return (
     <Link href={productHref(p)} className={`card fluoro group block ${className}`}>

@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { MediaPhoto } from "@/components/MediaPhoto";
 import { Photo } from "@/components/Photo";
 import { AddToBagButton } from "@/components/store/bag";
-import { coralTypes, type Specimen } from "@/data/sample";
+import type { SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
 
 /**
@@ -11,10 +12,12 @@ import { formatPriceShort } from "@/lib/money";
  * Pure CSS (.lights-on in globals.css) with fill-mode "backwards", so the resting
  * frame is the finished one: works without JavaScript and is static under
  * reduced motion.
+ * With no coral on sale that has a photo, the same opening shows the shop's own line and a static photo.
  */
-export function LightsOnHero({ piece }: { piece: Specimen }) {
+export function LightsOnHero({ piece }: { piece: SpecimenView | null }) {
+  if (!piece) return <QuietHero />;
   const words = piece.species.split(" ");
-  const type = coralTypes[piece.type];
+  const all = /corals$/i.test(piece.typeLabel) ? `All ${piece.typeLabel}` : `All ${piece.typeLabel} corals`;
   return (
     <section data-surface="actinic" className="lights-on relative overflow-hidden pt-12">
       <div aria-hidden className="led" />
@@ -34,11 +37,13 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
             ))}
           </h1>
           <p className="meta latin text-[20px] text-fg-2">{piece.scientificName}</p>
-          <p className="meta t-sub max-w-[34ch] text-fg-2">One colony, about {piece.sizeCm} cm. This exact piece, photographed in our shop.</p>
+          <p className="meta t-sub max-w-[34ch] text-fg-2">
+            One colony{piece.sizeNote ? `, about ${piece.sizeNote}` : ""}. This exact piece, photographed in our shop.
+          </p>
           <div className="btns mt-2 flex flex-wrap items-center gap-3">
             <AddToBagButton line={{ kind: "specimen", code: piece.code }} className="btn btn-primary btn-lg" />
             <Link href={`/corals/${piece.type}`} className="btn btn-outline btn-lg">
-              All {type.label} corals
+              {all}
             </Link>
             <span className="tabular ml-1 text-[19px] font-semibold">{formatPriceShort(piece.priceCents)}</span>
           </div>
@@ -46,9 +51,50 @@ export function LightsOnHero({ piece }: { piece: Specimen }) {
         <div className="hero-photo-wrap relative max-md:order-1">
           <div aria-hidden className="glowball" />
           <div className="hero-mask relative">
-            <Photo
-              src={piece.photo}
+            <MediaPhoto
+              photo={piece.photo}
               alt={`${piece.species}, specimen ${piece.code}`}
+              ratio="1 / 0.86"
+              priority
+              sizes="(min-width: 768px) 55vw, 100vw"
+              className="!bg-transparent"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The opening when no coral on sale has a photo yet: same layout and motion, no specimen. */
+function QuietHero() {
+  return (
+    <section data-surface="actinic" className="lights-on relative overflow-hidden pt-12">
+      <div aria-hidden className="led" />
+      <div className="container-wide grid items-center gap-6 pt-10 pb-6 md:grid-cols-[1fr_1.1fr] md:pt-6 md:pb-8">
+        <div className="relative z-10 flex flex-col gap-4 max-md:order-2">
+          <h1 className="t-hero">
+            {["A", "reef", "shop", "in", "Singapore"].map((w, i) => (
+              <span key={i}>
+                <span className="line" style={{ "--i": i } as React.CSSProperties}>
+                  <span>{w}</span>
+                </span>{" "}
+              </span>
+            ))}
+          </h1>
+          <p className="meta t-sub max-w-[34ch] text-fg-2">Every coral is photographed here and sold as that exact piece.</p>
+          <div className="btns mt-2 flex flex-wrap items-center gap-3">
+            <Link href="/corals/sps" className="btn btn-primary btn-lg">
+              Shop corals
+            </Link>
+          </div>
+        </div>
+        <div className="hero-photo-wrap relative max-md:order-1">
+          <div aria-hidden className="glowball" />
+          <div className="hero-mask relative">
+            <Photo
+              src="/photos/acropora-green-yellow-polyps.jpg"
+              alt="Acropora coral with green and yellow polyps"
               ratio="1 / 0.86"
               priority
               sizes="(min-width: 768px) 55vw, 100vw"

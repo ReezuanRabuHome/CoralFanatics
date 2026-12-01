@@ -30,6 +30,21 @@ export async function listProducts(section: Section): Promise<ProductView[]> {
   return rows.map((r) => toProductView(r, section, tree));
 }
 
+/** The newest fish and invertebrates on sale (New arrivals' second shelf). */
+export async function newLivestock(take: number): Promise<ProductView[]> {
+  const tree = await loadCategoryTree();
+  const rows = await prisma.product.findMany({
+    where: { AND: [visibleProductWhere, { isLivestock: true }, { categoryId: { in: [...sectionIds(tree, "fish"), ...sectionIds(tree, "invertebrates")] } }] },
+    include: productInclude(1),
+    orderBy: newestFirst,
+    take,
+  });
+  return rows.flatMap((r) => {
+    const section = tree.section(r.categoryId);
+    return section ? [toProductView(r, section, tree)] : [];
+  });
+}
+
 /** One product page, with all its photos; null unless shoppers can see it in this section. A hidden category's products still open. */
 export async function getProduct(section: Section, slug: string): Promise<ProductView | null> {
   if (!/^[a-z0-9-]{1,120}$/.test(slug)) return null;
