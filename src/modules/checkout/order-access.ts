@@ -1,0 +1,406 @@
+import "server-only";
+import { prisma } from "@/lib/db";
+import { createPaymentRequest, getPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
+import { limitRequest } from "@/modules/auth/rate-limit";
+import type { PhotoRef } from "@/modules/storefront/types";
+import { ALREADY_PAID, ascending, CHECKOUT_ENDED, orderFromAccessCookie, PAYMENT_FAILED, releaseOrder } from "./service";
+
+/**
+ * What the shopper who placed an order can see and do with it, on the device that placed it: the status the
+ * return page polls, the order still on hold at checkout, Try again, cancelling their own hold, and the
+ * confirmation. Everything here needs the `cf_order` cookie (orderFromAccessCookie), and nothing here ever marks an
+ * order paid: only the verified HitPay webhook does that.
+ */
+
+/** Shown wherever an order is asked for without its cookie: it says nothing about whether the order exists. */
+export const NO_ORDER_HERE = "We couldn't find that order on this device. Use order lookup.";
+
+/**
+ * - waiting: placed, payment not settled yet;
+ * - confirming: no webhook yet, but HitPay says the payment request is completed (asked only after the return page
+ *   has waited a minute; the order is still not marked paid);
+ * - paid: the webhook marked it paid (Order.paymentStatus PAID), including a late payment the shop must review;
+ * - failed: the latest payment failed or was cancelled at HitPay while the hold lasts, so Try again is offered;
+ * - expired: the hold ended (or was cancelled) without payment.
+ */
+export type OrderStatusWord = "waiting" | "confirming" | "paid" | "failed" | "expired";
+
+/** Try again needs at least this long left on the hold, so HitPay isn't given an expiry in the past. */
+const RETRY_MIN_LEFT_MS = 15_000;
+/** How long the status check waits for HitPay before carrying on as "waiting". */
+const HITPAY_CHECK_TIMEOUT_MS = 5_000;
+
+const latestPayment = {
+  orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }],
+  take: 1,
+  select: { status: true, providerPaymentRequestId: true, checkoutUrl: true },
+};
+
+type StatusRow = {
+  status: string;
+  paymentStatus: string;
+  reservationExpiresAt: Date | null;
+  payments: { status: string; providerPaymentRequestId: string; checkoutUrl: string | null }[];
+};
+
+const isPaid = (o: Pick<StatusRow, "status" | "paymentStatus">) => o.paymentStatus === "PAID" || o.status === "CONFIRMED" || o.status === "COMPLETED";
+
+/** The status words for an order row (see OrderStatusWord). */
+function statusWord(o: StatusRow, now: Date): Exclude<OrderStatusWord, "confirming"> {
+  if (isPaid(o)) return "paid";
+  if (o.status !== "PENDING_PAYMENT") return "expired";
+  const holdOver = !o.reservationExpiresAt || o.reservationExpiresAt.getTime() <= now.getTime();
+  const latest = o.payments[0];
+  if (latest && (latest.status === "FAILED" || latest.status === "EXPIRED")) return holdOver ? "expired" : "failed";
+  // A payment still open past the hold may yet be confirmed by the webhook (late payment): keep waiting.
+  return "waiting";
+}
+
+/**
+ * The status the return page polls. Null without the order's cookie (the route answers 404). With `check`, sent
+ * once the page has waited a minute, an order still waiting asks HitPay about its latest payment request: if HitPay
+ * says completed, the answer is "confirming". At most 6 such checks a minute per order.
+ */
+export async function orderStatus(
+  cookie: string | null | undefined,
+  number: string,
+  opts: { check?: boolean; now?: Date } = {},
+): Promise<{ status: OrderStatusWord; holdEndsAt: string | null } | null> {
+  const access = await orderFromAccessCookie(cookie, number);
+  if (!access) return null;
+  const o = await prisma.order.findUnique({
+    where: { id: access.id },
+    select: { number: true, status: true, paymentStatus: true, reservationExpiresAt: true, payments: latestPayment },
+  });
+  if (!o) return null;
+  let status: OrderStatusWord = statusWord(o, opts.now ?? new Date());
+  const latest = o.payments[0];
+  if (status === "waiting" && opts.check && latest?.status === "PENDING" && (await limitRequest(`hitpay-check:${o.number}`, 6, 60_000)).ok) {
+    try {
+      const pr = await getPaymentRequest(latest.providerPaymentRequestId, { timeoutMs: HITPAY_CHECK_TIMEOUT_MS });
+      if (pr.status === "completed" && pr.referenceNumber === o.number) status = "confirming";
+    } catch (e) {
+      console.error(
+        `[checkout] ${o.number}: asking HitPay for the payment status failed: ${e instanceof PaymentStartError ? e.message : e instanceof Error ? e.name : "unknown error"}`,
+      );
+    }
+  }
+  return { status, holdEndsAt: o.reservationExpiresAt?.toISOString() ?? null };
+}
+
+// ── The order, as the shopper's pages show it ──
+
+export type ShopperItem = {
+  title: string;
+  /** The coral's ID, or the size. */
+  detail: string;
+  code: string | null;
+  qty: number;
+  unitCents: number;
+  lineCents: number;
+  photo?: PhotoRef;
+};
+
+type ItemRow = {
+  productName: string;
+  variantName: string | null;
+  variantId: string | null;
+  specimenCode: string | null;
+  imageKey: string | null;
+  quantity: number;
+  unitPriceCents: number;
+  lineTotalCents: number;
+};
+const itemSelect = {
+  productName: true,
+  variantName: true,
+  variantId: true,
+  specimenCode: true,
+  imageKey: true,
+  quantity: true,
+  unitPriceCents: true,
+  lineTotalCents: true,
+} as const;
+
+/** Corals first (by ID), then sizes (by product, then size): the same order every time, as in the emails. */
+export function sortItems<T extends Pick<ItemRow, "productName" | "variantName" | "specimenCode">>(items: T[]): T[] {
+  return [...items].sort((a, b) =>
+    a.specimenCode && b.specimenCode
+      ? ascending(a.specimenCode, b.specimenCode)
+      : a.specimenCode
+        ? -1
+        : b.specimenCode
+          ? 1
+          : a.productName.localeCompare(b.productName) || (a.variantName ?? "").localeCompare(b.variantName ?? ""),
+  );
+}
+
+/** The photos the order's lines were placed with, looked up by their key. */
+async function photosFor(keys: (string | null)[]): Promise<Map<string, PhotoRef>> {
+  const wanted = [...new Set(keys.filter((k): k is string => !!k))];
+  if (!wanted.length) return new Map();
+  const rows = await prisma.productImage.findMany({
+    where: { r2KeyBase: { in: wanted } },
+    select: { r2KeyBase: true, width: true, height: true, altText: true, dominantColour: true, blurDataUrl: true },
+  });
+  return new Map(
+    rows.map((r) => [
+      r.r2KeyBase,
+      {
+        keyBase: r.r2KeyBase,
+        width: r.width,
+        height: r.height,
+        alt: r.altText,
+        ...(r.dominantColour ? { dominantColour: r.dominantColour } : {}),
+        ...(r.blurDataUrl ? { blurDataUrl: r.blurDataUrl } : {}),
+      },
+    ]),
+  );
+}
+
+async function shopperItems(items: ItemRow[]): Promise<ShopperItem[]> {
+  const photos = await photosFor(items.map((i) => i.imageKey));
+  return sortItems(items).map((i) => {
+    const photo = i.imageKey ? photos.get(i.imageKey) : undefined;
+    return {
+      title: i.productName,
+      detail: i.specimenCode ?? i.variantName ?? "",
+      code: i.specimenCode,
+      qty: i.quantity,
+      unitCents: i.unitPriceCents,
+      lineCents: i.lineTotalCents,
+      ...(photo ? { photo } : {}),
+    };
+  });
+}
+
+/** "Wednesday 3 December, 12:00 – 16:00" from the order's Singapore day and window. */
+export function whenLabel(date: Date | null, window: string | null): string {
+  const day = date ? date.toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : "";
+  return [day, window].filter(Boolean).join(", ");
+}
+
+// ── The order still on hold (checkout and return pages) ──
+
+export type HeldOrderView = {
+  number: string;
+  /** pay: the open HitPay page; failed: the latest payment failed, so Try again. */
+  mode: "pay" | "failed";
+  checkoutUrl: string | null;
+  holdEndsAt: string;
+  /** The server's clock when this was read, so the countdown doesn't depend on the device's clock. */
+  now: string;
+  totalCents: number;
+  items: ShopperItem[];
+};
+
+/** What the hold panel shows for an order: its lines, total and when the hold ends. Null without its cookie. */
+export async function orderPanelView(
+  cookie: string | null | undefined,
+  number?: string,
+): Promise<{ status: Exclude<OrderStatusWord, "confirming">; view: HeldOrderView } | null> {
+  const access = await orderFromAccessCookie(cookie, number);
+  if (!access) return null;
+  const now = new Date();
+  const o = await prisma.order.findUnique({
+    where: { id: access.id },
+    select: {
+      number: true,
+      status: true,
+      paymentStatus: true,
+      reservationExpiresAt: true,
+      totalCents: true,
+      payments: latestPayment,
+      items: { select: itemSelect },
+    },
+  });
+  if (!o) return null;
+  const status = statusWord(o, now);
+  const latest = o.payments[0];
+  return {
+    status,
+    view: {
+      number: o.number,
+      mode: latest?.status === "PENDING" && latest.checkoutUrl ? "pay" : "failed",
+      checkoutUrl: latest?.status === "PENDING" ? latest.checkoutUrl : null,
+      holdEndsAt: (o.reservationExpiresAt ?? now).toISOString(),
+      now: now.toISOString(),
+      totalCents: o.totalCents,
+      items: await shopperItems(o.items),
+    },
+  };
+}
+
+/**
+ * The shopper's own order that is still on hold, for the checkout page to show again (after Back from HitPay, or
+ * a reload), so they don't place a second order that collides with their own hold. Null when there is none.
+ */
+export async function heldOrderView(cookie: string | null | undefined): Promise<HeldOrderView | null> {
+  const r = await orderPanelView(cookie);
+  if (!r || (r.status !== "waiting" && r.status !== "failed")) return null;
+  if (new Date(r.view.holdEndsAt).getTime() <= Date.now()) return null;
+  if (r.view.mode === "pay" && !r.view.checkoutUrl) return null;
+  return r.view;
+}
+
+// ── Try again and cancel ──
+
+type Done<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
+
+/**
+ * Try again after a failed or cancelled payment: a new HitPay payment request for the same order, while its hold
+ * lasts. When the latest request is still open it is handed back instead (no second request). The order is never
+ * changed here; the webhook finds the new request by its own id.
+ */
+export async function retryPayment(
+  number: string,
+  cookie: string | null | undefined,
+  ctx: { ip: string; origin: string },
+): Promise<Done<{ checkoutUrl: string; holdEndsAt: Date }>> {
+  const access = await orderFromAccessCookie(cookie, number);
+  if (!access) return { ok: false, error: NO_ORDER_HERE };
+  const o = await prisma.order.findUnique({
+    where: { id: access.id },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      paymentStatus: true,
+      reservationExpiresAt: true,
+      totalCents: true,
+      contactEmail: true,
+      contactName: true,
+      payments: latestPayment,
+    },
+  });
+  if (!o) return { ok: false, error: NO_ORDER_HERE };
+  if (isPaid(o)) return { ok: false, error: ALREADY_PAID };
+  const holdEndsAt = o.reservationExpiresAt;
+  if (o.status !== "PENDING_PAYMENT" || !holdEndsAt || holdEndsAt.getTime() - Date.now() < RETRY_MIN_LEFT_MS) return { ok: false, error: CHECKOUT_ENDED };
+  const latest = o.payments[0];
+  if (latest?.status === "PENDING" && latest.checkoutUrl) return { ok: true, checkoutUrl: latest.checkoutUrl, holdEndsAt };
+
+  let payment: { id: string; url: string };
+  try {
+    payment = await createPaymentRequest({
+      amountCents: o.totalCents,
+      email: o.contactEmail,
+      name: o.contactName,
+      orderNumber: o.number,
+      redirectUrl: `${ctx.origin.replace(/\/+$/, "")}/checkout/return?order=${encodeURIComponent(o.number)}`,
+      expiresAt: holdEndsAt,
+    });
+  } catch (e) {
+    console.error(
+      `[checkout] ${o.number}: trying the payment again failed: ${e instanceof PaymentStartError ? e.message : e instanceof Error ? e.name : "unknown error"}`,
+    );
+    return { ok: false, error: PAYMENT_FAILED };
+  }
+  // The order row first (as the webhook and releaseOrder take it), then the new Payment. It is always stored, so a
+  // webhook for this request still finds its order; it is EXPIRED if the hold ended while HitPay was answering.
+  const held = await prisma.$transaction(async (tx) => {
+    const [row] = await tx.$queryRaw<{ status: string; paymentStatus: string }[]>`
+      SELECT "status"::text AS status, "paymentStatus"::text AS "paymentStatus" FROM "Order" WHERE id = ${o.id} FOR UPDATE`;
+    const stillHeld = row?.status === "PENDING_PAYMENT" && row.paymentStatus !== "PAID";
+    await tx.payment.create({
+      data: {
+        orderId: o.id,
+        providerPaymentRequestId: payment.id,
+        amountCents: o.totalCents,
+        currency: "SGD",
+        status: stillHeld ? "PENDING" : "EXPIRED",
+        checkoutUrl: payment.url,
+        expiresAt: holdEndsAt,
+      },
+    });
+    if (stillHeld)
+      await tx.auditLog.create({
+        data: { actorType: "CUSTOMER", action: "order.payment_retried", entityType: "order", entityId: o.id, after: { number: o.number }, ip: ctx.ip },
+      });
+    return stillHeld;
+  });
+  if (!held) return { ok: false, error: CHECKOUT_ENDED };
+  return { ok: true, checkoutUrl: payment.url, holdEndsAt };
+}
+
+/** The shopper cancels their own unpaid order from the hold panel: its corals and stock go back on sale at once. */
+export async function cancelOrder(number: string, cookie: string | null | undefined): Promise<Done> {
+  const access = await orderFromAccessCookie(cookie, number);
+  if (!access) return { ok: false, error: NO_ORDER_HERE };
+  const o = await prisma.order.findUnique({ where: { id: access.id }, select: { status: true, paymentStatus: true } });
+  if (!o) return { ok: false, error: NO_ORDER_HERE };
+  if (isPaid(o)) return { ok: false, error: ALREADY_PAID };
+  // A no-op when the order was already released; never releases a paid order (decided on the locked order row).
+  await releaseOrder(access.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" });
+  return { ok: true };
+}
+
+// ── The confirmation ──
+
+export type ConfirmationView = {
+  number: string;
+  /** paid: confirmed; received: paid late, after the hold ended (the shop reviews it); the others are not paid. */
+  state: "paid" | "received" | Exclude<OrderStatusWord, "paid">;
+  firstName: string;
+  email: string;
+  method: "COLLECTION" | "DELIVERY";
+  when: string;
+  /** The delivery address on one line; null for collection. */
+  address: string | null;
+  items: ShopperItem[];
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  totalCents: number;
+  /** The bag lines this order bought (`s:<code>`, `v:<size id>`), cleared from the bag once paid. */
+  bagKeys: string[];
+};
+
+/** The order for the confirmation page, only with its cookie (and, given a number, only for that order). */
+export async function confirmationView(cookie: string | null | undefined, number?: string): Promise<ConfirmationView | null> {
+  const access = await orderFromAccessCookie(cookie, number);
+  if (!access) return null;
+  const o = await prisma.order.findUnique({
+    where: { id: access.id },
+    select: {
+      number: true,
+      status: true,
+      paymentStatus: true,
+      reservationExpiresAt: true,
+      payments: latestPayment,
+      contactName: true,
+      contactEmail: true,
+      fulfilmentMethod: true,
+      scheduledDate: true,
+      scheduledWindow: true,
+      deliveryPostalCode: true,
+      deliveryStreet: true,
+      deliveryUnit: true,
+      deliveryBuilding: true,
+      subtotalCents: true,
+      deliveryFeeCents: true,
+      totalCents: true,
+      items: { select: itemSelect },
+    },
+  });
+  if (!o) return null;
+  const word = statusWord(o, new Date());
+  const state = word === "paid" ? (o.status === "CONFIRMED" || o.status === "COMPLETED" ? "paid" : "received") : word;
+  const sorted = sortItems(o.items);
+  return {
+    number: o.number,
+    state,
+    firstName: o.contactName.split(/\s+/)[0] ?? "",
+    email: o.contactEmail,
+    method: o.fulfilmentMethod,
+    when: whenLabel(o.scheduledDate, o.scheduledWindow),
+    address:
+      o.fulfilmentMethod === "DELIVERY"
+        ? [o.deliveryStreet, o.deliveryUnit, o.deliveryBuilding, o.deliveryPostalCode ? `Singapore ${o.deliveryPostalCode}` : null].filter(Boolean).join(", ")
+        : null,
+    items: await shopperItems(o.items),
+    subtotalCents: o.subtotalCents,
+    deliveryFeeCents: o.deliveryFeeCents,
+    totalCents: o.totalCents,
+    bagKeys: sorted.flatMap((i) => (i.specimenCode ? [`s:${i.specimenCode}`] : i.variantId ? [`v:${i.variantId}`] : [])),
+  };
+}

@@ -1,0 +1,610 @@
+/**
+ * Checkout journeys (Phase 5): real orders, the fake HitPay, the webhook and the worker, from a shopper's side.
+ *
+ * The script starts the fake HitPay itself (its own process, port 4010) and a worker (every 2 seconds), and stops
+ * both at the end. The app server must be started against the test database with the matching settings:
+ *
+ *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup          (re-run before each run)
+ *   npm run build
+ *   DATABASE_URL=$DATABASE_URL_TEST HITPAY_API_BASE=http://localhost:4010 HITPAY_API_KEY=e2e-hitpay-key \
+ *     HITPAY_WEBHOOK_SALT=e2e-hitpay-salt HOLD_MINUTES=1 EMAIL_TRANSPORT=log npm start
+ *   DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs   (BROWSER=webkit for Safari's engine)
+ *
+ * Test values only: never a real HitPay key or salt. HOLD_MINUTES=1 makes the hold-expiry journey take about a minute
+ * (it runs alongside the others). Each shopper gets their own address (X-Forwarded-For) so the per-visitor limits
+ * don't meet. Exits non-zero if any check fails.
+ */
+const { existsSync, readdirSync, readFileSync, mkdirSync } = require("node:fs");
+const playwright = require("playwright");
+const { AxeBuilder } = require("@axe-core/playwright");
+const { Client } = require("pg");
+const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
+const { startFakeHitPay, startWorker, testDatabaseUrl } = require("./lib/checkout-env.cjs");
+
+const BASE = process.env.BASE_URL || "http://localhost:3000";
+const BROWSER = process.env.BROWSER || "chromium";
+const { password: PASSWORD } = JSON.parse(readFileSync(".e2e/totp.json", "utf8"));
+const { devices } = playwright;
+const desktop = { viewport: { width: 1440, height: 900 } };
+const phone = devices["iPhone 13"];
+
+const results = [];
+const pages = [];
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push(["PASS", name]);
+  } catch (e) {
+    results.push(["FAIL", `${name}: ${e.message.split("\n")[0]}`]);
+    mkdirSync("test-results", { recursive: true });
+    for (const [i, p] of pages.entries())
+      if (!p.isClosed()) await p.screenshot({ path: `test-results/checkout-${results.length}-${i}.png`, fullPage: true }).catch(() => {});
+  }
+}
+function expect(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function eventually(what, fn, timeoutMs = 15_000) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch {
+      /* not yet */
+    }
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await sleep(250);
+  }
+}
+const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
+
+(async () => {
+  const db = new Client({ connectionString: testDatabaseUrl() });
+  await db.connect();
+  const q = async (sql, params = []) => (await db.query(sql, params)).rows;
+  const fake = await startFakeHitPay(BASE);
+  const worker = await startWorker();
+  const browser = await playwright[BROWSER].launch();
+  const errors = [];
+  const loadFailed = [];
+  const strayLoadFailed = () => loadFailed.filter((l) => !l.navAt.some((n) => Math.abs(n - l.at) <= 1500)).map(() => "Load failed");
+
+  /** A shopper in their own browser, with their own address for the per-visitor limits. */
+  let visitor = 0;
+  const fresh = async (opts) => {
+    const context = await browser.newContext({ ...opts, extraHTTPHeaders: { "x-forwarded-for": `10.77.0.${++visitor}` } });
+    const page = await context.newPage();
+    pages.push(page);
+    // 404s are expected here (the order status without its cookie); Safari's engine words aborted fetches its own way.
+    const benign = (t) => /401|403|404|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
+    const navAt = [];
+    page.on("framenavigated", (f) => f === page.mainFrame() && navAt.push(Date.now()));
+    page.on("pageerror", (e) =>
+      e.message === "Load failed"
+        ? loadFailed.push({ at: Date.now(), navAt })
+        : !/_rsc=.*due to access control checks/.test(e.message) && errors.push(`${page.url()}: ${e.message}`),
+    );
+    page.on("console", (m) => {
+      if (m.type() !== "error") return;
+      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (!benign(m.text())) errors.push(`${page.url()}: ${m.text()}`);
+    });
+    return page;
+  };
+
+  async function noSidewaysScroll(page, label) {
+    // Against the screen's own width: on a phone, a page wider than the screen widens innerWidth with it.
+    const width = page.viewportSize().width;
+    const overflow = (await page.evaluate(() => document.documentElement.scrollWidth)) - width;
+    expect(overflow <= 0, `${label}: ${overflow}px wider than the screen`);
+  }
+
+  /** Opens a product or coral page and adds it (optionally a size, a quantity) to the bag. */
+  async function addToBag(page, path, { size, qty = 1, name } = {}) {
+    await page.goto(BASE + path, { waitUntil: "load" });
+    await page.waitForLoadState("networkidle");
+    if (size) await page.getByRole("button", { name: size }).click();
+    for (let i = 1; i < qty; i++) await page.getByRole("button", { name: "Increase quantity" }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Add to bag" }).filter({ visible: true }).first().click();
+    const drawer = page.getByRole("dialog", { name: "Your bag" });
+    await drawer.waitFor();
+    if (name) await drawer.getByText(name).first().waitFor();
+    return drawer;
+  }
+
+  /** From the open bag to a checkout form that is ready to use. */
+  async function toCheckout(page) {
+    await page.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
+    await page.waitForURL(/\/checkout\/?$/);
+    await page.locator('form[data-hydrates][data-ready="true"]').waitFor();
+  }
+
+  async function fillContact(page, { email, name = "Alex Tan", phone: tel = "9123 4567" }) {
+    await page.fill("#email", email);
+    await page.fill("#name", name);
+    await page.fill("#phone", tel);
+  }
+
+  /** Presses Pay and waits for the hold panel; returns it and the order number. */
+  async function placeOrder(page) {
+    await page.getByRole("button", { name: /^Pay S\$/ }).click();
+    const panel = page.getByRole("dialog", { name: "Held for you while you pay" });
+    await panel.waitFor({ timeout: 15_000 });
+    const number = (await panel.locator("[data-order-number]").innerText()).trim();
+    expect(/^CF-\d{5,}$/.test(number), `odd order number ${number}`);
+    return { panel, number };
+  }
+
+  /** On the hold panel: Pay now, then the given button on the fake HitPay page. */
+  async function payAtHitPay(page, panel, button = "Pay") {
+    const href = await panel.getByRole("link", { name: "Pay now" }).getAttribute("href");
+    expect(/^http:\/\/(localhost|127\.0\.0\.1):4010\/checkout\/fake_/.test(href || ""), `Pay now goes to ${href}`);
+    await panel.getByRole("link", { name: "Pay now" }).click();
+    await page.waitForURL(/:4010\/checkout\/fake_/);
+    await page.getByRole("button", { name: button, exact: true }).click();
+  }
+
+  async function confirmationFor(page, number) {
+    await page.waitForURL(new RegExp(`/checkout/confirmation\\?order=${number}$`), { timeout: 20_000 });
+    await page.getByRole("heading", { name: /^Thank you/ }).waitFor();
+    expect((await page.locator("[data-order-number]").innerText()).trim() === number, "another order number on the confirmation");
+  }
+
+  const orderRow = async (number) =>
+    (await q(`SELECT status::text, "paymentStatus"::text AS paid, "totalCents" AS total FROM "Order" WHERE number = $1`, [number]))[0];
+  const stock = async (slug, size) =>
+    (
+      await q(
+        `SELECT i."onHand" AS "onHand", i.reserved FROM "InventoryItem" i JOIN "ProductVariant" v ON v.id = i."variantId" JOIN "Product" p ON p.id = v."productId" WHERE p.slug = $1 AND v.name = $2`,
+        [slug, size],
+      )
+    )[0];
+
+  /* ───────── Started first because it waits out a real one-minute hold; checked near the end ───────── */
+  const expiry = (async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/corals/sps/yellow-purple-acropora/cf-sps-0144", { name: "Yellow & Purple Acropora" });
+    await toCheckout(p);
+    await fillContact(p, { email: "expiry@example.com", name: "Lee Wong" });
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    const ends = Date.parse(await panel.getAttribute("data-hold-ends-at"));
+    expect(ends - Date.now() < 90_000, "the hold is longer than a minute: start the server with HOLD_MINUTES=1");
+    expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "RESERVED", "the coral isn't shown held");
+    return { p, panel, number, ends };
+  })();
+  expiry.catch(() => {});
+
+  /* ───────── Coral only, collection ───────── */
+  let paidCoral = null;
+  await check("Coral-only collection: pay, confirmation shows the order, the coral is Sold on the shop", async () => {
+    const p = await fresh(desktop);
+    const coral = "/corals/sps/walt-disney-acropora/cf-sps-0141";
+    await addToBag(p, coral, { name: "Walt Disney Acropora" });
+    await toCheckout(p);
+    await fillContact(p, { email: "coral@example.com", name: "Alex Tan" });
+    await p.getByRole("heading", { name: "Livestock terms" }).waitFor();
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "RESERVED", "the coral isn't shown held");
+    expect((await panel.innerText()).includes(money(16_000)), "the panel doesn't show the server's total");
+    expect((await orderRow(number)).status === "PENDING_PAYMENT", "the order isn't waiting for payment");
+    await payAtHitPay(p, panel);
+    await confirmationFor(p, number);
+    await p.getByRole("heading", { name: "Thank you, Alex" }).waitFor();
+    const body = await p.locator("main").innerText();
+    for (const text of ["Walt Disney Acropora", "CF-SPS-0141", "Total paid", money(16_000), "Collection", "coral@example.com"])
+      expect(body.includes(text), `confirmation is missing "${text}"`);
+    await p.locator('[data-status-flip][data-status="SOLD"]').first().waitFor();
+    await p.getByRole("button", { name: /Bag, 0 items/ }).waitFor({ timeout: 5000 });
+    expect(await orderRow(number).then((o) => o.status === "CONFIRMED" && o.paid === "PAID"), "the order isn't paid in the database");
+
+    // The worker sends the confirmation email (the log transport writes it to .emails/).
+    await eventually(
+      "the confirmation email",
+      () => existsSync(".emails") && readdirSync(".emails").some((f) => f.endsWith(`-order-confirmation-${number}.html`)),
+    );
+
+    // The shop shows the coral Sold, with no way to buy it.
+    await p.goto(BASE + coral, { waitUntil: "load" });
+    await p.locator('[data-status-flip][data-status="SOLD"]').first().waitFor();
+    expect((await p.getByRole("button", { name: "Add to bag" }).count()) === 0, "a sold coral still offers Add to bag");
+    expect(await p.getByText("This piece has found a new home.").isVisible(), "sold explanation missing");
+
+    // Staff see it Sold online in the admin, with the order number.
+    const staff = await fresh({ viewport: { width: 1280, height: 900 } });
+    await staff.goto(BASE + "/admin/sign-in");
+    await staff.getByLabel("Email").fill("staff@e2e.test");
+    await staff.getByLabel("Password").fill(PASSWORD);
+    await staff.getByRole("button", { name: "Sign in" }).click();
+    await staff.waitForURL(BASE + "/admin");
+    await staff.goto(BASE + "/admin/livestock/CF-SPS-0141");
+    await staff.getByTestId("coral-status").filter({ hasText: "Sold" }).waitFor();
+    await staff.getByText(new RegExp(`Sold online for S\\$160\\.00, order ${number}\\.`)).waitFor();
+    paidCoral = { number, email: "coral@example.com" };
+    await staff.close();
+  });
+
+  /* ───────── Dry goods, delivery, on a phone ───────── */
+  await check("Dry goods by delivery", async () => {
+    const p = await fresh(phone);
+    const glue = await stock("coral-frag-glue", "20 g");
+    await addToBag(p, "/additives/coral-frag-glue", { qty: 2, name: "Coral Frag Glue" });
+    await addToBag(p, "/equipment/alkalinity-test-kit", { name: "Alkalinity Test Kit" });
+    await toCheckout(p);
+    expect((await p.getByRole("heading", { name: "Livestock terms" }).count()) === 0, "livestock terms shown for dry goods");
+    expect((await p.getByRole("checkbox").count()) === 0, "a terms box is shown for dry goods");
+    await p.getByText("Deliver to me").click();
+    await fillContact(p, { email: "delivery@example.com", name: "Priya Nair", phone: "+65 6123 4567" });
+    await p.fill("#postal", "12345");
+    await p.fill("#street", "10 Bayfront Avenue");
+    await p.fill("#unit", "#12-34");
+    // The postal code is checked here with the server's own words.
+    await p.getByRole("button", { name: /^Pay S\$/ }).click();
+    await p.getByRole("alert").filter({ hasText: "Please enter a 6-digit postal code." }).waitFor();
+    expect((await p.getByRole("dialog", { name: "Held for you while you pay" }).count()) === 0, "an order was placed with a bad postal code");
+    await p.fill("#postal", "018956");
+    const { panel, number } = await placeOrder(p);
+    const total = 2 * 1200 + 3600 + 1500;
+    expect((await panel.innerText()).includes(money(total)), `the panel's total isn't ${money(total)}`);
+    await noSidewaysScroll(p, "hold panel");
+    await payAtHitPay(p, panel);
+    await confirmationFor(p, number);
+    const body = await p.locator("main").innerText();
+    for (const text of ["Delivery", "10 Bayfront Avenue, #12-34, Singapore 018956", money(1500), money(total), "Coral Frag Glue", "× 2", "Alkalinity Test Kit"])
+      expect(body.includes(text), `confirmation is missing "${text}"`);
+    expect((await p.locator("[data-status-flip]").count()) === 0, "a status flip on a dry-goods order");
+    await noSidewaysScroll(p, "confirmation");
+    const after = await stock("coral-frag-glue", "20 g");
+    expect(after.onHand === glue.onHand - 2 && after.reserved === 0, `glue stock is ${JSON.stringify(after)} (was ${JSON.stringify(glue)})`);
+  });
+
+  /* ───────── Coral, fish and dry goods together ───────── */
+  let mixedPage = null;
+  await check("Mixed order", async () => {
+    const p = await fresh(desktop);
+    const fish = await stock("royal-gramma", "Standard");
+    const salt = await stock("reef-salt-mix", "7 kg");
+    await addToBag(p, "/corals/sps/green-gold-acropora/cf-sps-0145", { name: "Green & Gold Acropora" });
+    await addToBag(p, "/marine-life/fish/royal-gramma", { name: "Royal Gramma" });
+    await addToBag(p, "/equipment/reef-salt-mix", { size: /7 kg/, name: "Reef Salt Mix" });
+    await toCheckout(p);
+    await fillContact(p, { email: "mixed@example.com", name: "Chen Wei" });
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    expect((await panel.locator("li").count()) === 3, "the panel doesn't list three lines");
+    await payAtHitPay(p, panel);
+    await confirmationFor(p, number);
+    const body = await p.locator("main").innerText();
+    for (const text of ["Green & Gold Acropora", "CF-SPS-0145", "Royal Gramma", "Reef Salt Mix", "7 kg", money(22_000 + 4_500 + 4_800)])
+      expect(body.includes(text), `confirmation is missing "${text}"`);
+    expect((await p.locator('[data-status-flip][data-status="SOLD"]').count()) === 1, "the coral isn't shown sold");
+    expect((await stock("royal-gramma", "Standard")).onHand === fish.onHand - 1, "fish stock didn't go down");
+    expect((await stock("reef-salt-mix", "7 kg")).onHand === salt.onHand - 1, "salt stock didn't go down");
+    expect((await q(`SELECT status::text FROM "Specimen" WHERE code = 'CF-SPS-0145'`))[0].status === "SOLD", "coral not sold");
+    mixedPage = p;
+  });
+
+  /* ───────── A failed payment, then Try again ───────── */
+  await check("Payment fails, then succeeds on Try again", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/corals/sps/fox-flame-acropora/cf-sps-0142", { name: "Fox Flame Acropora" });
+    await toCheckout(p);
+    await fillContact(p, { email: "retry@example.com", name: "Nur Aisyah" });
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    await payAtHitPay(p, panel, "Fail");
+    await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
+    const message = p.locator("[data-hold-message]");
+    await eventually("the failed-payment message", async () =>
+      /^Payment didn.t go through\. Your items are still held for \d\d:\d\d\.$/.test(await message.innerText()),
+    );
+    expect((await q(`SELECT status::text FROM "Specimen" WHERE code = 'CF-SPS-0142'`))[0].status === "RESERVED", "the coral isn't still held");
+    const first = (await fake.paymentRequests()).filter((r) => r.form.reference_number === number);
+    expect(first.length === 1, `${first.length} payment requests before Try again`);
+    await p.getByRole("button", { name: "Try again" }).click();
+    await p.waitForURL(/:4010\/checkout\/fake_/);
+    const again = (await fake.paymentRequests()).filter((r) => r.form.reference_number === number);
+    expect(again.length === 2, `${again.length} payment requests after Try again`);
+    await p.getByRole("button", { name: "Pay", exact: true }).click();
+    await confirmationFor(p, number);
+    const payments = await q(`SELECT p.status::text FROM "Payment" p JOIN "Order" o ON o.id = p."orderId" WHERE o.number = $1 ORDER BY p."createdAt"`, [
+      number,
+    ]);
+    expect(payments.map((x) => x.status).join(",") === "FAILED,COMPLETED", `payments are ${payments.map((x) => x.status)}`);
+    expect((await q(`SELECT count(*)::int AS n FROM "Order" WHERE "contactEmail" = 'retry@example.com'`))[0].n === 1, "Try again made a second order");
+  });
+
+  /* ───────── Order lookup ───────── */
+  await check("Order lookup by number and email", async () => {
+    expect(paidCoral, "needs the paid coral order from the first journey");
+    const p = await fresh(desktop);
+    await p.goto(BASE + "/order-lookup", { waitUntil: "load" });
+    await p.locator('form[data-hydrates][data-ready="true"]').waitFor();
+    // A wrong email, then a wrong number: the same words, whichever was wrong.
+    await p.fill("#number", paidCoral.number);
+    await p.fill("#email", "someone.else@example.com");
+    await p.getByRole("button", { name: "Check order" }).click();
+    // (Next.js keeps an empty role=alert route announcer on every page, so the lookup's own alert is the one in the form.)
+    const alert = p.locator("form [role=alert]");
+    await alert.waitFor();
+    const miss = await alert.innerText();
+    expect(/We couldn.t find that order\./.test(miss), `miss says "${miss}"`);
+    await p.fill("#number", "CF-99999");
+    await p.fill("#email", paidCoral.email);
+    await p.getByRole("button", { name: "Check order" }).click();
+    await p.getByRole("button", { name: "Check order" }).waitFor(); // back from "Checking…"
+    await eventually("the same miss words", async () => (await alert.innerText()) === miss);
+    // The right pair, in other letters and with spaces, finds it.
+    await p.fill("#number", ` ${paidCoral.number.toLowerCase()} `);
+    await p.fill("#email", paidCoral.email.toUpperCase());
+    await p.getByRole("button", { name: "Check order" }).click();
+    const summary = p.locator("[data-order-summary]");
+    await summary.waitFor();
+    expect((await summary.locator("[data-order-status]").innerText()) === "Paid, being prepared", "status words");
+    const text = await summary.innerText();
+    for (const t of [`Order ${paidCoral.number}`, "Walt Disney Acropora", "CF-SPS-0141", money(16_000), "Collection:", "Payment confirmed"])
+      expect(text.includes(t), `the summary is missing "${t}"`);
+    expect(!text.includes(paidCoral.email) && !text.includes("9123"), "the summary shows contact details");
+  });
+
+  /* ───────── Phone width ───────── */
+  await check("Phone: checkout without sideways scrolling", async () => {
+    for (const device of [phone, { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true }]) {
+      const p = await fresh(device);
+      await addToBag(p, "/marine-life/fish/yellow-watchman-goby", { name: "Yellow Watchman Goby" });
+      await toCheckout(p);
+      await noSidewaysScroll(p, "checkout");
+      await p.getByText("Deliver to me").click();
+      await noSidewaysScroll(p, "checkout, delivery");
+      await p.getByText("Collect in store").click();
+      await fillContact(p, { email: "phone@example.com", name: "Tan Mei Ling", phone: "8123 456" });
+      await p.getByRole("checkbox").check();
+      // A short phone number is caught here, with the server's own words.
+      await p.getByRole("button", { name: /^Pay S\$/ }).click();
+      await p.getByRole("alert").filter({ hasText: "Please enter an 8-digit Singapore phone number." }).waitFor();
+      await p.fill("#phone", "8123 4567");
+      const { panel, number } = await placeOrder(p);
+      await noSidewaysScroll(p, "hold panel");
+      // Cancel gives the goby back at once.
+      await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+      await panel.waitFor({ state: "detached" });
+      expect((await orderRow(number)).status === "CANCELLED", "cancel didn't release the order");
+      expect((await stock("yellow-watchman-goby", "Standard")).reserved === 0, "the goby is still held");
+      await p.goto(BASE + "/order-lookup", { waitUntil: "load" });
+      await noSidewaysScroll(p, "order lookup");
+      await p.goto(BASE + `/checkout/return?order=${number}`, { waitUntil: "load" });
+      await noSidewaysScroll(p, "return page");
+      await p.close();
+    }
+  });
+
+  /* ───────── A changed bag, and a lost answer ───────── */
+  await check("A changed bag gets a fresh attempt, not the old order", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/equipment/reef-salt-mix", { size: /7 kg/, name: "Reef Salt Mix" });
+    await toCheckout(p);
+    await fillContact(p, { email: "changed@example.com", name: "Ravi Kumar" });
+    // The first answer is lost on the way back: the order is placed, the page never hears.
+    const keys = [];
+    let lose = true;
+    await p.route("**/checkout", async (route) => {
+      const req = route.request();
+      if (req.method() !== "POST") return route.continue();
+      keys.push(JSON.parse(req.postData() || "[]")[0]?.idempotencyKey);
+      if (!lose) return route.continue();
+      lose = false;
+      await route.fetch();
+      return route.abort("failed");
+    });
+    await p.getByRole("button", { name: /^Pay S\$/ }).click();
+    await p.getByRole("alert").filter({ hasText: "We couldn't reach the shop" }).waitFor();
+    const lost = await eventually(
+      "the lost order",
+      async () => (await q(`SELECT number FROM "Order" WHERE "contactEmail" = 'changed@example.com'`))[0]?.number,
+    );
+    // The shopper adds one more in the bag, then pays again: a new attempt and a new order for the new bag.
+    await p.getByRole("button", { name: /^Bag/ }).click();
+    const drawer = p.getByRole("dialog", { name: "Your bag" });
+    await drawer.getByRole("button", { name: "Increase quantity" }).click();
+    await p.keyboard.press("Escape");
+    await p.locator("form aside").getByText("× 2").first().waitFor();
+    const { panel, number } = await placeOrder(p);
+    expect(number !== lost, `the changed bag got the old order ${lost}`);
+    expect(keys.length === 2 && keys[0] && keys[1] && keys[0] !== keys[1], `keys were ${JSON.stringify(keys)}`);
+    expect((await p.getByText("Your bag changed").count()) === 0, "the page reused the old key");
+    expect((await panel.innerText()).includes("× 2"), "the panel doesn't show the new quantity");
+    const lines = await q(`SELECT o.number, i.quantity FROM "OrderItem" i JOIN "Order" o ON o.id = i."orderId" WHERE o.number = ANY($1) ORDER BY o.number`, [
+      [lost, number],
+    ]);
+    expect(
+      JSON.stringify(lines.map((l) => [l.number, l.quantity])) ===
+        JSON.stringify([
+          [lost, 1],
+          [number, 2],
+        ]),
+      `lines ${JSON.stringify(lines)}`,
+    );
+    await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await panel.waitFor({ state: "detached" });
+  });
+
+  await check("A lost answer, pressed again unchanged, finds the same order and can still cancel it", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/additives/two-part-calcium-alkalinity", { name: "Two-part Calcium" });
+    await toCheckout(p);
+    await fillContact(p, { email: "lost@example.com", name: "Siti Rahman" });
+    let lose = true;
+    await p.route("**/checkout", async (route) => {
+      if (route.request().method() !== "POST" || !lose) return route.continue();
+      lose = false;
+      await route.fetch();
+      return route.abort("failed");
+    });
+    await p.getByRole("button", { name: /^Pay S\$/ }).click();
+    await p.getByRole("alert").filter({ hasText: "We couldn't reach the shop" }).waitFor();
+    const lost = await eventually("the lost order", async () => (await q(`SELECT number FROM "Order" WHERE "contactEmail" = 'lost@example.com'`))[0]?.number);
+    const { panel, number } = await placeOrder(p);
+    expect(number === lost, `pressing again made ${number} instead of finding ${lost}`);
+    // The cookie came with the repeat, so this browser can still cancel it.
+    await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await panel.waitFor({ state: "detached" });
+    expect((await orderRow(number)).status === "CANCELLED", "cancel didn't work after the lost answer");
+    expect((await q(`SELECT count(*)::int AS n FROM "Order" WHERE "contactEmail" = 'lost@example.com'`))[0].n === 1, "a second order was made");
+  });
+
+  /* ───────── Back from HitPay without paying ───────── */
+  await check("Back from HitPay without paying: checkout shows the same hold again, and the bag keeps its items", async () => {
+    const p = await fresh(phone);
+    await addToBag(p, "/corals/sps/pink-birdsnest/cf-sps-0133", { name: "Pink Birdsnest" });
+    await addToBag(p, "/marine-life/fish/yellow-watchman-goby", { name: "Yellow Watchman Goby" });
+    await toCheckout(p);
+    await fillContact(p, { email: "back@example.com", name: "Tan Wei Ming" });
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    await panel.getByRole("link", { name: "Pay now" }).click();
+    await p.waitForURL(/:4010\/checkout\/fake_/);
+    await p.goBack();
+    await p.waitForURL(/\/checkout\/?$/);
+    // A fresh load (not the browser's saved copy) finds the order through its cookie and opens its hold again.
+    await p.reload({ waitUntil: "load" });
+    const again = p.getByRole("dialog", { name: "Held for you while you pay" });
+    await again.waitFor();
+    expect((await again.locator("[data-order-number]").innerText()).trim() === number, "a different order on return");
+    expect((await again.locator("[data-status-flip]").getAttribute("data-status")) === "RESERVED", "the coral isn't shown held");
+    // The bag, looked up again with the cookie, still holds both lines while they are held for this shopper.
+    await again.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await again.waitFor({ state: "detached" });
+    expect((await orderRow(number)).status === "CANCELLED", "cancel didn't release the order");
+    await p.reload({ waitUntil: "load" });
+    await p.locator('form[data-hydrates][data-ready="true"]').waitFor();
+    const aside = await p.locator("form aside").innerText();
+    expect(aside.includes("Pink Birdsnest") && aside.includes("Yellow Watchman Goby"), `the bag lost lines: ${aside}`);
+    expect((await q(`SELECT count(*)::int AS n FROM "Order" WHERE "contactEmail" = 'back@example.com'`))[0].n === 1, "a second order was made");
+  });
+
+  /* ───────── The order cookie ───────── */
+  await check("The return page shows nothing without the order cookie", async () => {
+    expect(paidCoral, "needs the paid coral order from the first journey");
+    const p = await fresh(desktop);
+    for (const path of [`/checkout/return?order=${paidCoral.number}`, `/checkout/confirmation?order=${paidCoral.number}`, "/checkout/confirmation"]) {
+      await p.goto(BASE + path, { waitUntil: "load" });
+      await p.locator("[data-not-on-device]").waitFor();
+      expect((await p.locator("[data-not-on-device]").innerText()) === "We couldn’t find that order on this device. Use order lookup.", "wording");
+      const body = await p.locator("main").innerText();
+      expect(!body.includes("Walt Disney") && !body.includes("S$160") && !body.includes("coral@example.com"), `${path} shows something of the order`);
+      expect(await p.getByRole("link", { name: "Look up an order" }).isVisible(), "no link to order lookup");
+    }
+    // The status itself: 404 with no cookie, and with a made-up one.
+    for (const cookie of [null, `cf_order=${paidCoral.number}.${"A".repeat(43)}`]) {
+      const res = await p.request.get(`${BASE}/api/orders/${paidCoral.number}/status`, { headers: cookie ? { cookie } : {} });
+      expect(res.status() === 404 && (await res.text()) === "", `status answered ${res.status()}`);
+      expect(res.headers()["cache-control"] === "no-store", "status is cacheable");
+    }
+  });
+
+  /* ───────── No webhook yet: the return page asks HitPay after a minute ───────── */
+  await check("No webhook after a minute: the return page asks HitPay and shows Payment received, confirming…", async () => {
+    const p = await fresh(desktop);
+    // The page's own clock is driven from here, so "a minute later" takes no real minute (the hold stays real).
+    await p.clock.install();
+    await addToBag(p, "/equipment/alkalinity-test-kit", { name: "Alkalinity Test Kit" });
+    await toCheckout(p);
+    await fillContact(p, { email: "late@example.com", name: "Daniel Goh" });
+    const { panel, number } = await placeOrder(p);
+    await fake.post("/test/webhooks", { hold: true });
+    try {
+      await payAtHitPay(p, panel);
+      await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
+      await p.locator('[data-hold-mode="confirming"]').waitFor();
+      expect((await p.locator("[data-hold-message]").innerText()) === "Confirming your payment…", "confirming words");
+      await p.clock.fastForward(65_000);
+      await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
+      expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words");
+      // That check never marks the order paid: only the webhook does.
+      expect((await orderRow(number)).paid === "PENDING", "the order was marked paid without the webhook");
+    } finally {
+      await fake.post("/test/webhooks", { hold: false });
+    }
+    await p.clock.runFor(6_000);
+    await confirmationFor(p, number);
+  });
+
+  /* ───────── The hold running out ───────── */
+  await check("Hold expiry with HOLD_MINUTES=1 releases the coral", async () => {
+    const { p, panel, number, ends } = await expiry;
+    await p.getByText("The hold ended and the items are back on sale.").waitFor({ timeout: Math.max(5_000, ends - Date.now() + 15_000) });
+    expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "AVAILABLE", "the panel didn't flip the coral back");
+    // The worker releases it (every 2 seconds here): the shop offers it again.
+    await eventually("the worker's release", async () => (await orderRow(number)).status === "EXPIRED", 20_000);
+    const shop = await fresh(phone);
+    await shop.goto(BASE + "/corals/sps/yellow-purple-acropora/cf-sps-0144", { waitUntil: "load" });
+    await shop.locator('[data-status-flip][data-status="AVAILABLE"]').first().waitFor();
+    expect((await shop.getByRole("button", { name: "Add to bag" }).filter({ visible: true }).count()) > 0, "the released coral can't be bought");
+    // The shopper's bag still has it, to check out again; the return page says the hold ended.
+    await panel.getByRole("button", { name: "Start again" }).click();
+    await panel.waitFor({ state: "detached" });
+    await p.locator("form aside").getByText("Yellow & Purple Acropora").first().waitFor();
+    await p.reload({ waitUntil: "load" });
+    await p.locator('form[data-hydrates][data-ready="true"]').waitFor();
+    await p.locator("form aside").getByText("Yellow & Purple Acropora").first().waitFor();
+    await p.goto(BASE + `/checkout/return?order=${number}`, { waitUntil: "load" });
+    await p.getByRole("heading", { name: "Your hold has ended" }).waitFor();
+    await shop.close();
+  });
+
+  /* ───────── Accessibility of the new pages ───────── */
+  await check("Axe finds no serious or critical issues on checkout, the hold panel, confirmation and lookup", async () => {
+    const problems = [];
+    const scan = async (page, label) => {
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      for (const v of violations.filter((x) => x.impact === "serious" || x.impact === "critical")) {
+        // The one accepted exception (docs/design-issues-for-review.md, Storefront 15): the quiet "Photo placeholder" label.
+        const nodes = v.nodes.filter((n) => !(v.id === "color-contrast" && />Photo placeholder<\/span>/.test(n.html)));
+        if (nodes.length)
+          problems.push(
+            `${label}: ${v.id} on ${nodes
+              .map((n) => n.target.join(" "))
+              .slice(0, 3)
+              .join(" | ")}`,
+          );
+      }
+    };
+    if (mixedPage) await scan(mixedPage, "confirmation");
+    const p = await fresh({ ...desktop, reducedMotion: "reduce" });
+    await addToBag(p, "/marine-life/fish/yellow-watchman-goby", { name: "Yellow Watchman Goby" });
+    await toCheckout(p);
+    await scan(p, "checkout");
+    await fillContact(p, { email: "axe@example.com" });
+    await p.getByRole("checkbox").check();
+    const { panel } = await placeOrder(p);
+    await scan(p, "hold panel");
+    await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await panel.waitFor({ state: "detached" });
+    await p.goto(BASE + "/order-lookup", { waitUntil: "load" });
+    await scan(p, "order lookup");
+    await p.goto(BASE + "/checkout/return?order=CF-10001", { waitUntil: "load" });
+    await scan(p, "return page without the cookie");
+    expect(problems.length === 0, problems.join("\n"));
+  });
+
+  await check("No JavaScript errors", async () => {
+    const all = [...errors, ...strayLoadFailed()];
+    expect(all.length === 0, all.slice(0, 3).join(" | "));
+  });
+
+  await browser.close();
+  await worker.stop();
+  await fake.stop();
+  await db.end();
+  for (const [s, n] of results) console.log(`${s === "PASS" ? "✓" : "✗"} ${n}`);
+  const failed = results.filter(([s]) => s === "FAIL").length;
+  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  if (failed && process.env.SHOW_WORKER_LOG) console.log(worker.output());
+  process.exit(failed ? 1 : 0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

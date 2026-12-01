@@ -1,0 +1,482 @@
+"use client";
+
+/**
+ * The checkout form. It sends only what is being bought (coral codes, size ids and quantities) and the shopper's
+ * details; the server prices everything, holds the items and starts the HitPay payment (placeOrderAction). The
+ * hold panel then counts down the real hold, and "Pay now" opens HitPay's page.
+ *
+ * One idempotency key per attempt: a repeated press, or a retry after a lost answer, finds the same order. Any
+ * refusal, and any change to the bag or the details, starts a new attempt with a new key, so nobody is ever sent
+ * to pay for an older bag. The bag itself is only emptied once the order is paid (on the confirmation page).
+ */
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Loader2, Lock, Store, Truck } from "lucide-react";
+import { HoldPanel, type HoldItem } from "@/components/store/HoldPanel";
+import { useBag, type ResolvedLine } from "@/components/store/bag";
+import { StorePhoto } from "@/components/store/StorePhoto";
+import { formatPrice } from "@/lib/money";
+import { fulfilment, policies, store } from "@/config/placeholders";
+import { cancelOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
+import { isPostalCode, normalisePhone, PHONE_MESSAGE, POSTAL_MESSAGE } from "@/modules/checkout/contact";
+import type { HeldOrderView } from "@/modules/checkout/order-access";
+
+type Method = "COLLECTION" | "DELIVERY";
+/** A day the shopper can choose, with its windows, as the server worked them out. */
+export type DayChoice = { value: string; label: string; windows: string[] };
+
+type Hold = {
+  number: string;
+  mode: "pay" | "failed";
+  checkoutUrl: string | null;
+  holdEndsAt: string;
+  now: string;
+  totalCents: number;
+  items: HoldItem[];
+};
+
+const OFFLINE = "We couldn't reach the shop. Check your connection and try again.";
+const noop = () => () => {};
+
+const holdItem = (l: ResolvedLine): HoldItem => ({
+  title: l.title,
+  subtitle: l.subtitle,
+  code: l.kind === "specimen" ? l.key.slice(2) : undefined,
+  photo: l.photo,
+  qty: l.qty,
+  unitCents: l.unitCents,
+});
+
+const fromHeld = (h: HeldOrderView): Hold => ({
+  number: h.number,
+  mode: h.mode,
+  checkoutUrl: h.checkoutUrl,
+  holdEndsAt: h.holdEndsAt,
+  now: h.now,
+  totalCents: h.totalCents,
+  items: h.items.map((i) => ({ title: i.title, subtitle: i.detail, code: i.code ?? undefined, photo: i.photo, qty: i.qty, unitCents: i.unitCents })),
+});
+
+function Step({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="border-t border-line py-10 first:border-t-0 first:pt-0">
+      <h2 className="t-h3 mb-6 md:text-[28px] md:tracking-[-0.025em]">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** The phone and postal code follow the server's rules, with its words, as the shopper types. */
+function checkContact(form: HTMLFormElement) {
+  const phone = form.elements.namedItem("phone");
+  if (phone instanceof HTMLInputElement) phone.setCustomValidity(phone.value.trim() === "" || normalisePhone(phone.value) ? "" : PHONE_MESSAGE);
+  const postal = form.elements.namedItem("postal");
+  if (postal instanceof HTMLInputElement) postal.setCustomValidity(postal.value.trim() === "" || isPostalCode(postal.value.trim()) ? "" : POSTAL_MESSAGE);
+}
+
+export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method, DayChoice[]>; holdSeconds: number; held: HeldOrderView | null }) {
+  const { lines, subtotalCents, containsLivestock, ready, status, refresh, remove, setQty } = useBag();
+  const router = useRouter();
+  const hydrated = useSyncExternalStore(
+    noop,
+    () => true,
+    () => false,
+  );
+  const [paying, setPaying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [method, setMethod] = useState<Method>("COLLECTION");
+  const [date, setDate] = useState(days.COLLECTION[0]?.value ?? "");
+  const [slot, setSlot] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const [hold, setHold] = useState<Hold | null>(() => (held ? fromHeld(held) : null));
+  const [holdBusy, setHoldBusy] = useState(false);
+  const [holdError, setHoldError] = useState<string | null>(null);
+  const payButton = useRef<HTMLButtonElement>(null);
+
+  // One key per attempt. Cleared after every answer and on any change, so the next press is a new attempt.
+  const attemptKey = useRef<string | null>(null);
+  const bagShape = lines.map((l) => `${l.key}:${l.qty}`).join("|");
+  useEffect(() => {
+    attemptKey.current = null;
+  }, [bagShape]);
+
+  // Prices and stock are checked with the server whenever checkout opens.
+  useEffect(() => refresh(), [refresh]);
+
+  const choices = days[method];
+  const day = choices.find((d) => d.value === date) ?? choices[0];
+  const windows = day?.windows ?? [];
+  const window_ = windows.includes(slot) ? slot : (windows[0] ?? "");
+  const deliveryCents = method === "DELIVERY" ? fulfilment.deliveryFeeCents : 0;
+  const total = subtotalCents + deliveryCents;
+
+  const closeHold = useCallback(() => {
+    setHold(null);
+    setHoldError(null);
+    setPaying(false);
+    // Return keyboard focus to where the shopper was: the Pay button.
+    requestAnimationFrame(() => payButton.current?.focus());
+  }, []);
+
+  /** Cancel (or Start again): the order is released at once, so its items are back on sale. */
+  const cancelHold = useCallback(async () => {
+    if (!hold) return;
+    setHoldBusy(true);
+    const r = await cancelOrderAction(hold.number).catch(() => null);
+    setHoldBusy(false);
+    if (!r) return setHoldError(OFFLINE);
+    if (!r.ok && r.error === "This order has already been paid.") return router.push(`/checkout/confirmation?order=${encodeURIComponent(hold.number)}`);
+    closeHold();
+  }, [hold, closeHold, router]);
+
+  const retry = useCallback(async () => {
+    if (!hold) return;
+    setHoldBusy(true);
+    setHoldError(null);
+    const r = await retryPaymentAction(hold.number).catch(() => null);
+    if (r?.ok) return window.location.assign(r.checkoutUrl);
+    setHoldBusy(false);
+    setHoldError(r ? r.error : OFFLINE);
+  }, [hold]);
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (paying || hold) return; // a second press while an order is on its way or held does nothing
+    const form = e.currentTarget;
+    checkContact(form);
+    if (!form.checkValidity()) {
+      // Take the shopper straight to the first missing or wrong detail.
+      const first = form.querySelector<HTMLInputElement>(":invalid");
+      setError(first?.validity.customError ? first.validationMessage : "Please complete the highlighted details.");
+      first?.scrollIntoView({ behavior: "smooth", block: "center" });
+      first?.focus({ preventScroll: true });
+      form.reportValidity();
+      return;
+    }
+    setError(null);
+    setPaying(true);
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(name) ?? "").trim();
+    const placed = lines.map(holdItem);
+    attemptKey.current ??= crypto.randomUUID();
+    const input = {
+      lines: lines.map((l) =>
+        l.kind === "specimen" ? { kind: "specimen" as const, code: l.key.slice(2) } : { kind: "variant" as const, variantId: l.key.slice(2), qty: l.qty },
+      ),
+      email: text("email"),
+      name: text("name"),
+      phone: text("phone"),
+      method,
+      date: text("date"),
+      window: text("slot"),
+      ...(method === "DELIVERY"
+        ? { address: { postalCode: text("postal"), street: text("street"), unit: text("unit") || undefined, building: text("building") || undefined } }
+        : {}),
+      livestockTermsAccepted: containsLivestock && agreed,
+      idempotencyKey: attemptKey.current,
+    };
+    let r: Awaited<ReturnType<typeof placeOrderAction>>;
+    try {
+      r = await placeOrderAction(input);
+    } catch {
+      // The answer was lost: the same key is kept, so pressing Pay again finds the order if it was placed.
+      setPaying(false);
+      setError(OFFLINE);
+      return;
+    }
+    attemptKey.current = null;
+    if (!r.ok) {
+      setPaying(false);
+      setError(r.error);
+      if (r.gone) {
+        // The bag drops what has gone and keeps what is left of the rest.
+        for (const code of r.gone.codes) remove(`s:${code}`);
+        for (const v of r.gone.variants) {
+          if (v.available > 0) setQty(`v:${v.variantId}`, v.available);
+          else remove(`v:${v.variantId}`);
+        }
+        refresh();
+      }
+      return;
+    }
+    setHold({ number: r.number, mode: "pay", checkoutUrl: r.checkoutUrl, holdEndsAt: r.holdEndsAt, now: r.now, totalCents: r.totalCents, items: placed });
+  }
+
+  const panel = hold && (
+    <HoldPanel
+      key={`${hold.number}-${hold.holdEndsAt}`}
+      number={hold.number}
+      items={hold.items}
+      totalCents={hold.totalCents}
+      endsAt={hold.holdEndsAt}
+      serverNow={hold.now}
+      holdSeconds={holdSeconds}
+      mode={hold.mode}
+      checkoutUrl={hold.checkoutUrl}
+      busy={holdBusy}
+      error={holdError}
+      onRetry={retry}
+      onCancel={cancelHold}
+    />
+  );
+
+  if (!ready) return <div data-surface="reading" className="surface-reading min-h-dvh bg-surface" />;
+
+  if (lines.length === 0) {
+    const offline = status === "error";
+    return (
+      <div data-surface="reading" className="surface-reading min-h-dvh bg-surface text-fg">
+        <div className="container-content flex min-h-[75vh] flex-col items-center justify-center pt-12 text-center">
+          {error && (
+            <p role="alert" className="t-small mb-6 max-w-[42ch] text-[#f5a090]">
+              {error}
+            </p>
+          )}
+          <h1 className="t-section">{offline ? <>Couldn&rsquo;t update prices</> : "Your bag is empty"}</h1>
+          <p className="t-sub mt-4 text-fg-2">
+            {offline ? "Your bag is safe. Check your connection and try again." : "Add a coral or two, then come back to check out."}
+          </p>
+          {offline ? (
+            <button type="button" className="btn btn-primary mt-8" onClick={refresh}>
+              Try again
+            </button>
+          ) : (
+            <Link href="/new-arrivals" className="btn btn-primary mt-8">
+              See new arrivals
+            </Link>
+          )}
+        </div>
+        {panel}
+      </div>
+    );
+  }
+
+  return (
+    <div data-surface="reading" className="surface-reading min-h-dvh bg-surface text-fg">
+      <div className="container-wide pt-24 pb-24 lg:pt-28">
+        <h1 className="t-section">Checkout</h1>
+        <p className="t-sub mt-3 text-fg-2">No account needed.</p>
+
+        <form
+          className="mt-12 grid gap-12 lg:grid-cols-12 lg:gap-16"
+          noValidate
+          data-hydrates=""
+          data-ready={hydrated ? "true" : undefined}
+          onChange={() => {
+            // Any change to the details is a new attempt.
+            attemptKey.current = null;
+          }}
+          onInput={(e) => checkContact(e.currentTarget)}
+          onSubmit={submit}
+        >
+          <div className="min-w-0 lg:col-span-7">
+            <Step title="How would you like to get your order?">
+              <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Collection or delivery">
+                {(
+                  [
+                    { id: "COLLECTION", icon: Store, title: "Collect in store", desc: store.address, price: "Free" },
+                    {
+                      id: "DELIVERY",
+                      icon: Truck,
+                      title: "Deliver to me",
+                      desc: "Singapore addresses only",
+                      price: `${formatPrice(fulfilment.deliveryFeeCents)} (to be confirmed)`,
+                    },
+                  ] as const
+                ).map((o) => {
+                  const on = method === o.id;
+                  return (
+                    <label
+                      key={o.id}
+                      className={`flex cursor-pointer flex-col rounded-[10px] border bg-surface-2 p-5 transition-colors ${on ? "border-accent ring-1 ring-accent" : "border-field hover:border-fg-2"}`}
+                    >
+                      <input
+                        type="radio"
+                        name="method"
+                        className="sr-only"
+                        checked={on}
+                        onChange={() => {
+                          setMethod(o.id);
+                          setDate(days[o.id][0]?.value ?? "");
+                        }}
+                      />
+                      <o.icon className="size-6" strokeWidth={1.4} aria-hidden />
+                      <span className="mt-4 text-[17px] font-semibold">{o.title}</span>
+                      <span className="t-small mt-1 text-fg-2">{o.desc}</span>
+                      <span className="t-small mt-3">{o.price}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </Step>
+
+            <Step title={method === "COLLECTION" ? "When would you like to collect?" : "Where should we deliver?"}>
+              {method === "DELIVERY" && (
+                <div className="mb-5 grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="postal" className="label">
+                      Postal code
+                    </label>
+                    <input id="postal" name="postal" required inputMode="numeric" autoComplete="postal-code" maxLength={6} className="field tabular" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="street" className="label">
+                      Block and street
+                    </label>
+                    <input id="street" name="street" required autoComplete="address-line1" maxLength={200} className="field" />
+                  </div>
+                  <div>
+                    <label htmlFor="unit" className="label">
+                      Unit
+                    </label>
+                    <input id="unit" name="unit" autoComplete="address-line2" maxLength={20} className="field" placeholder="#12-345" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="building" className="label">
+                      Building name (optional)
+                    </label>
+                    <input id="building" name="building" maxLength={100} className="field" />
+                  </div>
+                </div>
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="date" className="label">
+                    Date
+                  </label>
+                  <select id="date" name="date" required className="field" value={day?.value ?? ""} onChange={(e) => setDate(e.target.value)}>
+                    {choices.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="slot" className="label">
+                    Time
+                  </label>
+                  <select id="slot" name="slot" required className="field" value={window_} onChange={(e) => setSlot(e.target.value)}>
+                    {windows.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p className="t-small mt-3 text-fg-2">Available days and times are still to be confirmed by the shop.</p>
+            </Step>
+
+            <Step title="How can we reach you?">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label htmlFor="email" className="label">
+                    Email
+                  </label>
+                  <input id="email" name="email" type="email" required autoComplete="email" maxLength={254} className="field" />
+                  <p className="t-small mt-2 text-fg-2">We&rsquo;ll send your confirmation and updates here.</p>
+                </div>
+                <div>
+                  <label htmlFor="name" className="label">
+                    Full name
+                  </label>
+                  <input id="name" name="name" required autoComplete="name" maxLength={100} className="field" />
+                </div>
+                <div>
+                  <label htmlFor="phone" className="label">
+                    Mobile number
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-[17px] text-fg-2">+65</span>
+                    <input
+                      id="phone"
+                      name="phone"
+                      required
+                      inputMode="tel"
+                      autoComplete="tel-national"
+                      placeholder="8123 4567"
+                      maxLength={30}
+                      className="field pl-14"
+                    />
+                  </div>
+                </div>
+              </div>
+            </Step>
+
+            {containsLivestock && (
+              <Step title="Livestock terms">
+                <p className="text-[17px] text-fg-2">{policies.livestockTerms}</p>
+                <label className="mt-6 flex cursor-pointer items-start gap-3 text-[17px]">
+                  <input
+                    type="checkbox"
+                    required
+                    className="mt-1 size-5 shrink-0 accent-[var(--color-accent)]"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                  />
+                  I accept the livestock terms and will be ready to receive live animals on the date I chose.
+                </label>
+              </Step>
+            )}
+          </div>
+
+          <aside className="min-w-0 lg:col-span-5">
+            <div className="rounded-[10px] border border-line bg-surface-2 p-6 md:p-8 lg:sticky lg:top-20">
+              <h2 className="t-h3">Your bag</h2>
+              <ul className="mt-4">
+                {lines.map((l) => (
+                  <li key={l.key} className="flex items-center gap-4 border-b border-line py-4">
+                    <div className="w-16 shrink-0 overflow-hidden rounded-xl">
+                      <StorePhoto photo={l.photo} alt={l.photoLabel} tone={l.kind === "specimen" ? "specimen" : "white"} compact sizes="64px" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[15px] font-semibold">{l.title}</p>
+                      <p className="t-small text-fg-2">
+                        {l.subtitle}
+                        {l.qty > 1 ? ` × ${l.qty}` : ""}
+                      </p>
+                    </div>
+                    <span className="tabular text-[15px]">{formatPrice(l.unitCents * l.qty)}</span>
+                  </li>
+                ))}
+              </ul>
+              <dl className="mt-4 space-y-2 text-[15px]">
+                <div className="flex justify-between">
+                  <dt className="text-fg-2">Subtotal</dt>
+                  <dd className="tabular">{formatPrice(subtotalCents)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-fg-2">{method === "COLLECTION" ? "Collection" : "Delivery"}</dt>
+                  <dd className="tabular">{deliveryCents ? formatPrice(deliveryCents) : "Free"}</dd>
+                </div>
+                <div className="flex justify-between border-t border-line pt-4 text-[21px] font-semibold tracking-[-0.02em]">
+                  <dt>Total</dt>
+                  <dd className="tabular">{formatPrice(total)}</dd>
+                </div>
+              </dl>
+              <p className="t-small mt-2 text-fg-2">{policies.priceNote}</p>
+              <button ref={payButton} type="submit" className="btn btn-primary btn-lg mt-8 w-full" disabled={paying} aria-live="polite">
+                {paying ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" /> Holding your items…
+                  </>
+                ) : (
+                  <>Pay {formatPrice(total)}</>
+                )}
+              </button>
+              {error && (
+                <p role="alert" className="t-small mt-3 text-center text-[#f5a090]">
+                  {error}
+                </p>
+              )}
+              <p className="t-small mt-4 flex items-start justify-center gap-1.5 text-center text-fg-2">
+                <Lock className="mt-0.5 size-3.5 shrink-0" /> Pay securely with PayNow or card on HitPay. We never see your card details.
+              </p>
+            </div>
+          </aside>
+        </form>
+      </div>
+      {panel}
+    </div>
+  );
+}

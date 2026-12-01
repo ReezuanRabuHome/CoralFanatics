@@ -1,7 +1,8 @@
 /**
  * The "Held for you" countdown (motion 4): what the hold looks like after
- * elapsedMs. The default hold is 15 minutes, matching the reservation timeout
- * in Deliverable 8. speed > 1 compresses it for demos and tests (?fasthold=1).
+ * elapsedMs of a hold lasting totalSeconds (the server's HOLD_MINUTES; 15 by
+ * default, matching the reservation timeout in Deliverable 8). speed > 1
+ * compresses time (unit tests only; the shop always counts in real time).
  * Under reduced motion the bar steps down once a minute instead of draining.
  * Pure, so it can be unit-tested.
  */

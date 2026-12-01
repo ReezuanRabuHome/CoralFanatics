@@ -1,14 +1,19 @@
 /**
- * Consumer journey checks for the prototype, written from a shopper's point of view.
+ * Consumer journey checks, written from a shopper's point of view.
  *
- * Run against a running site:   npm run build && npm start   (then, in another terminal)
- *                               BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs
+ * Run against a running site started with the checkout settings (the script starts the fake HitPay on port 4010
+ * itself, for the checkout steps; see tests/e2e/checkout-journeys.cjs for the full list):
+ *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup
+ *   npm run build && DATABASE_URL=$DATABASE_URL_TEST HITPAY_API_BASE=http://localhost:4010 HITPAY_API_KEY=e2e-hitpay-key \
+ *     HITPAY_WEBHOOK_SALT=e2e-hitpay-salt HOLD_MINUTES=1 EMAIL_TRANSPORT=log npm start
+ *   BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs
  * Requires Playwright with Chromium available (`require("playwright")`).
  * Exits non-zero if any check fails.
  */
 const { readFileSync } = require("node:fs");
 const { chromium, devices } = require("playwright");
 const { AxeBuilder } = require("@axe-core/playwright");
+const { startFakeHitPay } = require("./lib/checkout-env.cjs");
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 
 const results = [];
@@ -24,7 +29,15 @@ function expect(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
+/** On the open hold panel: Pay now, then Pay on the fake HitPay page. */
+async function payAtHitPay(page) {
+  await page.getByRole("dialog", { name: "Held for you while you pay" }).getByRole("link", { name: "Pay now" }).click();
+  await page.waitForURL(/:4010\/checkout\//);
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+}
+
 (async () => {
+  const fake = await startFakeHitPay(BASE);
   const browser = await chromium.launch();
   const errors = [];
   const watch = (page) => {
@@ -101,6 +114,7 @@ function expect(cond, msg) {
   await check("Checkout: missing details are pointed out, not silently blocked", async () => {
     await m.getByRole("link", { name: "Checkout" }).click();
     await m.waitForURL(/\/checkout\/?$/);
+    await m.locator('form[data-ready="true"]').waitFor();
     await m.getByRole("button", { name: /^Pay/ }).click();
     expect(await m.getByRole("alert").filter({ hasText: "highlighted" }).isVisible(), "no validation message");
     expect(/\/checkout\/?$/.test(m.url()), "should stay on checkout");
@@ -122,22 +136,28 @@ function expect(cond, msg) {
     expect((await m.getByText(/^GST$/).count()) === 0, "a GST line is still shown");
     await m.getByRole("button", { name: /^Pay/ }).click();
     await m.getByRole("heading", { name: "Held for you while you pay" }).waitFor();
-    await m.getByRole("button", { name: "Simulate successful payment" }).click();
-    await m.waitForURL(/\/checkout\/confirmation/, { timeout: 8000 });
+    await payAtHitPay(m);
+    await m.waitForURL(/\/checkout\/confirmation/, { timeout: 15000 });
     await m.getByRole("heading", { name: /Thank you, Alex/ }).waitFor({ timeout: 3000 });
     expect(await m.getByText("Reef Salt Mix").isVisible(), "ordered item missing on confirmation");
     await m.waitForTimeout(500);
     expect((await m.locator('[data-status-flip][data-status="SOLD"]').count()) > 0, "coral not shown as sold");
+    await m
+      .getByRole("button", { name: /Bag, 0 items/ })
+      .waitFor({ timeout: 5000 })
+      .catch(() => {});
     expect((await m.getByRole("button", { name: /Bag, 0 items/ }).count()) === 1, "bag not emptied");
   });
 
   await check("Order lookup finds the order just placed", async () => {
     const number = (await m.locator("[data-order-number]").innerText()).trim();
     await m.goto(BASE + "/order-lookup", { waitUntil: "load" });
+    await m.locator('form[data-ready="true"]').waitFor();
     await m.fill("#number", number);
     await m.fill("#email", "shopper@example.com");
     await m.getByRole("button", { name: "Check order" }).click();
-    expect(await m.getByText("Payment confirmed").isVisible(), "order status not shown");
+    await m.getByText("Payment confirmed").waitFor({ timeout: 5000 });
+    expect(await m.getByText("Paid, being prepared").isVisible(), "order status not shown");
   });
 
   /* ───────── Desktop shopper: search, browse, collection ───────── */
@@ -307,14 +327,15 @@ function expect(cond, msg) {
     await d.getByRole("button", { name: "Add to bag" }).first().click();
     await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
     await d.waitForURL(/\/checkout\/?$/);
+    await d.locator('form[data-ready="true"]').waitFor();
     await d.fill("#email", "desk@example.com");
     await d.fill("#name", "Sam Lim");
     await d.fill("#phone", "91234567");
     await d.locator("input[type=checkbox][required]").check();
     await d.getByRole("button", { name: /^Pay/ }).click();
-    await d.getByRole("button", { name: "Simulate successful payment" }).click();
-    await d.waitForURL(/\/checkout\/confirmation/, { timeout: 8000 });
-    await d.getByText(/ready to collect/).waitFor({ timeout: 3000 });
+    await payAtHitPay(d);
+    await d.waitForURL(/\/checkout\/confirmation/, { timeout: 15000 });
+    await d.getByText(/ready to collect/).waitFor({ timeout: 5000 });
   });
 
   await check("Escape closes the bag drawer", async () => {
@@ -331,35 +352,30 @@ function expect(cond, msg) {
     await d.getByRole("button", { name: "Add to bag" }).first().click();
     await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
     await d.waitForURL(/\/checkout\/?$/);
+    await d.locator('form[data-ready="true"]').waitFor();
     await d.fill("#email", "hold@example.com");
     await d.fill("#name", "Kim Tan");
     await d.fill("#phone", "91234567");
     await d.locator("input[type=checkbox][required]").check();
     const pay = d.getByRole("button", { name: /^Pay/ });
+    const panel = d.getByRole("dialog", { name: "Held for you while you pay" });
     await pay.click();
     await pay.click({ force: true, timeout: 500 }).catch(() => {});
-    expect((await d.getByRole("dialog", { name: "Held for you while you pay" }).count()) === 1, "panel missing or doubled");
+    await panel.waitFor();
     await d.waitForTimeout(500);
+    expect((await panel.count()) === 1, "panel missing or doubled");
     expect((await d.locator("[data-status-flip]").first().getAttribute("data-status")) === "RESERVED", "not reserved");
+    const firstEnds = Date.parse(await panel.getAttribute("data-hold-ends-at"));
+    // Cancel releases the real hold (an order, since Phase 5) and keeps the form.
     await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
-    expect((await d.getByRole("dialog", { name: "Held for you while you pay" }).count()) === 0, "panel did not close");
+    await panel.waitFor({ state: "detached" });
     expect((await d.inputValue("#email")) === "hold@example.com", "form not kept");
+    await d.waitForTimeout(1100);
     await pay.click();
-    expect(/^1[45]:/.test(await d.locator("[data-hold-remaining]").innerText()), "hold did not restart");
+    await panel.waitFor();
+    expect(Date.parse(await panel.getAttribute("data-hold-ends-at")) > firstEnds, "hold did not restart");
     await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
-  });
-
-  await check("Hold expiry releases the items (fast demo)", async () => {
-    await d.goto(BASE + "/checkout?fasthold=1", { waitUntil: "load" });
-    await d.fill("#email", "hold@example.com");
-    await d.fill("#name", "Kim Tan");
-    await d.fill("#phone", "91234567");
-    await d.locator("input[type=checkbox][required]").check();
-    await d.getByRole("button", { name: /^Pay/ }).click();
-    await d.getByText("The hold ended and the items are back on sale.").waitFor({ timeout: 40000 });
-    expect(await d.getByRole("button", { name: "Start again" }).isVisible(), "no Start again");
-    expect((await d.locator("[data-status-flip]").first().getAttribute("data-status")) === "AVAILABLE", "not released");
-    await d.getByRole("button", { name: "Start again" }).click();
+    await panel.waitFor({ state: "detached" });
   });
 
   await check("Unknown pages show a friendly 404", async () => {
@@ -448,6 +464,7 @@ function expect(cond, msg) {
     await d.getByRole("button", { name: "Add to bag" }).first().click();
     await d.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).click();
     await d.waitForURL(/\/checkout\/?$/);
+    await d.locator('form[data-ready="true"]').waitFor();
     await d.fill("#email", "focus@example.com");
     await d.fill("#name", "Kim Tan");
     await d.fill("#phone", "91234567");
@@ -455,11 +472,13 @@ function expect(cond, msg) {
     if (await agree.count()) await agree.check();
     await d.getByRole("button", { name: /^Pay/ }).click();
     const dialog = d.getByRole("dialog", { name: "Held for you while you pay" });
+    await dialog.waitFor();
     for (let i = 0; i < 8; i++) {
       await d.keyboard.press("Tab");
       expect(await dialog.evaluate((el) => el.contains(document.activeElement)), `focus left the dialog after ${i + 1} Tabs`);
     }
     await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await dialog.waitFor({ state: "detached" });
     await d.waitForTimeout(200);
     expect(/^Pay/.test(await d.evaluate(() => document.activeElement?.textContent?.trim() ?? "")), "focus did not return to Pay");
   });
@@ -926,6 +945,7 @@ function expect(cond, msg) {
   });
 
   await browser.close();
+  await fake.stop();
   for (const [s, n] of results) console.log(`${s === "PASS" ? "✓" : "✗"} ${n}`);
   const failed = results.filter(([s]) => s === "FAIL").length;
   console.log(`\n${results.length - failed}/${results.length} checks passed`);

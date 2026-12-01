@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { policies } from "@/config/placeholders";
 import { env } from "@/env";
@@ -10,6 +10,7 @@ import { parse, Refusal, refuse } from "@/modules/shared/service";
 import { MAX_BAG_LINES, MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
 import { categoryTree } from "@/modules/storefront/map";
 import { visibleProductWhere, visibleSpecimenWhere } from "@/modules/storefront/visibility";
+import { PHONE_MESSAGE, POSTAL_MESSAGE } from "./contact";
 import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
 
 /**
@@ -51,15 +52,15 @@ const REPLAY_WAIT_MS = 12_000;
 export const PAYMENT_FAILED = "We couldn't start the payment. Nothing was charged. Please try again.";
 export const TERMS_REQUIRED = "Please accept the livestock terms to continue.";
 const COLLECTION_ONLY = "Some items can only be collected in store.";
-const CHECKOUT_ENDED = "This checkout has ended. Please check your bag and try again.";
-const ALREADY_PAID = "This order has already been paid.";
+export const CHECKOUT_ENDED = "This checkout has ended. Please check your bag and try again.";
+export const ALREADY_PAID = "This order has already been paid.";
 const STILL_STARTING = "We're still starting the payment for this order. Please try again in a moment.";
 const NO_LONGER = "is no longer available.";
 
 // ── Input ──
 
 const EMAIL = "Please enter a valid email address.";
-const PHONE = "Please enter an 8-digit Singapore phone number.";
+const PHONE = PHONE_MESSAGE;
 const ITEM = "Something in your bag isn't valid. Please refresh the page.";
 const lineSchema = z.discriminatedUnion(
   "kind",
@@ -112,7 +113,7 @@ type Line = CheckoutLine;
 function checkDetails(d: z.output<typeof inputSchema>, now: Date): Details {
   const phone = normalisePhone(d.phone) ?? refuse(PHONE);
   if (d.method === "DELIVERY") {
-    if (!d.address || !isPostalCode(d.address.postalCode)) refuse("Please enter a 6-digit postal code.");
+    if (!d.address || !isPostalCode(d.address.postalCode)) refuse(POSTAL_MESSAGE);
     if (!d.address!.street) refuse("Please enter your block and street.");
   }
   if (!checkoutDates(now, d.method).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
@@ -144,7 +145,8 @@ function requestHash(d: z.output<typeof inputSchema>): string {
 // ── Results ──
 
 export type GoneItems = { codes: string[]; variants: { variantId: string; available: number }[] };
-export type PlacedOrder = { number: string; checkoutUrl: string; holdEndsAt: Date; accessToken: string | null };
+/** `totalCents` is the server's total (what HitPay is asked for), so the hold panel shows the amount the shopper will pay. */
+export type PlacedOrder = { number: string; checkoutUrl: string; holdEndsAt: Date; totalCents: number; accessToken: string | null };
 /** `code: "BAG_CHANGED"`: the idempotency key was reused for a different request; the page makes a new key and tries again. */
 export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems; code?: "BAG_CHANGED" };
 export const BAG_CHANGED = "Your bag changed. Please try again.";
@@ -509,6 +511,7 @@ async function replay(key: string, hash: string): Promise<PlaceOrderResult | nul
         status: true,
         reservationExpiresAt: true,
         requestHash: true,
+        totalCents: true,
         payments: { where: { checkoutUrl: { not: null } }, orderBy: { createdAt: "desc" }, take: 1, select: { checkoutUrl: true } },
       },
     });
@@ -518,7 +521,8 @@ async function replay(key: string, hash: string): Promise<PlaceOrderResult | nul
     if (o.status === "CONFIRMED" || o.status === "COMPLETED") return { ok: false, error: ALREADY_PAID };
     if (o.status !== "PENDING_PAYMENT") return { ok: false, error: CHECKOUT_ENDED };
     const url = o.payments[0]?.checkoutUrl;
-    if (url && o.reservationExpiresAt) return { ok: true, number: o.number, checkoutUrl: url, holdEndsAt: o.reservationExpiresAt, accessToken: null };
+    if (url && o.reservationExpiresAt)
+      return { ok: true, number: o.number, checkoutUrl: url, holdEndsAt: o.reservationExpiresAt, totalCents: o.totalCents, accessToken: null };
     if (waited >= REPLAY_WAIT_MS) return { ok: false, error: STILL_STARTING };
     await sleep(250);
   }
@@ -651,7 +655,7 @@ async function startPayment(
   }
   // The hold ended while HitPay was answering (only possible with a very short hold).
   if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED };
-  return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, accessToken: token };
+  return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, totalCents, accessToken: token };
 }
 
 // ── Releasing ──
@@ -751,14 +755,36 @@ export function parseOrderCookie(value: string | null | undefined): { number: st
   return i > 0 && /^CF-\d{5,9}$/.test(number) && /^[A-Za-z0-9_-]{43}$/.test(token) ? { number, token } : null;
 }
 
+/** Equal hex hashes, compared in constant time (both are SHA-256 hex, so the lengths match unless one is missing). */
+function sameHash(a: string, b: string | null): boolean {
+  if (!b || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+}
+
 /**
- * The order a `cf_order` cookie opens, or null. The token is found by its hash (one indexed lookup), must belong
- * to the order number in the cookie, and works for 7 days from the order.
+ * The order a `cf_order` cookie opens, or null. The order is found by the number in the cookie; the SHA-256 of the
+ * cookie's token must equal its `accessTokenHash` (compared in constant time), and the link works for 7 days from
+ * the order. With `number`, the cookie must be for that order (a page address never chooses the order by itself).
  */
-export async function orderFromAccessCookie(value: string | null | undefined): Promise<{ id: string; number: string } | null> {
+export async function orderFromAccessCookie(value: string | null | undefined, number?: string): Promise<{ id: string; number: string } | null> {
   const c = parseOrderCookie(value);
-  if (!c) return null;
-  const o = await prisma.order.findUnique({ where: { accessTokenHash: sha256(c.token) }, select: { id: true, number: true, createdAt: true } });
-  if (!o || o.number !== c.number || o.createdAt.getTime() < Date.now() - ORDER_COOKIE_MAX_AGE * 1000) return null;
+  if (!c || (number !== undefined && number !== c.number)) return null;
+  const o = await prisma.order.findUnique({ where: { number: c.number }, select: { id: true, number: true, createdAt: true, accessTokenHash: true } });
+  if (!o || !sameHash(sha256(c.token), o.accessTokenHash) || o.createdAt.getTime() < Date.now() - ORDER_COOKIE_MAX_AGE * 1000) return null;
   return { id: o.id, number: o.number };
+}
+
+/**
+ * A new access token for an order, for a repeated checkout request (same idempotency key, same bag) from a browser
+ * that holds no working cookie for it: the first answer was lost on the way, so its cookie never arrived. Only the
+ * page that made the key can repeat it, so this can't hand an order to anyone else. Returns the token, or null for
+ * an order that is no longer waiting for payment.
+ */
+export async function reissueAccessToken(number: string): Promise<string | null> {
+  const token = randomBytes(32).toString("base64url");
+  const r = await prisma.order.updateMany({
+    where: { number, status: "PENDING_PAYMENT", paymentStatus: { not: "PAID" } },
+    data: { accessTokenHash: sha256(token) },
+  });
+  return r.count === 1 ? token : null;
 }

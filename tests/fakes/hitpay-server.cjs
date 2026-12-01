@@ -11,6 +11,8 @@
  *          redirect_url?reference=<id>&status=<completed|failed|canceled>
  * Testing: GET /test/requests, POST /test/reset, POST /test/mode {"mode":"ok"|"down"|"slow"}
  *          down answers 503 on /v1; slow holds /v1 answers for SLOW_MS (default 3000) so a short client timeout trips.
+ *          POST /test/webhooks {"hold":true} keeps webhooks back (the payment's status still changes, the redirect still
+ *          happens: a webhook that is late); {"hold":false} sends the ones kept back, then sends as usual again.
  */
 const http = require("node:http");
 const crypto = require("node:crypto");
@@ -28,6 +30,8 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
   let requests = [];
   let mode = "ok";
   let seq = 0;
+  let holdWebhooks = false;
+  let heldBack = [];
   const timers = new Set();
 
   const readBody = (req) =>
@@ -41,6 +45,7 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
 
   async function sendEvent(p, outcome) {
     if (!appWebhookUrl) return;
+    if (holdWebhooks) return void heldBack.push([p, outcome]);
     const body = {
       id: p.id,
       email: p.email,
@@ -105,7 +110,19 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
       requests = [];
       payments = new Map();
       mode = "ok";
+      holdWebhooks = false;
+      heldBack = [];
       return json(res, 200, { ok: true });
+    }
+    if (path === "/test/webhooks" && req.method === "POST") {
+      try {
+        holdWebhooks = JSON.parse(raw.toString() || "{}").hold === true;
+      } catch {
+        return json(res, 400, { error: "bad json" });
+      }
+      const due = holdWebhooks ? [] : heldBack.splice(0);
+      for (const [p, outcome] of due) await sendEvent(p, outcome);
+      return json(res, 200, { hold: holdWebhooks, sent: due.length });
     }
     if (path === "/test/mode" && req.method === "POST") {
       try {

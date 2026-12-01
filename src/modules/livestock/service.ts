@@ -666,9 +666,13 @@ export function getCoral(actor: Actor, coralCode: string) {
   return run(async () => {
     await requireCan(actor, "livestock.status", "You don't have permission to see livestock.");
     const s = await loadCoral(prisma, coralCode);
-    const [images, logs] = await Promise.all([
+    const [images, logs, soldLine] = await Promise.all([
       prisma.productImage.findMany({ where: { specimenId: s.id }, orderBy: { sortOrder: "asc" } }),
       prisma.auditLog.findMany({ where: { entityType: "coral", entityId: s.code }, orderBy: { createdAt: "desc" }, take: 100 }),
+      // An online sale points at its order line: staff see the order number.
+      s.status === "SOLD" && s.soldOrderItemId
+        ? prisma.orderItem.findUnique({ where: { id: s.soldOrderItemId }, select: { order: { select: { number: true } } } })
+        : null,
     ]);
     const users = new Map(
       (
@@ -690,6 +694,7 @@ export function getCoral(actor: Actor, coralCode: string) {
         publishedAt: s.publishedAt,
         reservedBy: s.reservedOrder?.number ?? null,
         reservedUntil: s.reservedUntil,
+        soldOrder: soldLine?.order.number ?? null,
         species: { id: s.product.id, name: s.product.name, scientificName: s.product.scientificName },
         images: images.map((i) => ({ id: i.id, keyBase: i.r2KeyBase, altText: i.altText, isPrimary: i.isPrimary, width: i.width, height: i.height })),
         history: logs.map((l) => ({

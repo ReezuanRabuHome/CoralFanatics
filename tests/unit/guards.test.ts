@@ -35,12 +35,22 @@ describe("guards", () => {
       reason: "The public bag drawer: lines in, server-read titles, prices and stock out; limited to 60 requests a minute per visitor.",
       mustUse: [
         /await limitRequest\(`bag:\$\{clientIp\(req\.headers\)\}`, 60, 60_000\)/,
-        /resolveBag\(parseBagLines\(/,
+        /resolveBag\(parseBagLines\(lines\), \{ heldOrderId: held\?\.id \?\? null \}\)/,
+        /const held = await orderFromAccessCookie\(cookieValue\(req\.headers, ORDER_COOKIE\)\)/,
         /MAX_BAG_LINES/,
         /"cache-control": "no-store"/,
       ],
       // The visibility rules live in the helper the route calls.
-      alsoCheck: { "src/modules/storefront/bag.ts": [/visibleSpecimenWhere/, /visibleProductWhere/, /status: "AVAILABLE"/, /v\.stock <= 0/] },
+      // A coral reserved for the shopper's own order (and the stock it holds) counts as theirs only through the order cookie.
+      alsoCheck: {
+        "src/modules/storefront/bag.ts": [
+          /visibleSpecimenWhere/,
+          /visibleProductWhere/,
+          /status: "AVAILABLE"/,
+          /status: "RESERVED" as const, reservedOrderId: opts\.heldOrderId/,
+          /const left = v\.stock \+ \(heldForMe\.get\(v\.id\) \?\? 0\);\n\s+if \(qty === undefined \|\| left <= 0\) continue;/,
+        ],
+      },
     },
     // HitPay's payment webhook. HitPay has no session: it is authenticated by the HMAC signature over the raw body, keyed with
     // HITPAY_WEBHOOK_SALT. The bytes are read with a size cap, and the signature is checked before any JSON parsing or database
@@ -55,6 +65,23 @@ describe("guards", () => {
           /if \(!verifySignature\(raw, headers\.get\("hitpay-signature"\), salt\)\)/,
           /return \{ status: 401 \}/,
         ],
+      },
+    },
+    // The return page's status poll. No account: it answers only the browser holding the order's cf_order cookie (the number must
+    // be the cookie's and the token's SHA-256 must equal the stored hash, compared in constant time); anything else is a bare 404.
+    // It returns only the status words and when the hold ends, never cached, and is limited per visitor.
+    "src/app/api/orders/[number]/status/route.ts": {
+      reason: "The return page's order status poll: only with the order's own cookie (else 404), status words and hold end only, 60 a minute per visitor.",
+      mustUse: [
+        /await limitRequest\(`order-status:\$\{clientIp\(req\.headers\)\}`, 60, 60_000\)/,
+        /orderStatus\(req\.cookies\.get\(ORDER_COOKIE\)\?\.value, number,/,
+        /if \(!r\) return new Response\(null, \{ status: 404, headers: NO_STORE \}\)/,
+        /NextResponse\.json\(\{ status: r\.status, holdEndsAt: r\.holdEndsAt \}/,
+        /"cache-control": "no-store"/,
+      ],
+      alsoCheck: {
+        "src/modules/checkout/order-access.ts": [/const access = await orderFromAccessCookie\(cookie, number\);\n\s+if \(!access\) return null;/],
+        "src/modules/checkout/service.ts": [/timingSafeEqual/, /!sameHash\(sha256\(c\.token\), o\.accessTokenHash\)/, /number !== c\.number/],
       },
     },
   };
@@ -97,6 +124,37 @@ describe("guards", () => {
     },
   };
 
+  /** Shop pages that read one shopper's own order: only through the order cookie (orderFromAccessCookie inside the loaders). */
+  const COOKIE_READERS: Record<string, { reason: string; mustUse: RegExp[] }> = {
+    "src/app/(store)/checkout/page.tsx": {
+      reason: "Checkout shows the shopper's own order still on hold again, found only through its cf_order cookie.",
+      mustUse: [/heldOrderView\(\(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value\)/],
+    },
+    "src/app/(store)/checkout/return/page.tsx": {
+      reason: "The return page shows an order only to the browser holding its cf_order cookie; the address is never trusted.",
+      mustUse: [/orderPanelView\(\(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value, number\)/, /if \(!r\) return <NotOnThisDevice \/>/],
+    },
+    "src/app/(store)/checkout/confirmation/page.tsx": {
+      reason: "The confirmation shows an order only to the browser holding its cf_order cookie, and only once the webhook marked it paid.",
+      mustUse: [/confirmationView\(\(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value/, /if \(!order\) return <NotOnThisDevice \/>/],
+    },
+  };
+
+  test("shop pages that read a shopper's order do it only through the order cookie", () => {
+    const loaders = readFileSync("src/modules/checkout/order-access.ts", "utf8");
+    for (const name of ["orderPanelView", "confirmationView", "retryPayment", "cancelOrder"]) {
+      const body = loaders.split(`export async function ${name}(`)[1]?.split("\nexport ")[0] ?? "";
+      expect(body, `${name} must start from the order cookie`).toMatch(
+        /const access = await orderFromAccessCookie\(cookie(, number)?\);\n\s+if \(!access\) return/,
+      );
+    }
+    for (const [file, open] of Object.entries(COOKIE_READERS)) {
+      expect(open.reason.length, file).toBeGreaterThan(20);
+      expect(existsSync(file), `${file} is listed but missing`).toBe(true);
+      for (const use of open.mustUse) expect(readFileSync(file, "utf8"), `${file} must use ${use}`).toMatch(use);
+    }
+  });
+
   test("public pages that read the database outside a route (the sitemap) apply the shop's visibility rules", () => {
     for (const [file, open] of Object.entries(PUBLIC_READERS)) {
       expect(open.reason.length, file).toBeGreaterThan(20);
@@ -130,6 +188,34 @@ describe("guards", () => {
           /parse\(inputSchema, input\)/,
         ],
       },
+    },
+    // Order lookup for shoppers without the cookie: number and email must both match; the same words whichever was wrong.
+    "src/modules/checkout/actions.ts#lookupOrderAction": {
+      reason: "Order lookup by number and email for guests; limited to 10 lookups in 15 minutes per visitor, the same answer for any miss.",
+      mustUse: [
+        /const ip = clientIp\(await headers\(\)\);/,
+        /if \(!\(await limitRequest\(`lookup:\$\{ip\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
+        /return lookupOrder\(input\)/,
+      ],
+      alsoCheck: { "src/modules/checkout/lookup.ts": [/timingSafeEqual\(sha256\(email\)/, /return \{ ok: false, error: NOT_FOUND \}/] },
+    },
+    // Try again after a failed payment: only with the order's cookie, only while the hold lasts.
+    "src/modules/checkout/actions.ts#retryPaymentAction": {
+      reason: "Try again opens a new HitPay request for the shopper's own held order; needs its cf_order cookie, 5 a minute per visitor.",
+      mustUse: [
+        /const ip = clientIp\(await headers\(\)\);/,
+        /if \(!\(await limitRequest\(`retry:\$\{ip\}`, 5, 60_000\)\)\.ok\) return/,
+        /retryPayment\(String\(number \?\? ""\), \(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
+      ],
+    },
+    // Cancel from the hold panel: only the shopper's own unpaid order, through its cookie.
+    "src/modules/checkout/actions.ts#cancelOrderAction": {
+      reason: "The shopper cancels their own unpaid order from the hold panel; needs its cf_order cookie, 20 a minute per visitor.",
+      mustUse: [
+        /const ip = clientIp\(await headers\(\)\);/,
+        /if \(!\(await limitRequest\(`cancel:\$\{ip\}`, 20, 60_000\)\)\.ok\) return/,
+        /cancelOrder\(String\(number \?\? ""\), \(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value\)/,
+      ],
     },
   };
 

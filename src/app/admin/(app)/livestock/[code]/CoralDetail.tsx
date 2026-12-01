@@ -39,6 +39,7 @@ type Coral = {
   soldPriceCents: number | null;
   reservedBy: string | null;
   reservedUntil: Date | null;
+  soldOrder: string | null;
   species: { id: string; name: string; scientificName: string | null };
   images: { id: string; keyBase: string; altText: string; isPrimary: boolean }[];
   history: { at: Date; label: string; by: string }[];
@@ -182,7 +183,8 @@ export function CoralDetail({
         )}
         {c.status === "SOLD" && c.soldPriceCents !== null && (
           <Alert tone="info">
-            Sold {c.soldChannel === "ONLINE" ? "online" : "in store"} for {formatPrice(c.soldPriceCents)}.
+            Sold {c.soldChannel === "ONLINE" ? "online" : "in store"} for {formatPrice(c.soldPriceCents)}
+            {c.soldOrder ? <>, order {c.soldOrder}</> : null}.
           </Alert>
         )}
       </div>

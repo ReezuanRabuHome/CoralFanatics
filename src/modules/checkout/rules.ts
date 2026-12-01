@@ -84,10 +84,5 @@ export function computeTotals(
 /** A short fingerprint of the livestock terms text, recorded on the order: the first 12 hex characters of its SHA-256. */
 export const termsVersion = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
 
-/** A Singapore number (8 digits starting 3, 6, 8 or 9, optionally after +65, spaces allowed) as `+65XXXXXXXX`; null otherwise. */
-export function normalisePhone(raw: string): string | null {
-  const m = /^(?:\+65)?([3689]\d{7})$/.exec(raw.replace(/\s+/g, ""));
-  return m ? `+65${m[1]}` : null;
-}
-
-export const isPostalCode = (s: string): boolean => /^\d{6}$/.test(s);
+// The contact formats live in ./contact (no Node imports) so the checkout page can use the same rules.
+export { isPostalCode, normalisePhone } from "./contact";

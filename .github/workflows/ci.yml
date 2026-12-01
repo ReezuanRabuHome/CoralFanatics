@@ -53,20 +53,31 @@ jobs:
       - run: npm run build
       - run: npm run check:security
       - run: node scripts/check-contrast.mjs
+      # The server runs with the checkout's test settings: the fake HitPay (started by the journey scripts on port 4010),
+      # test-only key and salt, a one-minute hold and emails written to files. No real HitPay or Resend call is made.
       - name: Start the server
+        env:
+          HITPAY_API_BASE: http://localhost:4010
+          HITPAY_API_KEY: e2e-hitpay-key
+          HITPAY_WEBHOOK_SALT: e2e-hitpay-salt
+          HOLD_MINUTES: "1"
+          EMAIL_TRANSPORT: log
         run: |
           nohup npm start > server.log 2>&1 &
           for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000 && exit 0; sleep 1; done
           cat server.log; exit 1
       - run: BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs
-      - run: BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
+      - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
       - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs
       - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
+      # Checkout: the script starts the fake HitPay and a worker (every 2 seconds) itself, against DATABASE_URL.
+      - run: npm run e2e:setup && BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs
       # Safari's engine (the developer and shop use iPad and iPhone).
       - run: npx playwright install --with-deps webkit
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs
       - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs
+      - run: npm run e2e:setup && BROWSER=webkit BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs
       - name: Keep the server log and failure screenshots when something fails
         if: failure()
         uses: actions/upload-artifact@v4
@@ -75,4 +86,5 @@ jobs:
           path: |
             server.log
             test-results/
+            .emails/
           retention-days: 7

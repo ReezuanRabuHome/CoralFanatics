@@ -228,7 +228,14 @@ describe("placeOrder", () => {
     const second = await placeOrder({ ...input, lines: [variantLine(f.salt), coralLine()], email: "SHOPPER@example.com" }, CTX);
     expect(first.ok && second.ok).toBe(true);
     if (!first.ok || !second.ok) return;
-    expect(second).toEqual({ ok: true, number: first.number, checkoutUrl: first.checkoutUrl, holdEndsAt: first.holdEndsAt, accessToken: null });
+    expect(second).toEqual({
+      ok: true,
+      number: first.number,
+      checkoutUrl: first.checkoutUrl,
+      holdEndsAt: first.holdEndsAt,
+      totalCents: first.totalCents,
+      accessToken: null,
+    });
     expect(first.accessToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
     // The same key with a different bag, time or address is refused, so nobody pays for an old bag.
     const changed = { ok: false, error: "Your bag changed. Please try again.", code: "BAG_CHANGED" };
@@ -440,6 +447,7 @@ describe("placeOrder", () => {
         number: first.number,
         checkoutUrl: first.checkoutUrl,
         holdEndsAt: first.holdEndsAt,
+        totalCents: first.totalCents,
         accessToken: null,
       });
       expect(await db.order.count()).toBe(1);

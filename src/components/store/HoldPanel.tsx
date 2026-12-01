@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { StatusFlip } from "@/components/motion/StatusFlip";
 import type { PhotoRef } from "@/modules/storefront/types";
@@ -10,24 +11,52 @@ import { formatPrice } from "@/lib/money";
 export type HoldItem = { title: string; subtitle?: string; code?: string; photo?: PhotoRef; qty: number; unitCents: number };
 
 /**
- * Prototype stand-in for the HitPay payment page, with the "Held for you"
- * countdown (motion 4). In production the order is reserved for 15 minutes
- * (Deliverable 8) while the shopper pays on HitPay; an abandoned or expired
- * payment releases the items (Deliverable 7). Here the hold lives only in this
- * panel: Cancel or expiry flips unique pieces back to Available.
+ * - pay: the order is held; "Pay now" opens HitPay's payment page.
+ * - confirming: back from HitPay, waiting for HitPay's confirmation (the webhook).
+ * - received: HitPay says the payment went through; the shop is still confirming it.
+ * - failed: the payment didn't go through at HitPay; Try again while the hold lasts.
+ */
+export type HoldMode = "pay" | "confirming" | "received" | "failed";
+
+/**
+ * "Held for you" (motion 4): the real hold on an order while the shopper pays on HitPay. The countdown runs to
+ * `endsAt`, measured from `serverNow` (the server's clock when the hold was read), so a device with a wrong clock
+ * still shows the right time left. The bar drains over the whole hold (`holdSeconds`); under reduced motion it
+ * steps down once a minute instead. The corals flip to Reserved, and back to Available when the hold runs out.
+ *
+ * As a dialog (the checkout page) it is modal: focus moves in and stays, Escape cancels, the page behind doesn't
+ * scroll. `inline` (the return page) shows the same panel in the page.
  */
 export function HoldPanel({
+  number,
   items,
   totalCents,
-  speed,
-  onPaid,
+  endsAt,
+  serverNow,
+  holdSeconds,
+  mode,
+  checkoutUrl,
+  busy = false,
+  error,
+  onRetry,
   onCancel,
+  inline = false,
 }: {
+  number: string;
   items: HoldItem[];
   totalCents: number;
-  speed: number;
-  onPaid: () => void;
-  onCancel: () => void;
+  endsAt: string;
+  serverNow: string;
+  holdSeconds: number;
+  mode: HoldMode;
+  checkoutUrl?: string | null;
+  /** A Try again or Cancel request is on its way. */
+  busy?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  /** Cancel (and Start again once the hold ran out). Without it there is no cancel button and Escape does nothing. */
+  onCancel?: () => void;
+  inline?: boolean;
 }) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -35,20 +64,22 @@ export function HoldPanel({
   const startAgain = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLSpanElement>(null);
   const warnBar = useRef<HTMLSpanElement>(null);
-  const [label, setLabel] = useState("15:00");
+  // Time left when the hold was read on the server; the countdown carries on from there with this device's clock.
+  const leftAtStart = Math.max(0, Date.parse(endsAt) - Date.parse(serverNow));
+  const [label, setLabel] = useState(() => holdView(holdSeconds * 1000 - leftAtStart, { totalSeconds: holdSeconds }).label);
   const [warning, setWarning] = useState(false);
-  const [expired, setExpired] = useState(false);
+  const [expired, setExpired] = useState(leftAtStart <= 0);
   // Keep the latest callback without restarting the countdown when the parent re-renders.
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
 
   useEffect(() => {
-    heading.current?.focus();
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const start = performance.now();
+    const start = Date.now();
+    const offset = holdSeconds * 1000 - leftAtStart;
     let frame = 0;
-    const tick = (now: number) => {
-      const v = holdView(now - start, { speed, reduced });
+    const tick = () => {
+      const v = holdView(offset + (Date.now() - start), { totalSeconds: holdSeconds, reduced });
       const scale = `scaleX(${v.fraction.toFixed(4)})`;
       if (bar.current) bar.current.style.transform = scale;
       if (warnBar.current) warnBar.current.style.transform = scale;
@@ -61,10 +92,16 @@ export function HoldPanel({
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [holdSeconds, leftAtStart]);
+
+  useEffect(() => {
+    if (inline) return;
+    heading.current?.focus();
     // Modal behaviour: Escape cancels, Tab stays inside the dialog, the page behind does not scroll.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        cancel.current();
+        cancel.current?.();
         return;
       }
       if (e.key !== "Tab" || !dialog.current) return;
@@ -85,95 +122,134 @@ export function HoldPanel({
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     return () => {
-      cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onKey);
       document.documentElement.style.overflow = overflow;
     };
-  }, [speed]);
+  }, [inline]);
+
+  // Waiting for HitPay's answer: the hold running out on screen doesn't decide anything (the shop's own check does).
+  const waitingOnHitPay = mode === "confirming" || mode === "received";
+  const ended = expired && !waitingOnHitPay;
 
   // When the hold ends, the focused pay button disappears: move focus to "Start again".
   useEffect(() => {
-    if (expired) startAgain.current?.focus();
-  }, [expired]);
+    if (ended) startAgain.current?.focus();
+  }, [ended]);
 
-  return (
-    <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6">
-      <div
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="surface-reading max-h-[92dvh] w-full max-w-[520px] overflow-y-auto rounded-t-2xl bg-surface-2 p-6 text-fg shadow-2xl sm:rounded-2xl md:p-8"
-        data-surface="reading"
-      >
-        <p className="eyebrow">Prototype: stands in for the HitPay payment page</p>
-        <h2 id={titleId} ref={heading} tabIndex={-1} className="t-title mt-3 text-[26px] outline-none">
-          Held for you while you pay
-        </h2>
+  const message = ended
+    ? "The hold ended and the items are back on sale."
+    : mode === "confirming"
+      ? "Confirming your payment…"
+      : mode === "received"
+        ? "Payment received, confirming…"
+        : mode === "failed"
+          ? `Payment didn't go through. Your items are still held for ${label}.`
+          : warning
+            ? "Under two minutes left. Finish paying to keep these items."
+            : "Nobody else can buy these items while you pay.";
 
-        <div className="mt-6">
-          <div className="flex items-baseline justify-between gap-4">
-            <span data-hold-remaining className="tabular text-[44px] leading-none font-bold tracking-[-0.02em]">
-              {label}
-            </span>
-            <span className="t-small text-fg-2">{expired ? "Hold ended" : "minutes left"}</span>
-          </div>
-          <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-surface-3">
-            <span ref={bar} className="absolute inset-0 origin-left rounded-full bg-gradient-to-r from-glow-2 to-glow" />
-            <span
-              ref={warnBar}
-              className={`absolute inset-0 origin-left rounded-full bg-warn transition-opacity duration-500 ${warning ? "opacity-100" : "opacity-0"}`}
-            />
-          </div>
-          <p aria-live="polite" className="t-small mt-3 min-h-[2.6em] text-fg-2">
-            {expired
-              ? "The hold ended and the items are back on sale."
-              : warning
-                ? "Under two minutes left. Finish paying to keep these items."
-                : "Nobody else can buy these items while you pay."}
-          </p>
+  const panel = (
+    <div
+      ref={dialog}
+      role={inline ? "region" : "dialog"}
+      aria-modal={inline ? undefined : true}
+      aria-labelledby={titleId}
+      data-hold-panel=""
+      data-hold-mode={ended ? "ended" : mode}
+      data-hold-ends-at={endsAt}
+      className={`surface-reading w-full max-w-[520px] bg-surface-2 p-6 text-fg md:p-8 ${inline ? "rounded-2xl border border-line" : "max-h-[92dvh] overflow-y-auto rounded-t-2xl shadow-2xl sm:rounded-2xl"}`}
+      data-surface="reading"
+    >
+      <p className="eyebrow">
+        Order <span data-order-number>{number}</span>
+      </p>
+      <h2 id={titleId} ref={heading} tabIndex={-1} className="t-title mt-3 text-[26px] outline-none">
+        Held for you while you pay
+      </h2>
+
+      <div className="mt-6">
+        <div className="flex items-baseline justify-between gap-4">
+          <span data-hold-remaining className="tabular text-[44px] leading-none font-bold tracking-[-0.02em]">
+            {label}
+          </span>
+          <span className="t-small text-fg-2">{expired ? "Hold ended" : "minutes left"}</span>
         </div>
-
-        <ul className="mt-4 border-t border-line">
-          {items.map((it) => (
-            <li key={(it.code ?? it.title) + (it.subtitle ?? "")} className="flex items-center gap-4 border-b border-line py-3">
-              <div className="w-12 shrink-0 overflow-hidden rounded-lg">
-                <StorePhoto photo={it.photo} alt={it.title} tone={it.code ? "specimen" : "white"} compact sizes="48px" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-semibold">{it.title}</p>
-                <p className="t-small text-fg-2">
-                  {it.code ?? it.subtitle}
-                  {it.qty > 1 ? ` × ${it.qty}` : ""}
-                </p>
-              </div>
-              {it.code && <StatusFlip status={expired ? "AVAILABLE" : "RESERVED"} from="AVAILABLE" />}
-            </li>
-          ))}
-        </ul>
-
-        <p className="mt-4 flex justify-between text-[17px] font-semibold">
-          <span>Total</span>
-          <span className="tabular">{formatPrice(totalCents)}</span>
+        <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-surface-3">
+          <span ref={bar} className="absolute inset-0 origin-left rounded-full bg-gradient-to-r from-glow-2 to-glow" />
+          <span
+            ref={warnBar}
+            className={`absolute inset-0 origin-left rounded-full bg-warn transition-opacity duration-500 ${warning ? "opacity-100" : "opacity-0"}`}
+          />
+        </div>
+        <p aria-live="polite" data-hold-message className="t-small mt-3 min-h-[2.6em] text-fg-2">
+          {message}
         </p>
+      </div>
 
-        <div className="mt-6 flex flex-col gap-3">
-          {expired ? (
-            <button ref={startAgain} type="button" className="btn btn-primary btn-lg w-full" onClick={onCancel}>
+      <ul className="mt-4 border-t border-line">
+        {items.map((it) => (
+          <li key={(it.code ?? it.title) + (it.subtitle ?? "")} className="flex items-center gap-4 border-b border-line py-3">
+            <div className="w-12 shrink-0 overflow-hidden rounded-lg">
+              <StorePhoto photo={it.photo} alt={it.title} tone={it.code ? "specimen" : "white"} compact sizes="48px" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[15px] font-semibold">{it.title}</p>
+              <p className="t-small text-fg-2">
+                {it.code ?? it.subtitle}
+                {it.qty > 1 ? ` × ${it.qty}` : ""}
+              </p>
+            </div>
+            {it.code && <StatusFlip status={ended ? "AVAILABLE" : "RESERVED"} from="AVAILABLE" />}
+          </li>
+        ))}
+      </ul>
+
+      <p className="mt-4 flex justify-between text-[17px] font-semibold">
+        <span>Total</span>
+        <span className="tabular">{formatPrice(totalCents)}</span>
+      </p>
+
+      {error && (
+        <p role="alert" className="t-small mt-4 text-[#f5a090]">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-6 flex flex-col gap-3">
+        {ended ? (
+          onCancel ? (
+            <button ref={startAgain} type="button" className="btn btn-primary btn-lg w-full" onClick={onCancel} disabled={busy}>
               Start again
             </button>
-          ) : (
-            <button type="button" className="btn btn-primary btn-lg w-full" onClick={onPaid}>
-              Simulate successful payment
-            </button>
-          )}
-          {!expired && (
-            <button type="button" className="btn btn-quiet btn-lg w-full" onClick={onCancel}>
-              Cancel and return to checkout
-            </button>
-          )}
-        </div>
+          ) : null
+        ) : mode === "pay" && checkoutUrl ? (
+          <a href={checkoutUrl} className="btn btn-primary btn-lg w-full">
+            Pay now
+          </a>
+        ) : mode === "failed" && onRetry ? (
+          <button type="button" className="btn btn-primary btn-lg w-full" onClick={onRetry} disabled={busy}>
+            {busy ? (
+              <>
+                <Loader2 className="size-4 animate-spin" /> Opening HitPay…
+              </>
+            ) : (
+              "Try again"
+            )}
+          </button>
+        ) : waitingOnHitPay ? (
+          <p className="t-small flex items-center gap-2 text-fg-2">
+            <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> This page updates by itself. Please keep it open.
+          </p>
+        ) : null}
+        {!ended && onCancel && (mode === "pay" || mode === "failed") && (
+          <button type="button" className="btn btn-quiet btn-lg w-full" onClick={onCancel} disabled={busy}>
+            Cancel and return to checkout
+          </button>
+        )}
       </div>
     </div>
   );
+
+  if (inline) return panel;
+  return <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6">{panel}</div>;
 }

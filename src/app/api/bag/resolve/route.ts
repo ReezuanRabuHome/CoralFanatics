@@ -1,11 +1,13 @@
 import { clientIp, limitRequest } from "@/modules/auth/rate-limit";
+import { ORDER_COOKIE, orderFromAccessCookie } from "@/modules/checkout/service";
 import { resolveBag } from "@/modules/storefront/bag";
 import { MAX_BAG_LINES, parseBagLines } from "@/modules/storefront/bag-lines";
 
 /**
  * POST /api/bag/resolve: the shop's bag drawer sends what is in the bag (coral codes, size ids and
  * quantities) and gets back titles, current prices, stock limits and photos. Public, like the shop, so it
- * is limited per visitor (60 a minute) and never cached. Prices are never taken from the request.
+ * is limited per visitor (60 a minute) and never cached. Prices are never taken from the request. A shopper whose
+ * own order is on hold (their cf_order cookie) still sees its corals and stock in the bag.
  */
 const MAX_BODY = 20_000;
 const HEADERS = { "cache-control": "no-store" };
@@ -48,5 +50,15 @@ export async function POST(req: Request) {
   if (!Array.isArray(lines)) return json({ error: "Send the bag as { lines: [...] }." }, 400);
   if (lines.length > MAX_BAG_LINES) return json({ error: `A bag holds at most ${MAX_BAG_LINES} lines.` }, 400);
 
-  return json(await resolveBag(parseBagLines(lines)));
+  // The shopper's own order on hold, only through its cookie: its corals and stock still count as theirs.
+  const held = await orderFromAccessCookie(cookieValue(req.headers, ORDER_COOKIE));
+  return json(await resolveBag(parseBagLines(lines), { heldOrderId: held?.id ?? null }));
+}
+
+function cookieValue(headers: Headers, name: string): string | undefined {
+  for (const part of (headers.get("cookie") ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return undefined;
 }
