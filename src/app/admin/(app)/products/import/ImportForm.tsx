@@ -74,7 +74,11 @@ export function ImportForm() {
     setDone(undefined);
     setOnlyErrors(false);
     if (!chosen) return;
-    if (chosen.size > MAX_BYTES) return setError(TOO_BIG);
+    if (chosen.size > MAX_BYTES) {
+      // Cleared here too, so choosing the trimmed file again under the same name fires a change and checks it.
+      if (input.current) input.current.value = "";
+      return setError(TOO_BIG);
+    }
     setBusy("checking");
     try {
       let snapshot: File;

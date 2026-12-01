@@ -751,6 +751,11 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     const fixed = readFileSync("public/templates/products-import-template.csv");
     const broken = Buffer.from(fixed.toString("utf8").replace("24.90", "24.999"), "utf8");
     const picker = lister.getByLabel("CSV file");
+    // Too big first: refused before reading, and the picker is cleared then too, so the trimmed file (same name) is
+    // checked when it is chosen again.
+    await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: Buffer.concat([fixed, Buffer.alloc(1_000_001, 0x20)]) });
+    await lister.getByText("The file is larger than 1 MB. Split it into smaller files.").waitFor();
+    expect((await picker.inputValue()) === "", "the picker still holds the file after the over-1 MB refusal");
     await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: broken });
     const firstPreview = lister.getByRole("region", { name: "2 new products with 2 sizes; 1 row has errors" });
     await firstPreview.waitFor();

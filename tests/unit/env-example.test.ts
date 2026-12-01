@@ -108,6 +108,13 @@ describe("deploy/.env.example (compose's own variables)", () => {
   });
 });
 
+describe("docker-compose.yml (development)", () => {
+  test("publishes PostgreSQL on this computer only, never on every network it is on (security review L12)", () => {
+    const ports = readFileSync("docker-compose.yml", "utf8").match(/^\s+- "[^"]*5432[^"]*"$/gm) ?? [];
+    expect(ports.map((p) => p.trim())).toEqual(['- "127.0.0.1:5432:5432"']);
+  });
+});
+
 describe("deploy/docker-compose.prod.yml", () => {
   test("each service gets only its own settings file, and no container gets the backup file", () => {
     const files = envFilesByService();
