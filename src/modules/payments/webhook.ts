@@ -1,5 +1,4 @@
 import "server-only";
-import { store } from "@/config/placeholders";
 import { env } from "@/env";
 import type { OrderStatus, PaymentStatus, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -9,6 +8,7 @@ import { ascending } from "@/modules/checkout/service";
 import { scrubHitPayPayload } from "@/modules/customers/anonymise";
 import { emailPayload } from "@/modules/orders/email";
 import { isPaidStatus } from "@/modules/orders/fulfilment";
+import { notificationRecipients } from "@/modules/settings/notifications";
 import { fromHitPayAmount } from "./money";
 import { verifySignature } from "./signature";
 import { dedupeKey, invalidKey, junkPayload, readHitPayEvent, storedPayload, unreadableKey, WEBHOOK_MAX_BYTES, type HitPayEvent } from "./webhook-event";
@@ -329,14 +329,14 @@ async function alreadyQueued(tx: Tx, template: string, number: string, reviewFor
  * Queues the owner's email saying the order needs a look (the "New order" email with its "Needs a look" block), at
  * most once per order and reason: the order row is locked, so two events for one order can't both queue it. Money
  * that has to go back (paid twice, too late, the wrong amount, a closed order) never waits for someone to open the
- * database. Sent by the worker, in the same transaction as the flag.
+ * database. Sent by the worker, in the same transaction as the flag, to each address saved in Settings → Notifications
+ * (the shop email until one is saved).
  */
 async function tellOwner(tx: Tx, o: LockedOrder, reason: string, e: HitPayEvent, now: Date): Promise<void> {
   if (await alreadyQueued(tx, ORDER_NEW_OWNER_TEMPLATE, o.number, reason)) return;
   const payload = await emailPayload(tx, o.id, now);
-  await tx.emailOutbox.create({
-    data: { to: store.email, template: ORDER_NEW_OWNER_TEMPLATE, payload: { ...payload, reviewFor: reason, paidCents: paidCentsOf(e) } },
-  });
+  const owner = { ...payload, reviewFor: reason, paidCents: paidCentsOf(e) };
+  await tx.emailOutbox.createMany({ data: (await notificationRecipients(tx)).map((to) => ({ to, template: ORDER_NEW_OWNER_TEMPLATE, payload: owner })) });
 }
 
 /** Records HitPay's payment on our Payment row (once: a COMPLETED or REFUNDED row is left as it is). */
@@ -615,7 +615,8 @@ async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent
     data: [
       // The customer's copy never carries the owner's review note.
       { to: payload.customer.email, template: ORDER_CONFIRMATION_TEMPLATE, payload: { ...payload, reviewReason: null } },
-      { to: store.email, template: ORDER_NEW_OWNER_TEMPLATE, payload },
+      // The shop's copy, to each address saved in Settings → Notifications (the shop email until one is saved).
+      ...(await notificationRecipients(tx)).map((to) => ({ to, template: ORDER_NEW_OWNER_TEMPLATE, payload })),
     ],
   });
 }

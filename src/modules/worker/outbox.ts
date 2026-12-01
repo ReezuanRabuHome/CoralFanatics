@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
-import type { OrderEmailPayload } from "@/modules/checkout/order-email";
+import { ORDER_NEW_OWNER_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
+import { ANONYMISED_NAME } from "@/modules/customers/anonymise";
 import { isOrderEmailTemplate, renderEmail } from "@/modules/email/templates";
 import { isValidRecipient, type EmailTransport } from "@/modules/email/transport";
 
@@ -16,8 +17,11 @@ import { isValidRecipient, type EmailTransport } from "@/modules/email/transport
  * 60 minutes. The fifth failure marks the row FAILED. An address that isn't an email address, and a row that can't be
  * rendered, fail at once: retrying can't help.
  *
- * An email about an order whose customer was anonymised (PDPA, Phase 6) is never sent: the row is marked CANCELLED
- * and its address and payload are cut down to the order number, so nothing personal stays in a row that won't go out.
+ * An email to the customer of an order whose customer was anonymised (PDPA, Phase 6) is never sent: the row is marked
+ * CANCELLED and its address and payload are cut down to the order number, so nothing personal stays in a row that
+ * won't go out. The shop's own email about such an order ("new order", "needs a look": a late payment to refund, say)
+ * still goes to the shop, with the customer's details taken out of it and out of the stored row first; the order number,
+ * amounts, items, the fulfilment method and date, and the review reason stay.
  */
 
 export const OUTBOX_BATCH = 20;
@@ -30,6 +34,26 @@ type Claimed = { id: string; to: string; template: string; payload: unknown; att
 export type OutboxRun = { sent: number; failed: number; retrying: number; cancelled: number };
 
 export const ANONYMISED_NOTE = "Customer anonymised; not sent";
+
+/**
+ * The shop's copy of an order email for an anonymised customer: the customer's name, email, phone, delivery address and
+ * note are taken out; everything about the order itself stays.
+ */
+export function withoutCustomerDetails(p: OrderEmailPayload): OrderEmailPayload {
+  const f = p.fulfilment;
+  return {
+    ...p,
+    customer: { name: ANONYMISED_NAME, email: "", phone: null },
+    customerNote: null,
+    fulfilment:
+      f?.method === "DELIVERY"
+        ? {
+            ...f,
+            address: { recipient: "Address removed: the customer was anonymised", phone: null, postalCode: null, street: null, building: null, unit: null },
+          }
+        : f,
+  };
+}
 
 /** The error's class and a short message, with no stack and no long text. Transports never put secrets in either. */
 const describe = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : "unknown error").replace(/\s+/g, " ").slice(0, 200);
@@ -58,9 +82,12 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
 
   const run: OutboxRun = { sent: 0, failed: 0, retrying: 0, cancelled: 0 };
   for (const row of rows) {
-    const payload = row.payload as OrderEmailPayload;
+    let payload = row.payload as OrderEmailPayload;
     const order = typeof payload?.number === "string" ? payload.number : "unknown order";
-    if (anonymised.has(order)) {
+    if (anonymised.has(order) && row.template === ORDER_NEW_OWNER_TEMPLATE) {
+      payload = withoutCustomerDetails(payload);
+      await prisma.emailOutbox.updateMany({ where: { id: row.id, status: "PENDING" }, data: { payload } });
+    } else if (anonymised.has(order)) {
       run.cancelled++;
       await prisma.emailOutbox.updateMany({
         where: { id: row.id, status: "PENDING" },

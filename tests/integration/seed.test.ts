@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { seed } from "../../prisma/seed";
-import { sampleOrders, specimens } from "@/data/sample";
+import { sampleOrders, specimens } from "../../prisma/seed-data";
 import { db, resetData } from "./helpers";
 
 const counts = async () => ({
@@ -11,6 +11,7 @@ const counts = async () => ({
   customers: await db.customer.count(),
   categories: await db.category.count(),
   photos: await db.productImage.count(),
+  payments: await db.payment.count(),
 });
 
 beforeAll(async () => {
@@ -74,6 +75,20 @@ describe("seed", () => {
       expect(row.items).toHaveLength(o.items);
       expect(row.totalCents).toBe(row.items.reduce((sum, i) => sum + i.lineTotalCents, 0));
     }
+  });
+
+  test("each paid sample order has one completed test payment for its total", async () => {
+    const paid = sampleOrders.filter((o) => o.payment === "PAID");
+    expect(paid.length).toBeGreaterThan(0);
+    for (const o of paid) {
+      const row = await db.order.findUniqueOrThrow({ where: { number: o.number }, include: { payments: true } });
+      expect(row.payments.map((p) => [p.status, p.amountCents, p.refundedCents, p.providerPaymentRequestId])).toEqual([
+        ["COMPLETED", row.totalCents, 0, `seed-pr-${o.number}`],
+      ]);
+      expect(row.payments[0]!.paidAt!.getTime()).toBeGreaterThan(row.createdAt.getTime());
+    }
+    // Unpaid orders took no money.
+    expect(await db.payment.count({ where: { order: { paymentStatus: { notIn: ["PAID"] } } } })).toBe(0);
   });
 
   test("quantity products have stock rows", async () => {

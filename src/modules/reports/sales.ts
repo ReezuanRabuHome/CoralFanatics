@@ -29,31 +29,47 @@ const figures = (orders: number, grossCents: number, refundsCents: number): Sale
 export function salesReport(actor: Actor, q: DayRange & { group: Group }, opts: ListOpts = {}): Promise<Result<SalesReport>> {
   return run(async () => {
     await requireReports(actor);
-    const limit = limitOf(opts);
-    // One row per Singapore day with paid orders; weeks and months are rolled up from days (range.ts).
-    const days = await prisma.$queryRaw<{ day: string; orders: number; gross: bigint; refunds: bigint }[]>`
-      WITH paid AS (${paidOrdersSql(q)})
-      SELECT ${sgDaySql(Prisma.sql`"paidAt"`)} AS day, count(*)::int AS orders, SUM(gross)::bigint AS gross, SUM(refunds)::bigint AS refunds
-      FROM paid GROUP BY 1 ORDER BY 1`;
-    const by = new Map<string, { orders: number; gross: number; refunds: number }>();
-    for (const d of days) {
-      const k = bucketOf(d.day, q.group);
-      const b = by.get(k) ?? { orders: 0, gross: 0, refunds: 0 };
-      by.set(k, { orders: b.orders + d.orders, gross: b.gross + num(d.gross), refunds: b.refunds + num(d.refunds) });
-    }
-    const keys = bucketsBetween(q.from, q.to, q.group, limit + 1);
-    const rows = keys.slice(0, limit).map((key) => {
-      const b = by.get(key) ?? { orders: 0, gross: 0, refunds: 0 };
-      return { key, label: bucketLabel(key, q.group), ...figures(b.orders, b.gross, b.refunds) };
-    });
-    const sum = (f: (d: (typeof days)[number]) => number) => days.reduce((n, d) => n + f(d), 0);
-    const total = figures(
-      sum((d) => d.orders),
-      sum((d) => num(d.gross)),
-      sum((d) => num(d.refunds)),
-    );
-    return { rows, total, capped: keys.length > limit };
+    return salesFigures(q, opts);
   });
+}
+
+/** Adds up figures (the Overview's 7- and 30-day cards from the Sales report's own day rows). */
+export const sumFigures = (rows: SalesFigures[]): SalesFigures =>
+  figures(
+    rows.reduce((n, r) => n + r.orders, 0),
+    rows.reduce((n, r) => n + r.grossCents, 0),
+    rows.reduce((n, r) => n + r.refundsCents, 0),
+  );
+
+/**
+ * The Sales report's numbers with no permission check: the caller has checked one (`reports.view` for Reports,
+ * `dashboard.revenue` for the Overview's revenue cards), so both always show the same figures.
+ */
+export async function salesFigures(q: DayRange & { group: Group }, opts: ListOpts = {}): Promise<SalesReport> {
+  const limit = limitOf(opts);
+  // One row per Singapore day with paid orders; weeks and months are rolled up from days (range.ts).
+  const days = await prisma.$queryRaw<{ day: string; orders: number; gross: bigint; refunds: bigint }[]>`
+    WITH paid AS (${paidOrdersSql(q)})
+    SELECT ${sgDaySql(Prisma.sql`"paidAt"`)} AS day, count(*)::int AS orders, SUM(gross)::bigint AS gross, SUM(refunds)::bigint AS refunds
+    FROM paid GROUP BY 1 ORDER BY 1`;
+  const by = new Map<string, { orders: number; gross: number; refunds: number }>();
+  for (const d of days) {
+    const k = bucketOf(d.day, q.group);
+    const b = by.get(k) ?? { orders: 0, gross: 0, refunds: 0 };
+    by.set(k, { orders: b.orders + d.orders, gross: b.gross + num(d.gross), refunds: b.refunds + num(d.refunds) });
+  }
+  const keys = bucketsBetween(q.from, q.to, q.group, limit + 1);
+  const rows = keys.slice(0, limit).map((key) => {
+    const b = by.get(key) ?? { orders: 0, gross: 0, refunds: 0 };
+    return { key, label: bucketLabel(key, q.group), ...figures(b.orders, b.gross, b.refunds) };
+  });
+  const sum = (f: (d: (typeof days)[number]) => number) => days.reduce((n, d) => n + f(d), 0);
+  const total = figures(
+    sum((d) => d.orders),
+    sum((d) => num(d.gross)),
+    sum((d) => num(d.refunds)),
+  );
+  return { rows, total, capped: keys.length > limit };
 }
 
 // ── Sales by section ──

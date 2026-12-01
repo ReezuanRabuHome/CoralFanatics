@@ -842,6 +842,8 @@ describe("the list", () => {
 
 describe("the outbox", () => {
   test("emails to anonymised customers are skipped", async () => {
+    // The shop's emails go to a deliverable address (the placeholder shop email isn't one).
+    await db.setting.create({ data: { key: "notifications", value: { recipients: ["orders@shop.example"] } } });
     const p = await paidOrder([salt(1)]);
     const other = await paidOrder([salt(1)]);
     ok(await advanceOrder(staff(), { number: p.number, to: "PREPARING", emailCustomer: true }));
@@ -878,11 +880,29 @@ describe("the outbox", () => {
       data: { to: "kim@example.com", template: ORDER_CONFIRMATION_TEMPLATE, payload: { ...(pending[0]!.payload as object), number: "CF-30001" } },
     });
     const run = await sendDueEmails(new Date(Date.now() + 1000), transport);
-    expect(run).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 5 });
-    expect(sent.map((m) => m.id)).toEqual([keep.id]);
+    // The customer's emails (two confirmations, one "ready") are skipped; the Owner's two new-order emails still go to
+    // the shop, without the customer's details (Task 5).
+    expect(run).toEqual({ sent: 3, failed: 0, retrying: 0, cancelled: 3 });
+    const owners = await db.emailOutbox.findMany({ where: { template: "order-new-owner" }, orderBy: { createdAt: "asc" } });
+    expect(sent.map((m) => m.id).sort()).toEqual([keep.id, ...owners.map((o) => o.id)].sort());
+    for (const m of sent.filter((x) => x.id !== keep.id)) {
+      expect(m.to).toBe("orders@shop.example");
+      for (const personal of ["Sam Tan", "shopper@example.com", "8123", "4567"]) {
+        expect(m.html, personal).not.toContain(personal);
+        expect(m.text, personal).not.toContain(personal);
+      }
+      expect(m.text).toContain("Anonymised customer");
+      expect(m.text).toContain("Reef Salt"); // the items and amounts stay
+    }
+    for (const row of owners) {
+      expect(row.status).toBe("SENT");
+      expect(JSON.stringify(row.payload)).not.toContain("Sam Tan");
+      expect(JSON.stringify(row.payload)).not.toContain("shopper@example.com");
+    }
     const skipped = await db.emailOutbox.findMany({ where: { status: "CANCELLED" } });
-    expect(skipped).toHaveLength(5);
+    expect(skipped).toHaveLength(3);
     for (const row of skipped) {
+      expect(row.template).not.toBe("order-new-owner");
       expect(row.lastError).toBe("Customer anonymised; not sent");
       // Nothing personal is left in a row that will never be sent.
       expect(row.to).toBe("anonymised");

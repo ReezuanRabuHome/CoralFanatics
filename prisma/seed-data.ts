@@ -1,14 +1,14 @@
 /**
- * SAMPLE DATA: Phase 1 visual prototype only.
+ * TEST data for the seed (prisma/seed.ts), and only for it: the admin and the shop read the database.
  *
  * Species names are real coral/fish species, but every specimen, price, stock
- * level, product and order below is INVENTED for layout purposes and does not
+ * level, product and order below is INVENTED for layout and testing and does not
  * represent Coral Fanatics stock (placeholders.md Q9). Dry goods use a generic
  * "Sample Brand" so no real brand or product is implied.
  *
- * Phase 2 replaces this file with the database-backed catalogue modules.
+ * Moved here from src/data/sample.ts in Phase 6, unchanged, so the seeded shop looks exactly as before.
  */
-import type { Cents } from "@/lib/money";
+import type { Cents } from "../src/lib/money";
 
 export type CoralType = "sps" | "lps" | "mushrooms";
 export type SpecimenStatus = "AVAILABLE" | "RESERVED" | "SOLD" | "UNAVAILABLE" | "DRAFT";
@@ -37,27 +37,6 @@ export interface Specimen {
   /** Real Coral Fanatics photograph (public/photos), if supplied. */
   photo?: string;
 }
-
-export const coralTypes: Record<CoralType, { label: string; title: string; eyebrow: string; blurb: string }> = {
-  sps: {
-    label: "SPS",
-    title: "SPS corals",
-    eyebrow: "Small-polyp stony",
-    blurb: "Small-polyp stony corals, including Acropora and Montipora. Every piece is sold individually.",
-  },
-  lps: {
-    label: "LPS",
-    title: "LPS corals",
-    eyebrow: "Large-polyp stony",
-    blurb: "Large-polyp stony corals, including hammers, torches, chalices and acans.",
-  },
-  mushrooms: {
-    label: "Mushrooms",
-    title: "Mushrooms",
-    eyebrow: "Corallimorphs",
-    blurb: "Ricordea, Rhodactis and Discosoma mushrooms, sold piece by piece.",
-  },
-};
 
 type SpeciesSeed = Omit<Specimen, "code" | "priceCents" | "status" | "sizeCm" | "notes" | "listedDaysAgo" | "tank">;
 
@@ -384,14 +363,6 @@ const photos: Record<string, string> = {
   "CF-MUS-0051": "/photos/ricordea-yuma-orange.jpg",
 };
 for (const s of specimens) s.photo = photos[s.code];
-
-export function getSpecimen(code: string): Specimen | undefined {
-  return specimens.find((s) => s.code.toLowerCase() === code.toLowerCase());
-}
-
-export function specimenHref(s: Specimen): string {
-  return `/corals/${s.type}/${s.speciesSlug}/${s.code.toLowerCase()}`;
-}
 
 /* ───────── Quantity-based products (fish, inverts, dry goods) ───────── */
 
@@ -774,30 +745,7 @@ export const products: Product[] = [
   },
 ];
 
-export const sectionHref: Record<Product["section"], string> = {
-  fish: "/marine-life/fish",
-  invertebrates: "/marine-life/invertebrates",
-  equipment: "/equipment",
-  additives: "/additives",
-};
-
-export function productHref(p: Product): string {
-  return `${sectionHref[p.section]}/${p.slug}`;
-}
-
-export function getProduct(slug: string): Product | undefined {
-  return products.find((p) => p.slug === slug);
-}
-
-export function fromPrice(p: Product): Cents {
-  return Math.min(...p.variants.map((v) => v.priceCents));
-}
-
-export function totalStock(p: Product): number {
-  return p.variants.reduce((n, v) => n + v.stock, 0);
-}
-
-/* ───────── Sample order (admin prototype) ───────── */
+/* ───────── Sample orders ───────── */
 
 export const sampleOrders = [
   {

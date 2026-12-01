@@ -1,12 +1,12 @@
 import "server-only";
 import { z } from "zod";
-import { store } from "@/config/placeholders";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { withDeadlockRetry } from "@/lib/db-retry";
 import { ORDER_NEW_OWNER_TEMPLATE } from "@/modules/checkout/order-email";
+import { shopAddresses } from "@/modules/settings/notifications";
 import type { FulfilmentMethod, FulfilmentStatus, OrderStatus, PaymentStatus } from "@/modules/orders/fulfilment";
 import { allows } from "@/modules/orders/common";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
@@ -337,12 +337,13 @@ export function updateCustomerNotes(actor: Actor, input: unknown): Promise<Resul
 
 /**
  * Their orders' email rows (by order number in the payload), and customer emails sent to their address. The shop's
- * own notifications are found by order number only: matched by address, a record that uses the shop's notification
- * address would take in every other customer's order emails.
+ * own notifications are found by order number only: matched by address, a record that uses one of the shop's
+ * addresses (`shop`: the shop email and the recipients saved in Settings, lower case) would take in every other
+ * customer's order emails.
  */
-export const emailRowsWhere = (numbers: string[], email: string) =>
+export const emailRowsWhere = (numbers: string[], email: string, shop: string[]) =>
   Prisma.sql`(payload->>'number' = ANY(${numbers}::text[])
-    OR (lower("to") = ${email.toLowerCase()} AND template <> ${ORDER_NEW_OWNER_TEMPLATE} AND lower("to") <> ${store.email.toLowerCase()}))`;
+    OR (lower("to") = ${email.toLowerCase()} AND template <> ${ORDER_NEW_OWNER_TEMPLATE} AND NOT (lower("to") = ANY(${shop}::text[]))))`;
 
 /**
  * Ids of the HitPay events for their orders: linked to one of their payments, or naming one of their payment
@@ -414,22 +415,23 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
         const addresses = await tx.address.deleteMany({ where: { customerId: c!.id } });
         await tx.order.updateMany({ where: { customerId: c!.id }, data: orderChanges(c!.id) });
 
+        const shop = await shopAddresses(tx);
         const cut = Prisma.sql`CASE WHEN payload->'number' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('number', payload->'number') END`;
         // Sent, failed (and already cancelled) rows: kept as a record that an email went, with nothing personal in it.
         const emailsScrubbed = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET "to" = ${ANONYMISED_VALUE}, payload = ${cut}
-          WHERE status <> 'PENDING' AND ${emailRowsWhere(numbers, c!.email)}`;
+          WHERE status <> 'PENDING' AND ${emailRowsWhere(numbers, c!.email, shop)}`;
         // A pending row the worker has claimed (its lease put sendAfter ahead) may be being sent from the worker's own
         // copy right now: it stays pending, so the worker's "sent" lands if it goes, and the worker cancels it itself
         // when it comes due again (its customer is anonymised). The record never says "not sent" for one that went.
         const at = new Date();
         const emailsInFlight = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET "to" = ${ANONYMISED_VALUE}, payload = ${cut}, "lastError" = ${MAYBE_SENT_NOTE}
-          WHERE status = 'PENDING' AND "sendAfter" > ${at} AND ${emailRowsWhere(numbers, c!.email)}`;
+          WHERE status = 'PENDING' AND "sendAfter" > ${at} AND ${emailRowsWhere(numbers, c!.email, shop)}`;
         // The other pending rows never go out (the worker would skip them anyway; this closes the gap before it looks).
         const emailsCancelled = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET status = 'CANCELLED', "to" = ${ANONYMISED_VALUE}, payload = ${cut}, "lastError" = ${ANONYMISED_NOTE}
-          WHERE status = 'PENDING' AND "sendAfter" <= ${at} AND ${emailRowsWhere(numbers, c!.email)}`;
+          WHERE status = 'PENDING' AND "sendAfter" <= ${at} AND ${emailRowsWhere(numbers, c!.email, shop)}`;
 
         const eventIds = await paymentEventIds(tx, orderIds, numbers);
         if (eventIds.length) await tx.$queryRaw`SELECT id FROM "PaymentEvent" WHERE id = ANY(${eventIds}::text[]) ORDER BY id FOR UPDATE`;

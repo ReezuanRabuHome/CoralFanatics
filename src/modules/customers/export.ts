@@ -7,6 +7,7 @@ import { isActorAllowed, type Actor } from "@/modules/auth/session";
 import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import { describeCustomerFilters, describeCustomerSort, type CustomerQuery } from "./query";
+import { shopAddresses } from "@/modules/settings/notifications";
 import { emailRowsWhere, listCustomers, NO_PDPA, NOT_FOUND, paymentEventIds } from "./service";
 
 /**
@@ -120,7 +121,7 @@ export function exportCustomerData(actor: Actor, id: string, opts: { now?: Date 
     const numbers = orders.map((o) => o.number);
     const emails = await prisma.$queryRaw<unknown[]>`
       SELECT id, "to", template, payload, status, attempts, "lastError", "sendAfter", "sentAt", "createdAt"
-      FROM "EmailOutbox" WHERE ${emailRowsWhere(numbers, customer.email)} ORDER BY "createdAt", id`;
+      FROM "EmailOutbox" WHERE ${emailRowsWhere(numbers, customer.email, await shopAddresses())} ORDER BY "createdAt", id`;
     const audits = await prisma.auditLog.findMany({
       where: { OR: [{ entityType: "customer", entityId: customer.id }, ...(orderIds.length ? [{ entityType: "order", entityId: { in: orderIds } }] : [])] },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],

@@ -29,6 +29,8 @@ export type CoralQuery = {
   listed?: Range<Date>;
   sold?: Range<Date>;
   days?: Range<number>;
+  /** Only corals with no photo of their own (the Overview's "published without photos" link). */
+  photos?: "missing";
   sort?: Sort<CoralSortKey>;
   view: "board" | "table";
 };
@@ -71,6 +73,7 @@ export function parseCoralQuery(sp: SearchParams): CoralQuery {
     listed: parseDayRange(first(sp.listed)),
     sold: parseDayRange(first(sp.sold)),
     days: parseIntRange(first(sp.days)),
+    photos: first(sp.photos) === "missing" ? "missing" : undefined,
     sort: parseSort(first(sp.sort), first(sp.dir), CORAL_SORTS),
     view: first(sp.view) === "table" ? "table" : "board",
   };
@@ -92,6 +95,7 @@ export function coralQueryToParams(q: Partial<CoralQuery>): URLSearchParams {
   set("listed", formatRange(q.listed, "day"));
   set("sold", formatRange(q.sold, "day"));
   set("days", formatRange(q.days, "int"));
+  set("photos", q.photos);
   if (q.sort) {
     p.set("sort", q.sort.key);
     p.set("dir", q.sort.dir);
@@ -127,6 +131,7 @@ export function describeCoralFilters(
   if (q.days) out.push({ param: "days", text: `Days listed: ${rangeText(q.days, String)}` });
   if (q.sold) out.push({ param: "sold", text: `Sold: ${rangeText(q.sold, day)}` });
   if (q.paid) out.push({ param: "paid", text: `Price paid: ${rangeText(q.paid, money)}` });
+  if (q.photos) out.push({ param: "photos", text: "Photos: Missing" });
   return out;
 }
 

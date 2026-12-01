@@ -1,0 +1,154 @@
+import "server-only";
+import { prisma } from "@/lib/db";
+import type { Actor } from "@/modules/auth/session";
+import { lowStockSummary } from "@/modules/inventory/service";
+import type { FulfilmentMethod, PaymentStatus } from "@/modules/orders/fulfilment";
+import { tabWhere } from "@/modules/orders/read";
+import { addDays } from "@/modules/reports/range";
+import { salesFigures, sumFigures, type SalesFigures } from "@/modules/reports/sales";
+import { requireCan, run, type Result } from "@/modules/shared/service";
+import { sgDay } from "@/modules/shared/table-query";
+
+/**
+ * The admin Overview (Phase 6 spec Goal 7, Decision 8; Deliverable 6 §2), from the database:
+ * - Needs attention: today's collections and deliveries to prepare, orders that need review, orders awaiting payment
+ *   for more than 10 minutes, low stock (the Phase 3 rule), and published corals and products without photos. Each
+ *   count links to the matching filtered list.
+ * - Revenue cards (today, 7 days, 30 days, on Singapore days) and the last 14 days for the chart: the Sales report's
+ *   own figures (salesFigures), only for those with `dashboard.revenue`. Without it nothing is computed.
+ * - The rest of the approved layout: orders today, awaiting payment, to fulfil, recent orders, the livestock snapshot.
+ */
+
+export const AWAITING_MINUTES = 10;
+const NO_VIEW = "You don't have permission to see the overview.";
+export const NO_REVENUE = "You don't have permission to see revenue.";
+
+export type NeedsAttention = {
+  collectionsToday: number;
+  deliveriesToday: number;
+  needsReview: number;
+  awaitingPayment: number;
+  /** Null for someone who can't see stock (every admin role can today). */
+  lowStock: { low: number; out: number; items: { name: string; size: string; available: number }[] } | null;
+  missingPhotos: { corals: number; products: number };
+  links: Record<
+    "collectionsToday" | "deliveriesToday" | "needsReview" | "awaitingPayment" | "lowStock" | "coralsWithoutPhotos" | "productsWithoutPhotos",
+    string
+  >;
+};
+
+const LINKS: NeedsAttention["links"] = {
+  collectionsToday: "/admin/orders?tab=collections-today",
+  deliveriesToday: "/admin/orders?tab=deliveries-today",
+  needsReview: "/admin/orders?tab=review",
+  // The Awaiting payment tab, oldest first: the ones past 10 minutes are at the top.
+  awaitingPayment: "/admin/orders?tab=awaiting-payment&sort=placed&dir=asc",
+  lowStock: "/admin/inventory?state=low,out&published=1",
+  coralsWithoutPhotos: "/admin/livestock?status=AVAILABLE,RESERVED&photos=missing&view=table",
+  productsWithoutPhotos: "/admin/products?status=PUBLISHED&photos=missing",
+};
+
+export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Result<NeedsAttention>> {
+  return run(async () => {
+    await requireCan(actor, "dashboard.view", NO_VIEW);
+    const [collectionsToday, deliveriesToday, needsReview, awaitingPayment, corals, products, stock] = await Promise.all([
+      prisma.order.count({ where: tabWhere("collections-today", now) }),
+      prisma.order.count({ where: tabWhere("deliveries-today", now) }),
+      prisma.order.count({ where: tabWhere("review", now) }),
+      prisma.order.count({ where: { ...tabWhere("awaiting-payment", now), createdAt: { lt: new Date(now.getTime() - AWAITING_MINUTES * 60_000) } } }),
+      // Corals on sale (what the shop lists) with no photo of their own.
+      prisma.specimen.count({ where: { status: { in: ["AVAILABLE", "RESERVED"] }, images: { none: {} } } }),
+      // Published counted products with no photo: exactly what the Products list's "Photos: Missing" filter shows.
+      prisma.product.count({ where: { status: "PUBLISHED", inventoryModel: "QUANTITY", images: { none: {} } } }),
+      lowStockSummary(actor),
+    ]);
+    return {
+      collectionsToday,
+      deliveriesToday,
+      needsReview,
+      awaitingPayment,
+      lowStock: stock.ok ? { low: stock.low, out: stock.out, items: stock.items } : null,
+      missingPhotos: { corals, products },
+      links: LINKS,
+    };
+  });
+}
+
+export type DayRangeText = { from: string; to: string };
+export type RevenueCards = {
+  today: SalesFigures;
+  week: SalesFigures;
+  month: SalesFigures;
+  ranges: { today: DayRangeText; week: DayRangeText; month: DayRangeText };
+  /** The last 14 Singapore days, oldest first, for the chart. */
+  days: { key: string; label: string; netCents: number }[];
+};
+
+export function revenueCards(actor: Actor, now: Date = new Date()): Promise<Result<RevenueCards>> {
+  return run(async () => {
+    await requireCan(actor, "dashboard.revenue", NO_REVENUE);
+    const to = sgDay(now);
+    const ranges = { today: { from: to, to }, week: { from: addDays(to, -6), to }, month: { from: addDays(to, -29), to } };
+    // One run of the Sales report, by day, over the 30 days; the shorter cards add up its last rows.
+    const report = await salesFigures({ ...ranges.month, group: "day" });
+    const rows = report.rows;
+    return {
+      today: sumFigures(rows.slice(-1)),
+      week: sumFigures(rows.slice(-7)),
+      month: report.total,
+      ranges,
+      days: rows.slice(-14).map((r) => ({ key: r.key, label: r.label, netCents: r.netCents })),
+    };
+  });
+}
+
+export type RecentOrder = { number: string; placedAt: Date; paymentStatus: PaymentStatus; totalCents: number | null };
+export type OverviewSnapshot = {
+  ordersToday: { total: number; byMethod: Record<FulfilmentMethod, number> };
+  awaitingPayment: number;
+  toFulfil: { count: number; oldestPlacedAt: Date | null };
+  recent: RecentOrder[];
+  livestock: { available: number; reserved: number; sold7d: number };
+};
+
+/**
+ * The counts and lists around the revenue cards. Order totals in the recent list are left null unless `withTotals`
+ * (the caller passes it only for someone with `dashboard.revenue`).
+ */
+export function overviewSnapshot(actor: Actor, opts: { now?: Date; withTotals?: boolean } = {}): Promise<Result<OverviewSnapshot>> {
+  return run(async () => {
+    await requireCan(actor, "dashboard.view", NO_VIEW);
+    if (opts.withTotals) await requireCan(actor, "dashboard.revenue", NO_REVENUE);
+    const now = opts.now ?? new Date();
+    const dayStart = new Date(`${sgDay(now)}T00:00:00+08:00`);
+    // Orders placed today that took money (an order still in checkout isn't an order yet).
+    const paidToday = { createdAt: { gte: dayStart }, paymentStatus: { in: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] as PaymentStatus[] } };
+    const [byMethod, awaitingPayment, toFulfil, oldest, recent, available, reserved, sold7d] = await Promise.all([
+      prisma.order.groupBy({ by: ["fulfilmentMethod"], where: paidToday, _count: { _all: true } }),
+      prisma.order.count({ where: tabWhere("awaiting-payment", now) }),
+      prisma.order.count({ where: tabWhere("fulfil", now) }),
+      prisma.order.findFirst({ where: tabWhere("fulfil", now), orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+      prisma.order.findMany({
+        orderBy: [{ createdAt: "desc" }, { number: "desc" }],
+        take: 5,
+        select: { number: true, createdAt: true, paymentStatus: true, totalCents: true },
+      }),
+      prisma.specimen.count({ where: { status: "AVAILABLE" } }),
+      prisma.specimen.count({ where: { status: "RESERVED" } }),
+      prisma.specimen.count({ where: { status: "SOLD", soldAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } } }),
+    ]);
+    const count = (m: FulfilmentMethod) => byMethod.find((b) => b.fulfilmentMethod === m)?._count._all ?? 0;
+    return {
+      ordersToday: { total: count("COLLECTION") + count("DELIVERY"), byMethod: { COLLECTION: count("COLLECTION"), DELIVERY: count("DELIVERY") } },
+      awaitingPayment,
+      toFulfil: { count: toFulfil, oldestPlacedAt: oldest?.createdAt ?? null },
+      recent: recent.map((o) => ({
+        number: o.number,
+        placedAt: o.createdAt,
+        paymentStatus: o.paymentStatus,
+        totalCents: opts.withTotals ? o.totalCents : null,
+      })),
+      livestock: { available, reserved, sold7d },
+    };
+  });
+}

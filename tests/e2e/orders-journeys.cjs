@@ -191,6 +191,52 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
   const owner = await fresh(ipad);
   await signIn(owner, "owner@e2e.test");
 
+  await check("The Overview shows Needs attention", async () => {
+    // What the Overview should count, read straight from the test database (today is the Singapore day).
+    const open = "('UNFULFILLED','PREPARING','READY_FOR_COLLECTION','OUT_FOR_DELIVERY')";
+    const {
+      rows: [want],
+    } = await db.query(`
+      SELECT
+        count(*) FILTER (WHERE status = 'CONFIRMED' AND "paymentStatus" IN ('PAID','PARTIALLY_REFUNDED') AND "fulfilmentStatus" IN ${open}
+          AND "fulfilmentMethod" = 'COLLECTION' AND "scheduledDate" = (now() AT TIME ZONE 'Asia/Singapore')::date)::int AS collections,
+        count(*) FILTER (WHERE status = 'CONFIRMED' AND "paymentStatus" IN ('PAID','PARTIALLY_REFUNDED') AND "fulfilmentStatus" IN ${open}
+          AND "fulfilmentMethod" = 'DELIVERY' AND "scheduledDate" = (now() AT TIME ZONE 'Asia/Singapore')::date)::int AS deliveries,
+        count(*) FILTER (WHERE "needsReview")::int AS review,
+        count(*) FILTER (WHERE status = 'PENDING_PAYMENT' AND "createdAt" < (now() AT TIME ZONE 'UTC') - interval '10 minutes')::int AS awaiting
+      FROM "Order"`);
+    expect(want.collections >= 3 && want.deliveries >= 2 && want.review >= 1, `the journey orders aren't scheduled today: ${JSON.stringify(want)}`);
+    await go(owner, BASE + "/admin");
+    const line = (key) => owner.locator(`[data-attention="${key}"]`);
+    const count = async (key) => Number(await line(key).getAttribute("data-count"));
+    for (const [key, n] of [
+      ["collections", want.collections],
+      ["deliveries", want.deliveries],
+      ["review", want.review],
+      ["awaiting", want.awaiting],
+    ])
+      expect((await count(key)) === n, `${key}: the Overview says ${await count(key)}, the database ${n}`);
+    expect((await line("collections").innerText()).startsWith(`${want.collections} collections to prepare today`), "the collections line doesn't say how many");
+    await line("stock").waitFor();
+    // The Owner sees the revenue cards; Staff never do.
+    expect((await owner.locator("[data-revenue]").count()) > 0, "no revenue cards for the Owner");
+    await go(staff, BASE + "/admin");
+    expect((await staff.locator("[data-needs-attention]").count()) === 1, "no Needs attention for Staff");
+    expect((await staff.locator("[data-revenue]").count()) === 0, "revenue on the Staff overview");
+    // Each line opens its filtered list: today's collections, and the order that needs review.
+    await line("collections").getByRole("link").click();
+    await owner.waitForURL(/\/admin\/orders\?tab=collections-today$/);
+    await settled(owner);
+    const shown = await shownOrders(owner);
+    expect(shown.length === want.collections && shown.includes(ORDERS.collection), `Today's collections lists ${shown.length}, not ${want.collections}`);
+    await go(owner, BASE + "/admin");
+    await line("review").getByRole("link").click();
+    await owner.waitForURL(/\/admin\/orders\?tab=review$/);
+    await settled(owner);
+    expect((await shownOrders(owner)).includes(ORDERS.review), "the review order isn't in Needs review");
+    await noSidewaysScroll(owner, "Overview on iPad");
+  });
+
   await check("Tabs: Today's collections", async () => {
     await go(staff, BASE + "/admin/orders");
     await staff.getByRole("heading", { level: 1, name: "Orders" }).waitFor();
@@ -563,6 +609,8 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
   await check("Phone: no sideways scroll", async () => {
     const p = await fresh(phone);
     await signIn(p, "staff@e2e.test");
+    await go(p, BASE + "/admin");
+    await noSidewaysScroll(p, "Overview on a phone");
     await go(p, BASE + "/admin/orders");
     expect((await shownOrders(p)).includes(ORDERS.slip), "the phone list doesn't show the order");
     await noSidewaysScroll(p, "orders list on a phone");

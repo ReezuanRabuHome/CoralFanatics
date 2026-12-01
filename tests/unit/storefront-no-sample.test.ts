@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -16,6 +16,12 @@ describe("the storefront reads the database", () => {
     const files = [...sources("src/app/(store)"), ...sources("src/components")];
     expect(files.length).toBeGreaterThan(20);
     const offenders = files.filter((f) => /from\s+["']@\/data\/sample["']|import\(\s*["']@\/data\/sample["']/.test(readFileSync(f, "utf8")));
+    expect(offenders).toEqual([]);
+  });
+
+  test("the sample data file is gone, and nothing under src imports the seed's TEST data (the admin reads the database too)", () => {
+    expect(existsSync("src/data/sample.ts")).toBe(false);
+    const offenders = sources("src").filter((f) => /data\/sample|seed-data/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
   });
 });

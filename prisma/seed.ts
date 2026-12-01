@@ -1,6 +1,6 @@
 /**
- * TEST data seed: mirrors src/data/sample.ts so the storefront can switch to the database in Phase 4
- * with nothing visibly changing. Every record is test data (Setting seed.testData = true, customers at
+ * TEST data seed, from the TEST data in prisma/seed-data.ts (the Phase 1 sample, so the seeded shop looks
+ * as it always has). Every record is test data (Setting seed.testData = true, customers at
  * @example.test with "[TEST]" notes). Idempotent: upserts on natural keys.
  *
  * The shop's real photos (public/photos) go on the sample corals and products that show them, through
@@ -17,7 +17,7 @@ import { basename, join } from "node:path";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import type { FulfilmentStatus, OrderStatus, PaymentStatus } from "../src/generated/prisma/enums";
-import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "../src/data/sample";
+import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "./seed-data";
 import { limitConcurrency } from "../src/lib/queue";
 import { processPhoto } from "../src/modules/media/process";
 import { mediaStorage, type MediaStorage } from "../src/modules/media/storage";
@@ -251,6 +251,25 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       });
     }
     await setTotals(order.id);
+    // A paid order took its money through HitPay: one COMPLETED payment for the total, with test-looking ids, so the
+    // admin's customer totals, reports and Overview agree on seeded data.
+    if (o.payment === "PAID") {
+      const { totalCents, createdAt } = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, select: { totalCents: true, createdAt: true } });
+      const payment = {
+        orderId: order.id,
+        providerPaymentId: `seed-pay-${o.number}`,
+        amountCents: totalCents,
+        status: "COMPLETED" as const,
+        method: "paynow_online",
+        paidAt: new Date(createdAt.getTime() + 2 * 60_000),
+        refundedCents: 0,
+      };
+      await prisma.payment.upsert({
+        where: { providerPaymentRequestId: `seed-pr-${o.number}` },
+        update: payment,
+        create: { providerPaymentRequestId: `seed-pr-${o.number}`, ...payment },
+      });
+    }
   }
 
   // ── Species templates and unique specimens ──

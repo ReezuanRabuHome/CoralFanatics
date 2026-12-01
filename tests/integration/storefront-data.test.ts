@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import sharp from "sharp";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { seed } from "../../prisma/seed";
-import { products as sampleProducts, specimens as sampleSpecimens } from "@/data/sample";
+import { products as sampleProducts, specimens as sampleSpecimens } from "../../prisma/seed-data";
 import { mediaStorage } from "@/modules/media/storage";
 import { coralSiblings, getCoral, listCoralTypes, listCorals, moreCorals, newCorals } from "@/modules/storefront/corals";
 import { featuredProduct, getProduct, listProducts } from "@/modules/storefront/products";

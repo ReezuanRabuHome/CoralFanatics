@@ -492,6 +492,7 @@ export function coralWhere(q: ListQuery, ctx: CoralWhereContext, except?: "statu
   if (q.listed) and.push({ publishedAt: between(q.listed) });
   if (q.sold) and.push({ soldAt: between(q.sold) });
   if (q.days) and.push({ id: { in: ctx.dayIds ?? [] } });
+  if (q.photos) and.push({ images: { none: {} } });
   return and.length ? { AND: and } : {};
 }
 

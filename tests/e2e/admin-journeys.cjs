@@ -167,12 +167,15 @@ async function signIn(page, email, { code } = {}) {
     expect(/noindex/.test(h["x-robots-tag"] || ""), "noindex missing");
   });
 
-  // ── Roles on the prototype screens (Task 12) ──
+  // ── Roles on the Overview (Phase 6 Task 5: real data) ──
   await check("Staff overview has no revenue figures in the page at all", async () => {
     await staffPage.goto(BASE + "/admin");
+    await staffPage.locator("[data-needs-attention]").waitFor();
     expect((await staffPage.locator("[data-revenue]").count()) === 0, "revenue elements present for staff");
     const html = await staffPage.content();
-    expect(!html.includes("Today&#x27;s sales") && !html.includes("Today's sales") && !html.includes("Sales, last 14 days"), "revenue text in staff HTML");
+    for (const words of ["Sales today", "Sales, last 7 days", "Sales, last 30 days", "Sales, last 14 days", "S$"])
+      expect(!html.includes(words), `"${words}" in the staff HTML`);
+    expect(!/sample data/i.test(html), "the overview still says sample data");
   });
 
   await check("Staff don't see Reports or Users & roles in the menu", async () => {
@@ -182,11 +185,16 @@ async function signIn(page, email, { code } = {}) {
     expect((await nav.getByRole("link", { name: "Orders" }).count()) === 1, "Orders link missing for staff");
   });
 
-  await check("Staff are refused Reports and Settings at the URL", async () => {
-    for (const path of ["/admin/reports", "/admin/settings", "/admin/system"]) {
+  await check("Staff can't open Settings", async () => {
+    const nav = staffPage.getByRole("navigation", { name: "Admin" });
+    await staffPage.goto(BASE + "/admin");
+    for (const name of ["Settings", "System"]) expect((await nav.getByRole("link", { name, exact: true }).count()) === 0, `${name} link shown to staff`);
+    for (const path of ["/admin/reports", "/admin/settings", "/admin/settings/audit", "/admin/system"]) {
       const res = await staffPage.goto(BASE + path);
       expect(res.status() === 404, `${path} returned ${res.status()}`);
     }
+    const file = await staffPage.request.get(BASE + "/api/settings/audit/export");
+    expect(file.status() === 404, `the audit export returned ${file.status()} to Staff`);
   });
 
   let ownerPage;
@@ -197,19 +205,15 @@ async function signIn(page, email, { code } = {}) {
     expect((await ownerPage.locator("[data-revenue]").count()) > 0, "no revenue for owner");
   });
 
-  // The order, customer and report screens became real in Phase 6 (no marker); they stay in the Deep sea check below.
-  const screens = [
-    ["/admin", 6],
-    ["/admin/settings", 6],
-    ["/admin/system", 7],
-  ];
+  // Every admin screen is real since Phase 6 Task 5: the Overview, Settings, the audit log and System were the last.
+  const screens = [["/admin"], ["/admin/settings"], ["/admin/settings/audit"], ["/admin/system"]];
 
-  await check("Every prototype screen shows which phase builds it", async () => {
-    for (const [path, phase] of screens) {
+  await check("No admin screen carries a prototype marker any more", async () => {
+    for (const [path] of screens) {
       await ownerPage.goto(BASE + path);
-      const marker = ownerPage.locator("[data-prototype-screen]");
-      expect((await marker.count()) === 1, `${path}: phase marker missing`);
-      expect((await marker.innerText()).includes(`Phase ${phase}`), `${path}: expected Phase ${phase}`);
+      await ownerPage.getByRole("heading", { level: 1 }).first().waitFor();
+      expect((await ownerPage.locator("[data-prototype-screen]").count()) === 0, `${path}: still marked as a prototype`);
+      expect(!/sample data|prototype screen/i.test(await ownerPage.locator("main").innerText()), `${path}: still says sample data or prototype`);
     }
   });
 
@@ -327,6 +331,83 @@ async function signIn(page, email, { code } = {}) {
     const file = await staffPage.request.get(BASE + "/api/reports/export?report=payments");
     expect(file.status() === 404, `the export returned ${file.status()} to Staff`);
     expect(!(file.headers()["content-type"] || "").includes("spreadsheet"), "Staff got a spreadsheet");
+  });
+
+  // ── Settings, the audit log and System (Phase 6 Task 5) ──
+  await check("Settings: the Owner turns off Staff publishing, and Staff then can't publish", async () => {
+    const publish = () => staffPage.getByRole("button", { name: "Publish now" });
+    await staffPage.goto(BASE + "/admin/livestock/new");
+    await staffPage.getByRole("heading", { level: 1 }).first().waitFor();
+    expect((await publish().count()) === 1, "Staff can't publish before the change");
+
+    const save = async (on) => {
+      await ownerPage.goto(BASE + "/admin/settings");
+      await ownerPage.waitForFunction(() => document.querySelector('form[aria-label="Staff permissions"][data-ready="true"]'));
+      const sw = ownerPage.getByRole("switch", { name: /^Publish/ });
+      if ((await sw.isChecked()) !== on) await sw.click();
+      await ownerPage.getByRole("button", { name: "Save Staff permissions" }).click();
+      await ownerPage.getByRole("status").filter({ hasText: "Staff see the change on their next page" }).waitFor();
+    };
+    await save(false);
+    const entry = audit().find((a) => a.action === "settings.staff_permissions_changed");
+    expect(entry && entry.before.publish === true && entry.after.publish === false, "the change isn't in the audit log with before and after");
+    // Staff's next page: no Publish button.
+    await staffPage.goto(BASE + "/admin/livestock/new");
+    await staffPage.getByRole("button", { name: "Save as draft" }).waitFor();
+    expect((await publish().count()) === 0, "Staff still see Publish now");
+    // Back on, for the checks that follow.
+    await save(true);
+    await staffPage.goto(BASE + "/admin/livestock/new");
+    await publish().waitFor();
+  });
+
+  await check("Settings shows HitPay as set, never the key or salt", async () => {
+    await ownerPage.goto(BASE + "/admin/settings");
+    const payments = ownerPage.locator("[data-payments]");
+    expect(((await payments.innerText()).match(/Set ✓/g) || []).length === 2, "key and salt aren't both shown as set");
+    const html = await ownerPage.content();
+    for (const name of ["HITPAY_API_KEY", "HITPAY_WEBHOOK_SALT"]) {
+      const value = process.env[name] || (name === "HITPAY_API_KEY" ? "e2e-hitpay-key" : "e2e-hitpay-salt");
+      for (let i = 0; i + 6 <= value.length; i++) expect(!html.includes(value.slice(i, i + 6)), `the page holds part of ${name}`);
+    }
+    expect(await ownerPage.getByText("To be confirmed").first().isVisible(), "store facts aren't marked to be confirmed");
+  });
+
+  await check("The audit log filters and exports (Owner)", async () => {
+    const p = await fresh({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    await signIn(p, "owner@e2e.test", { code: secrets["owner@e2e.test"] });
+    await p.waitForURL(BASE + "/admin");
+    await p.goto(BASE + "/admin/settings");
+    await p.getByRole("link", { name: /Audit log/ }).click();
+    await p.waitForURL(/\/admin\/settings\/audit$/);
+    await p.getByRole("heading", { level: 1, name: "Audit log" }).waitFor();
+    await p.goto(BASE + "/admin/settings/audit?action=settings.staff_permissions_changed");
+    const rows = p.locator("[data-audit-id]:visible");
+    expect((await rows.count()) === 2, `expected the 2 permission changes, got ${await rows.count()}`);
+    await rows.first().getByText("Show details").click();
+    expect(/"publish": true/.test(await rows.first().innerText()), "the details don't show the after value");
+    const [download] = await Promise.all([p.waitForEvent("download"), p.getByRole("link", { name: "Export to Excel" }).click()]);
+    expect(/^coral-fanatics-audit-log-\d{4}-\d{2}-\d{2}\.xlsx$/.test(download.suggestedFilename()), `downloaded ${download.suggestedFilename()}`);
+    const bytes = readFileSync(await download.path());
+    expect(bytes.subarray(0, 2).toString() === "PK", "the download isn't an Excel file");
+    const entry = audit().find((a) => a.action === "audit.exported");
+    expect(entry && entry.after.rows === 2 && entry.after.filters.includes("action"), "the export isn't in the audit log");
+  });
+
+  await check("The Developer opens System and the audit log, not Settings", async () => {
+    const p = await fresh({ ...devices["iPad Pro 11"] });
+    await signIn(p, "dev@e2e.test", { code: secrets["dev@e2e.test"] });
+    await p.waitForURL(BASE + "/admin");
+    await p.goto(BASE + "/admin/system");
+    await p.getByRole("heading", { level: 1, name: "System" }).waitFor();
+    const text = await p.locator("main").innerText();
+    expect(/Healthy: answered in \d+ ms/.test(text), "no database health line");
+    expect(text.includes("Not recorded"), "the worker's last run isn't shown as not recorded");
+    expect(text.includes("Phase 7"), "backups don't say Phase 7");
+    expect((await p.goto(BASE + "/admin/settings/audit")).status() === 200, "the Developer can't open the audit log");
+    expect((await p.goto(BASE + "/admin/settings")).status() === 404, "the Developer can open Settings");
+    const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow <= 0, `${overflow}px wider than the screen`);
   });
 
   await check("Unknown admin sections are 404", async () => {

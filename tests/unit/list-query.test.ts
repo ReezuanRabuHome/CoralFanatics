@@ -53,10 +53,16 @@ describe("address parsing", () => {
       listed: parseDayRange("2026-11-01~2026-11-30"),
       sold: parseDayRange("2026-11-30~"),
       days: { from: 30 },
+      photos: "missing",
       sort: { key: "price", dir: "desc" },
       view: "table",
     };
     expect(parseCoralQuery(Object.fromEntries(coralQueryToParams(q)))).toEqual(q);
+  });
+
+  test("photos=missing is the only photos filter", () => {
+    expect(parseCoralQuery({ photos: "missing" }).photos).toBe("missing");
+    expect(parseCoralQuery({ photos: "yes" }).photos).toBeUndefined();
   });
 
   test("status lists and ALL", () => {

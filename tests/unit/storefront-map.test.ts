@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { specimens } from "@/data/sample";
+import { specimens } from "../../prisma/seed-data";
 import { coralCopyFor } from "@/config/coral-copy";
 import { photoWidths } from "@/modules/media/widths";
 import {

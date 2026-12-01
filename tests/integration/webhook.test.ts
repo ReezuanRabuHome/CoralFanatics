@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { store } from "@/config/placeholders";
-import { db, resetData } from "./helpers";
+import { actorOf, createUser, db, resetData } from "./helpers";
 
 /**
  * The HitPay webhook against the real test database. Orders come from the real placeOrder, with the fake HitPay in this
@@ -28,6 +28,11 @@ import { checkoutDates } from "@/modules/checkout/rules";
 import { placeOrder, releaseOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { handleHitPayWebhook, processPaymentEvent } from "@/modules/payments/webhook";
 import { POST } from "@/app/api/webhooks/hitpay/route";
+import { formatPrice } from "@/lib/money";
+import { anonymiseCustomer } from "@/modules/customers/service";
+import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
+import { updateNotifications } from "@/modules/settings/service";
+import { sendDueEmails } from "@/modules/worker/outbox";
 
 const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
   start(o: { port?: number; salt: string; apiKey: string }): Promise<{ url: string; close(): Promise<void> }>;
@@ -832,5 +837,97 @@ describe("HitPay webhook", () => {
     );
     expect(streamed.status).toBe(413);
     expect(await db.paymentEvent.count()).toBe(before);
+  });
+
+  // ── Task 5: who the Owner's emails go to, and the Owner's copy for an anonymised customer ──
+
+  const recorder = () => {
+    const sent: EmailMessage[] = [];
+    const transport: EmailTransport = {
+      async send(m) {
+        sent.push(m);
+      },
+    };
+    return { sent, transport };
+  };
+
+  test("owner emails go to the saved notification recipients", async () => {
+    const owner = await createUser({ email: "owner@example.test", role: "OWNER", name: "Olive Owner" });
+    expect(await updateNotifications(actorOf(owner), { recipients: ["orders@shop.example", "olive@shop.example"] })).toMatchObject({ ok: true });
+
+    // A paid order: the customer's confirmation, and the new-order email to each saved address.
+    const p = await place([coral(), salt(2)]);
+    expect(await deliver(event(p))).toEqual({ status: 200 });
+    const rows = await db.emailOutbox.findMany({ where: { payload: { path: ["number"], equals: p.number } }, orderBy: [{ template: "asc" }, { to: "asc" }] });
+    expect(rows.map((r) => [r.template, r.to])).toEqual([
+      ["order-confirmation", "shopper@example.com"],
+      ["order-new-owner", "olive@shop.example"],
+      ["order-new-owner", "orders@shop.example"],
+    ]);
+    // A review flag ("paid twice") goes to every saved address too, once each.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_second"))).toEqual({ status: 200 });
+    expect(await deliver(event(p, "completed", {}, "pay_third"))).toEqual({ status: 200 });
+    warn.mockRestore();
+    const flags = await db.emailOutbox.findMany({
+      where: { template: "order-new-owner", payload: { path: ["reviewFor"], equals: "Paid twice; one payment needs a refund" } },
+    });
+    expect(flags.map((r) => r.to).sort()).toEqual(["olive@shop.example", "orders@shop.example"]);
+    expect(await db.emailOutbox.count({ where: { to: store.email } })).toBe(0);
+
+    const { sent, transport } = recorder();
+    expect(await sendDueEmails(new Date(Date.now() + 1000), transport)).toMatchObject({ sent: 5, failed: 0 });
+    expect(
+      sent
+        .filter((m) => m.template === "order-new-owner")
+        .map((m) => m.to)
+        .sort(),
+    ).toEqual(["olive@shop.example", "olive@shop.example", "orders@shop.example", "orders@shop.example"]);
+  });
+
+  test("a late payment on an anonymised customer's order still emails the Owner, without the customer's details", async () => {
+    const owner = await createUser({ email: "owner@example.test", role: "OWNER", name: "Olive Owner" });
+    // A deliverable shop address (the placeholder shop email isn't one).
+    expect(await updateNotifications(actorOf(owner), { recipients: ["orders@shop.example"] })).toMatchObject({ ok: true });
+    const p = await place([coral(), salt(2)], {
+      method: "DELIVERY",
+      date: deliveryDay!.value,
+      address: { postalCode: "018956", street: "10 Bayfront Avenue", unit: "#12-01", building: "Bay Tower" },
+      note: "Please call on arrival",
+    });
+    expect(await releaseOrder(p.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    await place([coral()], { email: "other@example.com" }); // the coral sells to someone else meanwhile
+    const order = await orderOf(p.number);
+    expect(await anonymiseCustomer(actorOf(owner), { id: order.customerId, email: "shopper@example.com" })).toMatchObject({ ok: true });
+
+    // HitPay's payment for the expired order arrives after the anonymise: refund needed, so the Owner must hear of it.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_late"))).toEqual({ status: 200 });
+    warn.mockRestore();
+
+    const { sent, transport } = recorder();
+    expect(await sendDueEmails(new Date(Date.now() + 1000), transport)).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 1 });
+    const [mail] = sent;
+    expect(mail).toMatchObject({ to: "orders@shop.example", template: "order-new-owner", subject: `Order ${p.number} needs a look`, order: p.number });
+    // The order number, amounts, items and the review reason stay; nothing personal does.
+    for (const kept of [
+      p.number,
+      "Paid after the hold expired; some items were sold — refund needed",
+      "Reef Salt",
+      "Fox Flame Acropora",
+      formatPrice(p.totalCents),
+    ])
+      expect(mail!.text, kept).toContain(kept);
+    for (const personal of ["Sam Tan", "shopper@example.com", "8123", "4567", "Bayfront", "Bay Tower", "#12-01", "018956", "Please call on arrival", "anon-"]) {
+      expect(mail!.text, personal).not.toContain(personal);
+      expect(mail!.html, personal).not.toContain(personal);
+    }
+    // The customer's own "we'll refund you" email is the one that is skipped.
+    const rows = await db.emailOutbox.findMany({ where: { payload: { path: ["number"], equals: p.number } } });
+    expect(rows.map((r) => [r.template, r.status]).sort()).toEqual([
+      ["order-new-owner", "SENT"],
+      ["order-paid-late", "CANCELLED"],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("Sam Tan");
   });
 });
