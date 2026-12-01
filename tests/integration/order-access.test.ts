@@ -129,7 +129,9 @@ describe("the order status the return page polls", () => {
 
     // No cookie, another order's cookie, a changed token, or a malformed cookie: a plain 404 that says nothing.
     const [, token] = a.cookie.split(".");
-    for (const cookie of [undefined, b.cookie, `${a.number}.${token!.slice(0, -1)}A`, `${a.number}.${b.cookie.split(".")[1]}`, "junk", ""]) {
+    // The changed token always differs from the real one (its last character becomes "A", or "B" when it already is "A").
+    const changed = `${token!.slice(0, -1)}${token!.endsWith("A") ? "B" : "A"}`;
+    for (const cookie of [undefined, b.cookie, `${a.number}.${changed}`, `${a.number}.${b.cookie.split(".")[1]}`, "junk", ""]) {
       const r = await status(a.number, { cookie });
       expect(r.status, String(cookie)).toBe(404);
       expect(r.cache).toBe("no-store");

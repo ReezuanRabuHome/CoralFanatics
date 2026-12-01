@@ -18,7 +18,7 @@ const { existsSync, readdirSync, readFileSync, mkdirSync } = require("node:fs");
 const playwright = require("playwright");
 const { AxeBuilder } = require("@axe-core/playwright");
 const { Client } = require("pg");
-const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
+const { RSC_FETCH_ABORTED, FETCH_ABORTED_SAME_ORIGIN } = require("./lib/noise.cjs");
 const { startFakeHitPay, startWorker, testDatabaseUrl } = require("./lib/checkout-env.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
@@ -69,7 +69,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   const browser = await playwright[BROWSER].launch();
   const errors = [];
   const loadFailed = [];
-  const strayLoadFailed = () => loadFailed.filter((l) => !l.navAt.some((n) => Math.abs(n - l.at) <= 1500)).map(() => "Load failed");
+  const strayLoadFailed = () => loadFailed.filter((l) => !l.navAt.some((n) => Math.abs(n - l.at) <= 1500)).map((l) => `${l.text} (no navigation within 1.5 s)`);
 
   /** A shopper in their own browser, with their own address for the per-visitor limits. */
   let visitor = 0;
@@ -83,13 +83,13 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     const navAt = [];
     page.on("framenavigated", (f) => f === page.mainFrame() && navAt.push(Date.now()));
     page.on("pageerror", (e) =>
-      e.message === "Load failed"
-        ? loadFailed.push({ at: Date.now(), navAt })
+      e.message === "Load failed" || FETCH_ABORTED_SAME_ORIGIN.test(e.message)
+        ? loadFailed.push({ at: Date.now(), navAt, text: e.message })
         : !/_rsc=.*due to access control checks/.test(e.message) && errors.push(`${page.url()}: ${e.message}`),
     );
     page.on("console", (m) => {
       if (m.type() !== "error") return;
-      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (RSC_FETCH_ABORTED.test(m.text()) || FETCH_ABORTED_SAME_ORIGIN.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt, text: m.text() });
       if (!benign(m.text())) errors.push(`${page.url()}: ${m.text()}`);
     });
     return page;
@@ -615,7 +615,20 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await toCheckout(p);
     await fillContact(p, { email: "late@example.com", name: "Daniel Goh" });
     const { panel, number } = await placeOrder(p);
-    await fake.post("/test/webhooks", { hold: true });
+    // Held for this order only (the fake's per-order hold), like the late-webhook journey running beside this one, so
+    // neither journey's release can send, or keep back, the other's webhook.
+    await fake.post("/test/webhooks", { hold: true, reference: number });
+    // What the shop answers each time the page asks with ?check=1 (the page asks HitPay only after a minute of page time).
+    const asks = [];
+    p.on("response", (r) => {
+      if (r.url().includes(`/api/orders/${number}/status?check=1`))
+        asks.push(
+          r.json().then(
+            (b) => ({ http: r.status(), word: b.status }),
+            () => ({ http: r.status(), word: null }),
+          ),
+        );
+    });
     try {
       await payAtHitPay(p, panel);
       await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
@@ -624,6 +637,23 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       expect((await p.locator("[data-back-to-checkout]").getAttribute("href")) === "/checkout", "no Back to checkout link");
       expect((await p.locator("[data-hold-message]").innerText()) === "Confirming your payment…", "confirming words");
       await p.clock.fastForward(65_000);
+      // The jump fires the page's pending poll once. If that poll was already mid-flight (so it asked without check) or
+      // its answer was slow, the next one is a timer of the page's own clock: nudge the clock on until the shop has been
+      // asked with check=1 and answered that HitPay took the money, instead of hoping real time lines up.
+      let word = null;
+      let seen = 0;
+      for (let nudge = 0; nudge < 5 && word !== "confirming"; nudge++) {
+        const until = Date.now() + 4_000;
+        while (Date.now() < until && asks.length === seen) await sleep(100);
+        if (asks.length === seen) {
+          await p.clock.fastForward(6_000);
+          continue;
+        }
+        seen = asks.length;
+        word = ((await asks[seen - 1]) || {}).word;
+        if (word !== "confirming") await p.clock.fastForward(6_000);
+      }
+      expect(word === "confirming", `the shop's answer to the page's check with HitPay was ${JSON.stringify(word)}, not "confirming"`);
       await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
       expect((await p.locator("[data-hold-message]").innerText()) === "Payment received, confirming…", "received words");
       // HitPay took the money: no way back to checkout (and its Cancel) from here.
@@ -631,7 +661,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       // That check never marks the order paid: only the webhook does.
       expect((await orderRow(number)).paid === "PENDING", "the order was marked paid without the webhook");
     } finally {
-      await fake.post("/test/webhooks", { hold: false });
+      await fake.post("/test/webhooks", { hold: false, reference: number });
     }
     await p.clock.runFor(6_000);
     await confirmationFor(p, number);
