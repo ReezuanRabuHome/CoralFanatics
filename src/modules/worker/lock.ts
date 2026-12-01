@@ -15,6 +15,13 @@ import { env } from "@/env";
  */
 export const WORKER_LOCK = [50_002, 1] as const;
 
+/**
+ * The whole run's lock (scripts/worker.ts): while one worker runs, another skips its run entirely (expiry, emails and
+ * pruning). A different key from WORKER_LOCK, which the expiry step still takes as its own guard: a session lock is
+ * only re-entrant on its own connection, so the two can't share a key.
+ */
+export const WORKER_RUN_LOCK = [50_002, 0] as const;
+
 export async function withWorkerLock<T>(
   fn: () => Promise<T>,
   key: readonly [number, number] = WORKER_LOCK,

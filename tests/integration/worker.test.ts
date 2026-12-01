@@ -205,9 +205,14 @@ describe("hold expiry", () => {
       const p = await place([coral(i), salt(1)]);
       await expireHold(p.orderId, now);
       const { raw, headers } = signedCompleted(p);
-      const delay = [0, 3, 6, 10, 15, 20, 30][i % 7]!;
-      const later = new Promise<void>((r) => setTimeout(r, delay)).then(() => releaseExpiredOrders(now));
-      const [hook, run] = await Promise.all([handleHitPayWebhook(raw, headers), later]);
+      // A spread from "the webhook starts up to 80 ms late" to "the release starts up to 40 ms late", so both orders of
+      // arrival happen (the release opens its own lock connection first, so it starts a little behind at 0).
+      const shift = [-80, -60, -40, -25, -10, 0, 5, 10, 20, 40][i % 10]!;
+      const after = <T>(ms: number, fn: () => Promise<T>) => new Promise<void>((r) => setTimeout(r, ms)).then(fn);
+      const [hook, run] = await Promise.all([
+        after(Math.max(0, -shift), () => handleHitPayWebhook(raw, headers)),
+        after(Math.max(0, shift), () => releaseExpiredOrders(now)),
+      ]);
       expect(hook).toEqual({ status: 200 });
       expect(run).toMatchObject({ skipped: false, failed: 0 });
 
@@ -232,6 +237,9 @@ describe("hold expiry", () => {
     warn.mockRestore();
     expect(await saltRow()).toMatchObject({ onHand: 30, reserved: 0 });
     expect(outcomes.paidFirst + outcomes.releasedFirst).toBe(20);
+    // Both orders of arrival were exercised, so both paths above were checked.
+    expect(outcomes.paidFirst).toBeGreaterThan(0);
+    expect(outcomes.releasedFirst).toBeGreaterThan(0);
   }, 120_000);
 
   test("two workers never process the same run", async () => {
@@ -422,16 +430,12 @@ describe("email outbox", () => {
   test("a row claimed by a worker that died comes due again after ten minutes", async () => {
     const now = new Date();
     const row = await queue();
-    const hang: EmailTransport = { send: () => Promise.reject(new Error("never mind")) };
     // Simulate the claim alone: sendAfter moves ten minutes ahead.
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    void hang;
     await db.$executeRaw`UPDATE "EmailOutbox" SET "sendAfter" = ${new Date(now.getTime() + 10 * 60_000)} WHERE id = ${row.id}`;
     const { sent, transport } = recording();
     expect((await sendDueEmails(new Date(now.getTime() + 9 * 60_000), transport)).sent).toBe(0);
     expect((await sendDueEmails(new Date(now.getTime() + 10 * 60_000 + 1000), transport)).sent).toBe(1);
     expect(sent).toHaveLength(1);
-    error.mockRestore();
   });
 });
 
@@ -517,4 +521,41 @@ describe("the worker script", () => {
     expect(await orderOf(a.number)).toMatchObject({ status: "EXPIRED" });
     expect(await db.emailOutbox.count({ where: { status: "SENT" } })).toBe(1);
   }, 40_000);
+
+  test("a run is skipped whole while another worker holds the run lock", async () => {
+    const { Client } = await import("pg");
+    const { WORKER_RUN_LOCK } = await import("@/modules/worker/lock");
+    await queue();
+    const a = await place([coral(0)]);
+    await expireHold(a.orderId, new Date());
+    // Another worker is mid-run: it holds the run lock on its own connection.
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    await other.query("SELECT pg_advisory_lock($1, $2)", [...WORKER_RUN_LOCK]);
+    const out: string[] = [];
+    const child = spawn(process.execPath, ["node_modules/tsx/dist/cli.mjs", "--require", "./scripts/server-only-shim.cjs", "scripts/worker.ts"], {
+      env: { ...process.env, WORKER_INTERVAL_SECONDS: "1", EMAIL_TRANSPORT: "log" },
+    });
+    child.stdout.on("data", (d: Buffer) => out.push(d.toString()));
+    child.stderr.on("data", (d: Buffer) => out.push(d.toString()));
+    const exited = new Promise<number | null>((r) => child.on("exit", (c) => r(c)));
+    try {
+      await vi.waitFor(() => expect(out.join("").match(/run skipped: another worker is running/g)?.length ?? 0).toBeGreaterThanOrEqual(2), {
+        timeout: 20_000,
+        interval: 200,
+      });
+      // Nothing was done while skipped: the hold is still there and the email still queued.
+      expect(await orderOf(a.number)).toMatchObject({ status: "PENDING_PAYMENT" });
+      expect(await db.emailOutbox.count({ where: { status: "SENT" } })).toBe(0);
+      expect(out.join("")).not.toMatch(/run done/);
+      // Once the other worker lets go, the next run does the work.
+      await other.end();
+      await vi.waitFor(() => expect(out.join("")).toMatch(/released 1; emails sent 1/), { timeout: 20_000, interval: 200 });
+    } finally {
+      child.kill("SIGTERM");
+      await other.end().catch(() => {});
+    }
+    expect(await exited).toBe(0);
+    expect(await orderOf(a.number)).toMatchObject({ status: "EXPIRED" });
+  }, 60_000);
 });

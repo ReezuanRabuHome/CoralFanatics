@@ -100,7 +100,7 @@ type Block = { heading?: string; lines: string[] } | "items";
 
 /** One layout for both emails: a title, then blocks (paragraphs, labelled blocks, the items table), written to HTML and text. */
 function layout(title: string, p: OrderEmailPayload, blocks: Block[]): { html: string; text: string } {
-  const para = "margin:0 0 12px 0;white-space:pre-wrap;";
+  const para = "margin:0 0 12px 0;";
   const heading = "margin:20px 0 6px 0;font-size:16px;";
   const parts: string[] = [];
   const texts: string[] = [title, ""];
@@ -114,7 +114,8 @@ function layout(title: string, p: OrderEmailPayload, blocks: Block[]): { html: s
       parts.push(`<h2 style="${heading}">${esc(b.heading)}</h2>`);
       texts.push(b.heading);
     }
-    parts.push(...b.lines.map((l) => `<p style="${para}">${esc(l)}</p>`));
+    // Line breaks inside a paragraph: each line escaped on its own, then joined with <br> (some mail apps ignore pre-wrap).
+    parts.push(...b.lines.map((l) => `<p style="${para}">${l.split("\n").map(esc).join("<br>")}</p>`));
     texts.push(...b.lines, "");
   }
   const html =

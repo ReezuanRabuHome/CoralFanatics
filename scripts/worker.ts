@@ -8,28 +8,38 @@ import { prisma } from "@/lib/db";
 import { env } from "@/env";
 import { transportFromEnv } from "@/modules/email/transport";
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
+import { WORKER_RUN_LOCK, withWorkerLock } from "@/modules/worker/lock";
 import { sendDueEmails } from "@/modules/worker/outbox";
 import { pruneBadSignatureEvents } from "@/modules/worker/prune";
 
 const name = (e: unknown) => (e instanceof Error ? e.name : "unknown error");
 
-/** One pass: each step is guarded alone, so a failing step never stops the next. */
-export async function runOnce(transport = transportFromEnv(), now = new Date()): Promise<void> {
+/**
+ * One pass, inside the whole run's lock (WORKER_RUN_LOCK): while another worker is running, this run is skipped.
+ * Each step is guarded alone, so a failing step never stops the next, and each step reads the clock when
+ * it starts (`clock`), so a slow step never leaves the next working from a stale time.
+ */
+export async function runOnce(transport = transportFromEnv(), clock: () => Date = () => new Date()): Promise<void> {
+  const ran = await withWorkerLock(() => steps(transport, clock), WORKER_RUN_LOCK);
+  if (ran.skipped) console.info("[worker] run skipped: another worker is running");
+}
+
+async function steps(transport: ReturnType<typeof transportFromEnv>, clock: () => Date): Promise<void> {
   const parts: string[] = [];
   try {
-    const r = await releaseExpiredOrders(now);
+    const r = await releaseExpiredOrders(clock());
     parts.push(r.skipped ? "expiry skipped (another worker holds the lock)" : `released ${r.released}${r.failed ? `, ${r.failed} failed` : ""}`);
   } catch (e) {
     console.error(`[worker] expiry run failed: ${name(e)}`);
   }
   try {
-    const r = await sendDueEmails(now, transport);
+    const r = await sendDueEmails(clock(), transport);
     parts.push(`emails sent ${r.sent}, retrying ${r.retrying}, failed ${r.failed}`);
   } catch (e) {
     console.error(`[worker] email run failed: ${name(e)}`);
   }
   try {
-    const n = await pruneBadSignatureEvents(now);
+    const n = await pruneBadSignatureEvents(clock());
     if (n) parts.push(`pruned ${n} old bad-signature events`);
   } catch (e) {
     console.error(`[worker] pruning failed: ${name(e)}`);

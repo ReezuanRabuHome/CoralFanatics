@@ -89,6 +89,15 @@ describe("email templates", () => {
     expect(evilC.html).not.toContain("<script>");
   });
 
+  test("lines inside a block break with <br>, each line escaped on its own; no pre-wrap", () => {
+    const o = renderEmail("order-new-owner", payload({ customer: { name: "Sam <b>Tan</b>", email: "sam@example.com", phone: "8123 4567" } }));
+    expect(o.html).toContain("Sam &lt;b&gt;Tan&lt;/b&gt;<br>sam@example.com<br>8123 4567");
+    expect(o.html).not.toContain("pre-wrap");
+    expect(o.text).toContain("Sam <b>Tan</b>\nsam@example.com\n8123 4567");
+    const c = renderEmail("order-confirmation", payload());
+    expect(c.html).toContain(`Phone: ${store.phone}<br>Email: ${store.email}`);
+  });
+
   test("the review reason shows in the owner email only", () => {
     const p = payload({ reviewReason: "Paid after the hold expired; items were still available" });
     expect(renderEmail("order-new-owner", p).html).toContain("Paid after the hold expired");
