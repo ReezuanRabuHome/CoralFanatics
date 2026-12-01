@@ -1,0 +1,173 @@
+import { store } from "@/config/placeholders";
+import { formatPrice } from "@/lib/money";
+import {
+  ORDER_CONFIRMATION_TEMPLATE,
+  ORDER_NEW_OWNER_TEMPLATE,
+  type OrderEmailAddress,
+  type OrderEmailPayload,
+  type OrderEmailTemplate,
+} from "@/modules/checkout/order-email";
+
+/**
+ * The two order emails (Phase 5 spec, decision 8). Pure: no database, no secrets, no "server-only", so the worker
+ * and the tests can render without a server. Plain HTML with inline styles, no images, no links, no tracking, and a
+ * text copy. Every customer-supplied string (name, address, note, item titles) goes through `esc` before it reaches
+ * the HTML; the text copy is plain text and needs no escaping. Unconfirmed shop details print as they are in
+ * placeholders.ts ("... to be confirmed"), so they stay identifiable.
+ */
+
+export type RenderedEmail = { subject: string; html: string; text: string };
+
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
+
+/** "2026-12-03" → "Thu 3 Dec 2026" (the stored value is a Singapore calendar day). */
+function day(iso: string | null): string | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(d).replace(",", "");
+}
+
+function paidOn(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Singapore" }).format(d) + " (Singapore time)";
+}
+
+const itemName = (i: OrderEmailPayload["items"][number]) => [i.title, i.code ?? i.size].filter(Boolean).join(", ");
+
+const addressLines = (a: OrderEmailAddress): string[] =>
+  [
+    a.recipient,
+    [a.street, a.building].filter(Boolean).join(", "),
+    a.unit,
+    a.postalCode ? `Singapore ${a.postalCode}` : null,
+    a.phone ? `Phone ${a.phone}` : null,
+  ].filter((x): x is string => !!x);
+
+/** The "how you get it" block as label/value rows (values are plain; the HTML side escapes them). */
+function fulfilmentRows(p: OrderEmailPayload, audience: "customer" | "owner"): { label: string; lines: string[] }[] {
+  const f = p.fulfilment;
+  const when = [day(f.date), f.window].filter(Boolean).join(", ");
+  if (f.method === "COLLECTION") {
+    const rows = [{ label: "Collect in store", lines: [when || "Date and time to be confirmed"] }];
+    if (audience === "customer") rows.push({ label: "Collect from", lines: [store.address, store.hours] });
+    return rows;
+  }
+  return [
+    { label: "Delivery", lines: [when || "Date and time to be confirmed"] },
+    { label: "Deliver to", lines: addressLines(f.address) },
+  ];
+}
+
+const th = "text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid #cccccc;font-weight:bold;";
+const td = "padding:6px 8px 6px 0;border-bottom:1px solid #eeeeee;vertical-align:top;";
+const num = "text-align:right;white-space:nowrap;";
+
+function itemsHtml(p: OrderEmailPayload): string {
+  const rows = p.items
+    .map(
+      (i) =>
+        `<tr><td style="${td}">${esc(itemName(i))}</td><td style="${td}${num}">${i.qty}</td><td style="${td}${num}">${formatPrice(i.unitCents)}</td><td style="${td}${num}">${formatPrice(i.lineCents)}</td></tr>`,
+    )
+    .join("");
+  const total = (label: string, cents: number, bold = false) =>
+    `<tr><td colspan="3" style="padding:4px 8px 4px 0;${num}${bold ? "font-weight:bold;" : ""}">${label}</td><td style="padding:4px 0;${num}${bold ? "font-weight:bold;" : ""}">${formatPrice(cents)}</td></tr>`;
+  return (
+    `<table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:15px;">` +
+    `<tr><th style="${th}">Item</th><th style="${th}${num}">Qty</th><th style="${th}${num}">Each</th><th style="${th}${num}">Total</th></tr>` +
+    rows +
+    total("Subtotal", p.subtotalCents) +
+    total("Delivery", p.deliveryFeeCents) +
+    total("Total", p.totalCents, true) +
+    `</table>`
+  );
+}
+
+function itemsText(p: OrderEmailPayload): string {
+  const lines = p.items.map((i) => `- ${itemName(i)}: ${i.qty} x ${formatPrice(i.unitCents)} = ${formatPrice(i.lineCents)}`);
+  return [
+    ...lines,
+    "",
+    `Subtotal: ${formatPrice(p.subtotalCents)}`,
+    `Delivery: ${formatPrice(p.deliveryFeeCents)}`,
+    `Total: ${formatPrice(p.totalCents)}`,
+  ].join("\n");
+}
+
+type Block = { heading?: string; lines: string[] } | "items";
+
+/** One layout for both emails: a title, then blocks (paragraphs, labelled blocks, the items table), written to HTML and text. */
+function layout(title: string, p: OrderEmailPayload, blocks: Block[]): { html: string; text: string } {
+  const para = "margin:0 0 12px 0;white-space:pre-wrap;";
+  const heading = "margin:20px 0 6px 0;font-size:16px;";
+  const parts: string[] = [];
+  const texts: string[] = [title, ""];
+  for (const b of blocks) {
+    if (b === "items") {
+      parts.push(`<h2 style="${heading}">Items</h2>`, itemsHtml(p));
+      texts.push("Items", itemsText(p), "");
+      continue;
+    }
+    if (b.heading) {
+      parts.push(`<h2 style="${heading}">${esc(b.heading)}</h2>`);
+      texts.push(b.heading);
+    }
+    parts.push(...b.lines.map((l) => `<p style="${para}">${esc(l)}</p>`));
+    texts.push(...b.lines, "");
+  }
+  const html =
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title></head>` +
+    `<body style="margin:0;padding:16px;background:#ffffff;color:#111111;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;">` +
+    `<div style="max-width:560px;margin:0 auto;"><h1 style="margin:0 0 16px 0;font-size:20px;">${esc(title)}</h1>${parts.join("")}</div></body></html>`;
+  return {
+    html,
+    text:
+      texts
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim() + "\n",
+  };
+}
+
+function confirmation(p: OrderEmailPayload): RenderedEmail {
+  const blocks: Block[] = [
+    { lines: [`Hi ${p.customer.name},`, `Thank you for your order. We have your payment of ${formatPrice(p.totalCents)} and are getting your order ready.`] },
+    "items",
+    ...fulfilmentRows(p, "customer").map((r) => ({ heading: r.label, lines: [r.lines.join("\n")] })),
+    ...(p.customerNote ? [{ heading: "Your note", lines: [p.customerNote] }] : []),
+    {
+      heading: "Questions about your order",
+      lines: [
+        `Contact us and quote ${p.number}.`,
+        [`Phone: ${store.phone}`, `Email: ${store.email}`, `Shop: ${store.address}`, `Hours: ${store.hours}`].join("\n"),
+        store.name,
+      ],
+    },
+  ];
+  const { html, text } = layout(`Your order ${p.number} is confirmed`, p, blocks);
+  return { subject: `Your order ${p.number} is confirmed`, html, text };
+}
+
+function ownerNew(p: OrderEmailPayload): RenderedEmail {
+  const c = p.customer;
+  const blocks: Block[] = [
+    { lines: [`Paid ${formatPrice(p.totalCents)} on ${paidOn(p.paidAt)}.`] },
+    ...(p.reviewReason ? [{ heading: "Needs a look", lines: [p.reviewReason] }] : []),
+    "items",
+    { heading: "Customer", lines: [[c.name, c.email, c.phone].filter(Boolean).join("\n")] },
+    ...fulfilmentRows(p, "owner").map((r) => ({ heading: r.label, lines: [r.lines.join("\n")] })),
+    ...(p.customerNote ? [{ heading: "Customer note", lines: [p.customerNote] }] : []),
+  ];
+  const { html, text } = layout(`New order ${p.number}`, p, blocks);
+  return { subject: `New order ${p.number}`, html, text };
+}
+
+export function renderEmail(template: OrderEmailTemplate, payload: OrderEmailPayload): RenderedEmail {
+  if (template === ORDER_CONFIRMATION_TEMPLATE) return confirmation(payload);
+  if (template === ORDER_NEW_OWNER_TEMPLATE) return ownerNew(payload);
+  throw new Error(`Unknown email template: ${String(template).slice(0, 40)}`);
+}
+
+export const isOrderEmailTemplate = (t: string): t is OrderEmailTemplate => t === ORDER_CONFIRMATION_TEMPLATE || t === ORDER_NEW_OWNER_TEMPLATE;

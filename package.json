@@ -21,6 +21,7 @@
     "postinstall": "prisma generate",
     "admin:create-owner": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-create-owner.ts",
     "admin:reset-two-factor": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-reset-two-factor.ts",
+    "worker": "tsx --env-file-if-exists=.env --require ./scripts/server-only-shim.cjs scripts/worker.ts",
     "e2e:setup": "tsx --env-file-if-exists=.env --conditions=react-server scripts/e2e-setup.ts"
   },
   "dependencies": {

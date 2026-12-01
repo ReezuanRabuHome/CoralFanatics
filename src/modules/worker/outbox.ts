@@ -1,0 +1,90 @@
+import { prisma } from "@/lib/db";
+import type { OrderEmailPayload } from "@/modules/checkout/order-email";
+import { isOrderEmailTemplate, renderEmail } from "@/modules/email/templates";
+import { isValidRecipient, type EmailTransport } from "@/modules/email/transport";
+
+/**
+ * Sends the queued emails (Phase 5 spec, decision 8).
+ *
+ * Due PENDING rows are claimed in one statement with `FOR UPDATE SKIP LOCKED` (20 at a time), so two workers never
+ * take the same row. The claim also pushes each row's `sendAfter` ten minutes ahead (a lease): the sends happen after
+ * the claim has committed, not inside a transaction held open over the network, and if the process dies mid-send the
+ * rows come due again after the lease instead of being lost. A send is at-least-once; the Resend transport passes the
+ * row id as an idempotency key so a repeat can't deliver twice.
+ *
+ * A failure adds one to `attempts`, records the error's name and a short message, and tries again after 1, 5, 15 and
+ * 60 minutes. The fifth failure marks the row FAILED. An address that isn't an email address, and a row that can't be
+ * rendered, fail at once: retrying can't help.
+ */
+
+export const OUTBOX_BATCH = 20;
+export const MAX_ATTEMPTS = 5;
+export const BACKOFF_MINUTES = [1, 5, 15, 60] as const;
+const LEASE_MINUTES = 10;
+
+type Claimed = { id: string; to: string; template: string; payload: unknown; attempts: number };
+
+export type OutboxRun = { sent: number; failed: number; retrying: number };
+
+/** The error's class and a short message, with no stack and no long text. Transports never put secrets in either. */
+const describe = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : "unknown error").replace(/\s+/g, " ").slice(0, 200);
+
+export async function sendDueEmails(now: Date, transport: EmailTransport): Promise<OutboxRun> {
+  const lease = new Date(now.getTime() + LEASE_MINUTES * 60_000);
+  const rows = await prisma.$queryRaw<Claimed[]>`
+    UPDATE "EmailOutbox" SET "sendAfter" = ${lease}
+    WHERE id IN (
+      SELECT id FROM "EmailOutbox"
+      WHERE status = 'PENDING' AND "sendAfter" <= ${now}
+      ORDER BY "sendAfter", id LIMIT ${OUTBOX_BATCH} FOR UPDATE SKIP LOCKED)
+    RETURNING id, "to", template, payload, attempts`;
+
+  const run: OutboxRun = { sent: 0, failed: 0, retrying: 0 };
+  for (const row of rows) {
+    const payload = row.payload as OrderEmailPayload;
+    const order = typeof payload?.number === "string" ? payload.number : "unknown order";
+    const fail = async (error: string) => {
+      run.failed++;
+      console.error(`[worker] email ${row.template} for ${order} failed for good: ${error}`);
+      await prisma.emailOutbox.updateMany({
+        where: { id: row.id, status: "PENDING" },
+        data: { status: "FAILED", attempts: { increment: 1 }, lastError: error },
+      });
+    };
+
+    if (!isValidRecipient(row.to)) {
+      await fail("Recipient isn't a valid email address");
+      continue;
+    }
+    let message;
+    try {
+      if (!isOrderEmailTemplate(row.template)) throw new Error("Unknown template");
+      const mail = renderEmail(row.template, payload);
+      message = { id: row.id, to: row.to, template: row.template, order, ...mail };
+    } catch (e) {
+      await fail(`Can't render: ${describe(e)}`);
+      continue;
+    }
+
+    try {
+      await transport.send(message);
+    } catch (e) {
+      const error = describe(e);
+      const attempts = row.attempts + 1;
+      if (attempts >= MAX_ATTEMPTS) {
+        await fail(error);
+        continue;
+      }
+      run.retrying++;
+      const wait = BACKOFF_MINUTES[attempts - 1]!;
+      await prisma.emailOutbox.updateMany({
+        where: { id: row.id, status: "PENDING" },
+        data: { attempts, lastError: error, sendAfter: new Date(now.getTime() + wait * 60_000) },
+      });
+      continue;
+    }
+    run.sent++;
+    await prisma.emailOutbox.updateMany({ where: { id: row.id, status: "PENDING" }, data: { status: "SENT", sentAt: now, lastError: null } });
+  }
+  return run;
+}

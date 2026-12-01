@@ -17,5 +17,28 @@ services:
       timeout: 3s
       retries: 10
 
+  # The background worker (releases expired holds, sends queued emails). Development only:
+  #   docker compose up -d worker      (docker compose --profile worker up -d also works)
+  # It reads .env for the secrets and settings and points at the db service. Real sending needs EMAIL_TRANSPORT=resend.
+  worker:
+    image: node:22
+    profiles: ["worker"]
+    working_dir: /app
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://coralfanatics:coralfanatics@db:5432/coralfanatics
+      WORKER_INTERVAL_SECONDS: "30"
+    volumes:
+      - .:/app
+      - worker_node_modules:/app/node_modules
+    command: sh -c "npm ci && npx prisma generate && npm run worker"
+    stop_grace_period: 60s
+
 volumes:
   pgdata:
+  worker_node_modules:

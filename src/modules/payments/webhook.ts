@@ -99,10 +99,12 @@ export async function handleHitPayWebhook(raw: Buffer, headers: Headers, opts: {
   const key = dedupeKey(e);
   let stored: { id: string; processedAt: Date | null } | null;
   try {
-    await prisma.paymentEvent.createMany({
-      data: [{ dedupeKey: key, eventType, signatureValid: true, payload: storedPayload(raw, WEBHOOK_MAX_BYTES) }],
-      skipDuplicates: true,
-    });
+    // If the database can't hold the body as JSON for some reason we didn't foresee, keep its size instead: the event
+    // is processed from the verified bytes, so a stored copy it can't hold must never make the event fail forever.
+    const row = (payload: object) => ({ dedupeKey: key, eventType, signatureValid: true, payload });
+    await prisma.paymentEvent
+      .createMany({ data: [row(storedPayload(raw, WEBHOOK_MAX_BYTES))], skipDuplicates: true })
+      .catch(() => prisma.paymentEvent.createMany({ data: [row({ unparsed: true, bytes: raw.length })], skipDuplicates: true }));
     stored = await prisma.paymentEvent.findUnique({ where: { dedupeKey: key }, select: { id: true, processedAt: true } });
   } catch (err) {
     console.error(`[webhook] ${refForLog(e.reference)}: storing a ${e.status} event failed: ${errorName(err)}`);

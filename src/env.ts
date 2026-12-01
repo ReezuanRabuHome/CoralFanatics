@@ -42,6 +42,8 @@ const base = z.object({
   EMAIL_TRANSPORT: z.enum(["log", "resend"]).default("log"),
   RESEND_API_KEY: z.string().min(1).optional(),
   EMAIL_FROM: z.string().min(3).default("Coral Fanatics <orders@example.invalid>"),
+  // How often the background worker (npm run worker) releases expired holds and sends queued emails.
+  WORKER_INTERVAL_SECONDS: z.coerce.number().int("must be a whole number").min(1, "must be at least 1").default(30),
 });
 
 const schema = base.refine((e) => e.EMAIL_TRANSPORT !== "resend" || !!e.RESEND_API_KEY, {

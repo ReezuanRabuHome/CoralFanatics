@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { dedupeKey, invalidKey, junkPayload, readHitPayEvent, STORED_PAYLOAD_MAX_BYTES, storedPayload } from "@/modules/payments/webhook-event";
+import { fromHitPayAmount } from "@/modules/payments/money";
 
 const body = {
   id: "9a1b2c3d-req",
@@ -54,7 +55,7 @@ describe("readHitPayEvent", () => {
   });
 
   test("odd optional fields are dropped, not trusted", () => {
-    expect(readHitPayEvent({ ...body, reference_number: 42, amount: 210, currency: null, payments: [{ id: 7 }] })).toMatchObject({
+    expect(readHitPayEvent({ ...body, reference_number: 42, amount: ["210"], currency: null, payments: [{ id: 7 }] })).toMatchObject({
       reference: null,
       amount: null,
       currency: null,
@@ -106,5 +107,28 @@ describe("junkPayload", () => {
     expect(Buffer.byteLength(j.head)).toBeLessThanOrEqual(256);
     expect(j.head.startsWith('{"a":"x\\n\\u0000y","pad":"zzz')).toBe(true);
     expect(junkPayload(Buffer.from("a\u0000b\nc\td\u007fe\u009bf"))).toMatchObject({ head: "abcdef", bytes: 12 });
+  });
+});
+
+describe("signed bodies that PostgreSQL can't hold, and amounts sent as numbers", () => {
+  test("a lone UTF-16 surrogate is replaced, a real pair is kept", () => {
+    const raw = Buffer.from('{"id":"r1","status":"completed","name":"a\\ud800b","pair":"\\ud83d\\ude00","\\udc00":1}', "utf8");
+    const stored = storedPayload(raw) as Record<string, unknown>;
+    expect(stored.name).toBe("a�b");
+    expect(stored.pair).toBe("\u{1F600}");
+    expect(Object.keys(stored)).toContain("�");
+    expect(JSON.stringify(stored)).not.toMatch(/\\ud800|\\udc00/i);
+  });
+
+  test("an amount that arrives as a JSON number is read when it is a plain money amount", () => {
+    const body = (amount: unknown, pay: unknown = amount) => ({ id: "r1", status: "completed", amount, payments: [{ id: "p1", amount: pay }] });
+    expect(readHitPayEvent(body(599))).toMatchObject({ amount: "599", paymentAmount: "599" });
+    expect(readHitPayEvent(body(599.5))).toMatchObject({ amount: "599.5" });
+    expect(readHitPayEvent(body(12.34))).toMatchObject({ amount: "12.34" });
+    for (const bad of [0.123, 1e21, Number.NaN, Infinity, -5, 1.005]) {
+      const e = readHitPayEvent(body(bad))!;
+      expect(() => fromHitPayAmount(e.amount!)).toThrow();
+      expect(() => fromHitPayAmount(e.paymentAmount!)).toThrow();
+    }
   });
 });

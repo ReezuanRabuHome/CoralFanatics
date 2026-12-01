@@ -28,6 +28,16 @@ export type HitPayEvent = {
 };
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null);
+/**
+ * An amount: normally a dollar string. A JSON number is accepted only when it is a finite plain money amount (at most
+ * two decimals, as `fromHitPayAmount` reads it); any other number becomes text that cannot be read, so the amount
+ * check treats it as a mismatch and nothing is sold.
+ */
+const amount = (v: unknown): string | null => {
+  if (typeof v !== "number") return text(v, 20);
+  const s = String(v);
+  return Number.isFinite(v) && /^\d+(\.\d{1,2})?$/.test(s) ? s : "unreadable";
+};
 /** HitPay ids are UUID-like. Anything else (a colon especially, which would make dedupe keys ambiguous) is not trusted. */
 const id = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(v) ? v : null);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -43,11 +53,11 @@ export function readHitPayEvent(body: unknown): HitPayEvent | null {
     requestId,
     status,
     reference: text(body.reference_number, 40),
-    amount: text(body.amount, 20),
+    amount: amount(body.amount),
     currency: text(body.currency, 10),
     paymentId: first ? id(first.id) : null,
     paymentType: first ? text(first.payment_type, 40) : null,
-    paymentAmount: first ? text(first.amount, 20) : null,
+    paymentAmount: first ? amount(first.amount) : null,
     paymentCurrency: first ? text(first.currency, 10) : null,
   };
 }
@@ -62,17 +72,21 @@ export const invalidKey = (raw: Buffer): string => `invalid:${sha256(raw)}`;
 /** The key a correctly signed body that isn't a payment request is stored under (one colon, like invalidKey). */
 export const unreadableKey = (raw: Buffer): string => `unreadable:${sha256(raw)}`;
 
-/** Removes U+0000 (which PostgreSQL's jsonb can't hold) from every string and key, keeping everything else. */
+/** A UTF-16 surrogate with no partner: JSON can spell one ("\ud800") but PostgreSQL's jsonb refuses it. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const clean = (s: string) => s.replaceAll("\u0000", "").replace(LONE_SURROGATE, "\uFFFD");
+
+/** Makes every string and key storable as jsonb: U+0000 removed, lone surrogates replaced by U+FFFD; everything else kept. */
 function stripNul(v: unknown): unknown {
-  if (typeof v === "string") return v.replaceAll("\u0000", "");
+  if (typeof v === "string") return clean(v);
   if (Array.isArray(v)) return v.map(stripNul);
-  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k.replaceAll("\u0000", ""), stripNul(x)]));
+  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [clean(k), stripNul(x)]));
   return v;
 }
 
 /**
  * What is stored for a signed body: the parsed JSON when it is an object or array within `max` bytes, with any real
- * NUL character stripped from its strings (the text "\\u0000", say an escaped backslash in a name, is ordinary text and
+ * NUL character stripped and any lone surrogate replaced in its strings (the text "\\u0000", say an escaped backslash in a name, is ordinary text and
  * is kept). Otherwise `{ unparsed: true, bytes }`. Processing never reads this copy back when it has the verified bytes.
  */
 export function storedPayload(raw: Buffer, max = STORED_PAYLOAD_MAX_BYTES): object {

@@ -18,7 +18,13 @@ describe("parseEnv", () => {
       HOLD_MINUTES: 15,
       EMAIL_TRANSPORT: "log",
       EMAIL_FROM: "Coral Fanatics <orders@example.invalid>",
+      WORKER_INTERVAL_SECONDS: 30,
     });
+  });
+
+  test("WORKER_INTERVAL_SECONDS defaults to 30 and must be a whole number of at least 1", () => {
+    expect(parseEnv({ ...valid, WORKER_INTERVAL_SECONDS: "5" }).WORKER_INTERVAL_SECONDS).toBe(5);
+    for (const bad of ["0", "-3", "1.5", "soon"]) expect(() => parseEnv({ ...valid, WORKER_INTERVAL_SECONDS: bad })).toThrow(/WORKER_INTERVAL_SECONDS/);
   });
 
   test("defaults NODE_ENV to development", () => {

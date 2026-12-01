@@ -17,6 +17,7 @@ npm run build && npm start
 npm run typecheck
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 55 shopper checks incl. axe, JSON-LD, sitemap, live status; needs Playwright and e2e:setup first (it marks a coral sold as Staff)
 npm test                 # unit tests (Vitest): permission matrix, guards, env, motion helpers
+npm run worker           # background worker: releases expired holds, sends the email outbox, prunes old junk webhook rows (WORKER_INTERVAL_SECONDS, default 30; EMAIL_TRANSPORT=log writes .emails/); SIGTERM finishes the run then stops
 npm run test:integration # real PostgreSQL (DATABASE_URL_TEST, name must end in _test): constraints, seed, auth, limiter, users
 npm run lint && npm run format:check
 node scripts/check-contrast.mjs   # WCAG contrast of the storefront colour tokens

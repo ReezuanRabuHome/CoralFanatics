@@ -14,3 +14,6 @@ src/generated/
 .e2e/
 test-results/
 .media/
+
+# Emails written by the "log" transport (development)
+.emails/
