@@ -1,10 +1,13 @@
 # Production on the shop's DigitalOcean droplet (2 GB, SGP1), Deliverable 9 §7–8. From the repo folder on the server:
 #   docker compose -f deploy/docker-compose.prod.yml up -d
-# Settings and secrets: deploy/.env.production (from deploy/.env.production.example, never committed).
+# Settings, one file per container (templates deploy/*.example; the real files are never committed):
+#   deploy/.env.production  the app and the worker      deploy/db.env  the database password only
+#   deploy/.env             the image tag (CF_IMAGE_TAG), read by compose itself
+# deploy/backup.env is read by deploy/backup.sh on the host; no container gets it.
 # Migrations are a one-off step before starting a new version, never part of the app's start (deploy/README.md):
 #   docker compose -f deploy/docker-compose.prod.yml run --rm worker npx prisma migrate deploy
-# Images are built elsewhere (CI or a build machine) and tagged CF_IMAGE_TAG (default latest); a rollback starts the
-# previous tag. Memory limits add up to about 1.6 GB, leaving the rest of the 2 GB (plus the 2 GB swap file) to the system.
+# Images are built elsewhere (CI or a build machine), never here: there is no build section, and every command stops
+# until CF_IMAGE_TAG is set in deploy/.env. A rollback sets the previous tag. Memory limits add up to about 1.6 GB, leaving the rest of the 2 GB (plus the 2 GB swap file) to the system.
 
 x-common: &common
   restart: unless-stopped
@@ -19,10 +22,7 @@ x-common: &common
 services:
   app:
     <<: *common
-    image: coralfanatics-app:${CF_IMAGE_TAG:-latest}
-    build:
-      context: ..
-      target: app
+    image: coralfanatics-app:${CF_IMAGE_TAG:?set CF_IMAGE_TAG in deploy/.env to the image tag to run}
     env_file: .env.production
     depends_on:
       db:
@@ -41,10 +41,7 @@ services:
 
   worker:
     <<: *common
-    image: coralfanatics-worker:${CF_IMAGE_TAG:-latest}
-    build:
-      context: ..
-      target: worker
+    image: coralfanatics-worker:${CF_IMAGE_TAG:?set CF_IMAGE_TAG in deploy/.env to the image tag to run}
     env_file: .env.production
     depends_on:
       db:
@@ -61,8 +58,9 @@ services:
 
   db:
     <<: *common
-    image: postgres:17
-    env_file: .env.production
+    image: postgres:17.12
+    # Its password only (POSTGRES_PASSWORD): none of the app's keys.
+    env_file: db.env
     environment:
       POSTGRES_USER: coralfanatics
       POSTGRES_DB: coralfanatics
@@ -86,7 +84,7 @@ services:
 
   caddy:
     <<: *common
-    image: caddy:2
+    image: caddy:2.11
     # Caddy runs as an ordinary user; this lets it listen on 80 and 443 inside its own network namespace only.
     user: "1000:1000"
     sysctls:

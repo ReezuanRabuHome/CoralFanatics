@@ -42,7 +42,14 @@ async function builtAt(): Promise<Date | null> {
 /** What the health reads need. The System page uses the shop's client; /api/health can be handed another (tests). */
 export type HealthDb = Pick<PrismaClient, "$queryRaw" | "emailOutbox">;
 
-/** A read that hasn't answered within `ms` counts as failed, so a database that hangs can't hang the caller. */
+/**
+ * A read that hasn't answered within `ms` counts as failed, so a database that hangs can't hang the caller.
+ * It doesn't cancel the read: the query carries on until the database answers or the connection drops, holding a
+ * pool connection meanwhile. That is acceptable for its callers: /api/health is called about twice a minute (Docker
+ * and the uptime monitor; it is rate limited per visitor) and the System page only by hand. A hung database can tie
+ * up at most the pool's connections (later reads queue for one, and still time out), and they come back when the
+ * database recovers or the app restarts. While it hangs the shop itself can't answer anyway.
+ */
 export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {

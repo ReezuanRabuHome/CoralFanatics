@@ -21,7 +21,10 @@ const FAKE = {
   pgPassword: join_("Vq8", "tR2", "mZx", "9Lp"),
   age: join_("AGE-SECRET-KEY-1", "QZ".repeat(29)),
   pem: join_("-----BEGIN ", "OPENSSH PRIVATE KEY", "-----"),
+  // A random-looking token that isn't hex: upper and lower case and digits.
+  token: join_("Zq7", "Lm2", "Xv9", "Rt4", "Pw8", "Kd3"),
 };
+const EXAMPLE_KEY = join_("AKIA", "IOSFODNN7", "EXAMPLE");
 
 let dir = "";
 afterEach(() => {
@@ -77,11 +80,12 @@ describe("scan-secrets", () => {
   });
 
   test("a tracked .env file is a finding, whatever it holds", () => {
-    const cwd = repoWith({ ".env": "NOTHING=here\n", ".env.example": "DATABASE_URL=\n" });
+    const cwd = repoWith({ ".env": "NOTHING=here\n", ".env.example": "DATABASE_URL=\n", "db.env": "X=1\n", "db.env.example": "X=\n" });
     const r = scan(cwd);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/\.env\b.*tracked/);
-    expect(r.out).not.toMatch(/\.env\.example.*tracked/);
+    expect(r.out).toMatch(/^\s+\.env: .*tracked/m);
+    expect(r.out).toMatch(/^\s+db\.env: .*tracked/m);
+    expect(r.out).not.toMatch(/\.example: .*tracked/);
   });
 
   test("known test values and placeholders are allowed: AWS's documented example key, local dev passwords, templates", () => {
@@ -120,6 +124,74 @@ describe("scan-secrets", () => {
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/[0-9a-f]{7,} keys\.txt:2/);
     expect(r.out).not.toContain(FAKE.aws);
+  });
+
+  test("every match on a line is checked: an allowed value never hides a real one beside it", () => {
+    const cwd = repoWith({
+      "keys.txt": `keys: ${EXAMPLE_KEY} ${FAKE.aws}\n`,
+      "urls.env.sample": `A=postgresql://coralfanatics:coralfanatics@localhost:5432/a B=postgresql://shop:${FAKE.pgPassword}@prod.internal/x\n`,
+    });
+    const r = scan(cwd);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/keys\.txt:1: AWS access key/);
+    expect(r.out).toMatch(/urls\.env\.sample:1: database URL with a password/);
+    expect(r.out).not.toContain(FAKE.aws);
+    expect(r.out).not.toContain(FAKE.pgPassword);
+  });
+
+  test("a secret setting followed by a # comment is still found", () => {
+    const cwd = repoWith({ "prod.env.sample": `HITPAY_API_KEY=${FAKE.token} # live key\n` });
+    const r = scan(cwd);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("prod.env.sample:1");
+  });
+
+  test("quoted secrets in JSON and code are found when the value looks random, not when it reads like words", () => {
+    const cwd = repoWith({
+      "config.json": `{\n  "HITPAY_API_KEY": "${FAKE.token}"\n}\n`,
+      "salt.ts": `const salt = "${FAKE.token}";\nconst NEW_PASSWORD = "a-brand-new-password-9";\nprocess.env.HITPAY_API_KEY = "fake-api-key-for-customers";\n`,
+    });
+    const r = scan(cwd);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("config.json:2");
+    expect(r.out).toContain("salt.ts:1");
+    expect(r.out).not.toContain("salt.ts:2");
+    expect(r.out).not.toContain("salt.ts:3");
+    expect(r.out).not.toContain(FAKE.token);
+  });
+
+  test("a file named like the allowlist is scanned like any other", () => {
+    const cwd = repoWith({ "scan-secrets-allowlist.json": `[{ "value": "${FAKE.aws}", "reason": "planted" }]\n` });
+    const r = scan(cwd);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("scan-secrets-allowlist.json:1");
+  });
+
+  test("--history reads an added line starting with '++ ' as a line, not a file header", () => {
+    const cwd = repoWith({ "notes.txt": `one\n++ ${FAKE.aws}\n` });
+    writeFileSync(join(cwd, "notes.txt"), "one\n");
+    git(cwd, "commit", "-q", "-am", "remove");
+    const r = scan(cwd, "--history");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/[0-9a-f]{7,} notes\.txt:2/);
+  });
+
+  test("--history scans what a merge commit itself adds", () => {
+    const cwd = repoWith({ "a.txt": "a\n" });
+    git(cwd, "checkout", "-q", "-b", "side");
+    writeFileSync(join(cwd, "b.txt"), "b\n");
+    git(cwd, "add", "b.txt");
+    git(cwd, "commit", "-q", "-m", "side");
+    git(cwd, "checkout", "-q", "-");
+    git(cwd, "merge", "-q", "--no-ff", "--no-commit", "side");
+    writeFileSync(join(cwd, "a.txt"), `a\n${FAKE.aws}\n`);
+    git(cwd, "add", "a.txt");
+    git(cwd, "commit", "-q", "-m", "merge side");
+    writeFileSync(join(cwd, "a.txt"), "a\n");
+    git(cwd, "commit", "-q", "-am", "remove");
+    const r = scan(cwd, "--history");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/[0-9a-f]{7,} a\.txt:2/);
   });
 
   test("the repository's own tracked files pass", () => {

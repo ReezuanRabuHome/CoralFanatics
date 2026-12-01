@@ -42,7 +42,8 @@ const base = z.object({
   R2_ENDPOINT: z.url("must be a full URL such as http://127.0.0.1:9000").optional(),
   // Whether search engines may index the shop. Off until launch: robots.txt, the X-Robots-Tag header and the page metadata all follow it.
   SITE_INDEXABLE: flag,
-  // The one header holding the visitor's IP, set by the proxy in front (e.g. cf-connecting-ip behind Cloudflare).
+  // The one header holding the visitor's IP. Production leaves it unset (Caddy sends the visitor in X-Forwarded-For):
+  // a header set here is believed from anyone who can reach the server directly.
   TRUSTED_IP_HEADER: z
     .string()
     .regex(/^[a-z0-9-]+$/, "must be a lower-case header name such as cf-connecting-ip")
@@ -64,10 +65,24 @@ const base = z.object({
 
 const R2_REQUIRED = ["R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"] as const;
 
+/** HitPay's live API. Development, CI and the journeys use the sandbox or the fake (http://localhost:4010). */
+const isLiveHitPay = (base: string) => URL.canParse(base) && new URL(base).hostname === "api.hit-pay.com";
+
 const schema = base
   .refine((e) => e.EMAIL_TRANSPORT !== "resend" || !!e.RESEND_API_KEY, {
     path: ["RESEND_API_KEY"],
     message: "is required when EMAIL_TRANSPORT is resend",
+  })
+  // Real email needs the shop's own sender: Resend refuses the example.invalid default, so every email would fail.
+  .refine((e) => e.EMAIL_TRANSPORT !== "resend" || !/@example\.invalid>?\s*$/i.test(e.EMAIL_FROM), {
+    path: ["EMAIL_FROM"],
+    message: "must be the shop's own sending address when EMAIL_TRANSPORT is resend (not the example.invalid default)",
+  })
+  // Live payments need both: without the key checkout refuses every payment, without the salt every webhook is refused.
+  .superRefine((e, ctx) => {
+    if (!isLiveHitPay(e.HITPAY_API_BASE)) return;
+    for (const name of ["HITPAY_API_KEY", "HITPAY_WEBHOOK_SALT"] as const)
+      if (!e[name]) ctx.addIssue({ code: "custom", path: [name], message: "is required with the live HitPay API (HITPAY_API_BASE=https://api.hit-pay.com)" });
   })
   .superRefine((e, ctx) => {
     if (e.MEDIA_DRIVER !== "r2") return;
@@ -79,13 +94,27 @@ export type Env = z.infer<typeof schema>;
 /** Every setting the schema reads. deploy/.env.production.example must list them all (tests/unit/env-example.test.ts). */
 export const ENV_KEYS = Object.keys(base.shape) as (keyof z.infer<typeof base>)[];
 
+/**
+ * Settings whose default is the development choice (emails only logged, HitPay's sandbox). In production a blank
+ * line for one of them is refused rather than quietly meaning that default. Left out altogether they still take it:
+ * `next build`, CI and the journeys run in production mode without setting them, so a missing-in-production rule
+ * would break those. A blank line is what a half-filled deploy/.env.production looks like.
+ */
+const NO_BLANK_IN_PRODUCTION = {
+  EMAIL_TRANSPORT: "resend (or log to send no email)",
+  HITPAY_API_BASE: "https://api.hit-pay.com (or the sandbox, https://api.sandbox.hit-pay.com)",
+} as const;
+
 export function parseEnv(raw: Record<string, string | undefined>): Env {
   // An empty value means "not set": Docker's env_file turns a blank `KEY=` line into "", which would otherwise fail
   // an optional setting's rule. Optional settings then take their default; required ones are named as missing.
   const set = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== ""));
   const result = schema.safeParse(set);
-  if (result.success) return result.data;
-  const lines = result.error.issues.map((i) => `- ${i.path.join(".")}: ${i.code === "invalid_type" ? "missing" : i.message}`);
+  const lines = result.success ? [] : result.error.issues.map((i) => `- ${i.path.join(".")}: ${i.code === "invalid_type" ? "missing" : i.message}`);
+  if ((set.NODE_ENV ?? "development") === "production")
+    for (const [name, choices] of Object.entries(NO_BLANK_IN_PRODUCTION))
+      if (raw[name] === "") lines.push(`- ${name}: is empty: set ${choices}, or remove the line`);
+  if (result.success && !lines.length) return result.data;
   throw new Error(`Invalid environment variables:\n${lines.join("\n")}\nSee .env.example.`);
 }
 

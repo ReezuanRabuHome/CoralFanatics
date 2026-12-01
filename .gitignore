@@ -8,6 +8,9 @@ next-env.d.ts
 !.env.example
 # The production template (no values); deploy/.env.production itself is never committed.
 !deploy/.env.production.example
+# The database password and the backup settings on the server (templates: deploy/*.env.example).
+deploy/db.env
+deploy/backup.env
 .DS_Store
 npm-debug.log*
 

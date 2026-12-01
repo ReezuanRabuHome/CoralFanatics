@@ -15,7 +15,7 @@ The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **froze
 docker compose up -d     # local PostgreSQL 17 (coralfanatics + coralfanatics_test); cp .env.example .env first
 npm run db:migrate       # apply/create migrations (dev DB); db:deploy applies only; db:seed loads TEST data
 npm run dev              # local dev, http://localhost:3000
-npm run build && npm start
+npm run build && npm start   # next start prints a harmless "does not work with output: standalone" warning; production runs the Docker image (deploy/README.md)
 npm run typecheck
 BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 56 shopper checks incl. axe, JSON-LD, sitemap, live status; needs Playwright, e2e:setup first and the server started with the checkout settings below (it starts the fake HitPay itself)
 # Checkout settings for the journeys (test values only): start the server with

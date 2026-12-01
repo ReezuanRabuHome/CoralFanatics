@@ -5,16 +5,18 @@
 	# The shop's address for Let's Encrypt expiry notices (placeholder until the shop's email is confirmed, placeholders.md Q15).
 	# email admin@coralfanatics.com.sg
 
-	# ── Cloudflare in front (recommended once the DNS records are proxied) ──
-	# Trust CF-Connecting-IP only when the request comes from Cloudflare's own addresses, so {client_ip} below is the
-	# visitor and not Cloudflare's edge (the login and checkout limits count per visitor). Copy the current ranges from
-	# https://www.cloudflare.com/ips/ before turning this on. With this on, leave TRUSTED_IP_HEADER unset in .env.production.
-	# servers {
-	# 	trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
-	# 	client_ip_headers CF-Connecting-IP
-	# }
-	# The other way: the firewall (ufw) accepts ports 80 and 443 from Cloudflare's ranges only, and .env.production sets
-	# TRUSTED_IP_HEADER=cf-connecting-ip, so the app reads that header itself. Never both, never the header without the firewall.
+	# ── Cloudflare in front: on by default ──
+	# CF-Connecting-IP is believed only when the request comes from one of Cloudflare's own addresses, so {client_ip}
+	# below is the visitor and not Cloudflare's edge (the login and checkout limits count per visitor). A direct visitor
+	# who sends the header is not in these ranges, so it is ignored. It is safe before the DNS records are proxied too.
+	# Refresh the ranges from https://www.cloudflare.com/ips/ now and then (the deploy runbook), then reload Caddy.
+	servers {
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		client_ip_headers CF-Connecting-IP
+	}
+	# Keep TRUSTED_IP_HEADER unset in .env.production: the app then reads the one X-Forwarded-For entry Caddy sends.
+	# To accept web traffic from Cloudflare only, use a DigitalOcean Cloud Firewall (free, outside the droplet) on 80 and
+	# 443. ufw on the droplet can't do it: Docker's published ports bypass ufw's rules.
 }
 
 # The shop. Caddy gets and renews the certificate itself (Let's Encrypt). If Cloudflare's "Always Use HTTPS" stops the
@@ -31,7 +33,7 @@ coralfanatics.com.sg {
 	# ── Cloudflare Access on the admin: documented, not enforced ──
 	# With a Cloudflare Access application on coralfanatics.com.sg/admin*, Cloudflare adds Cf-Access-Jwt-Assertion to every
 	# request it lets through. This only checks that the header is there; it doesn't verify the token, so it helps only
-	# when the origin accepts Cloudflare alone (see above). The admin's own sign-in and two-factor stay the real lock.
+	# when the Cloud Firewall accepts Cloudflare alone (see above). The admin's own sign-in and two-factor stay the real lock.
 	# @adminWithoutAccess {
 	# 	path /admin /admin/*
 	# 	not header Cf-Access-Jwt-Assertion *
@@ -39,8 +41,8 @@ coralfanatics.com.sg {
 	# respond @adminWithoutAccess "Sign in through Cloudflare Access first." 403
 
 	reverse_proxy app:3000 {
-		# One X-Forwarded-For entry: the visitor as Caddy sees them ({client_ip}: the peer, or CF-Connecting-IP from
-		# Cloudflare when the servers block above is on). Anything the visitor sent in that header is dropped.
+		# One X-Forwarded-For entry: the visitor as Caddy sees them ({client_ip}: CF-Connecting-IP when the request came
+		# from Cloudflare, else the connecting address). Anything the visitor sent in that header is dropped.
 		header_up X-Forwarded-For {client_ip}
 	}
 }

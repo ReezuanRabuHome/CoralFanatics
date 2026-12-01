@@ -37,6 +37,9 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history, for the secrets scan of every commit (scan-secrets --history).
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
@@ -46,6 +49,7 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check:secrets
+      - run: node scripts/scan-secrets.mjs --history
       - run: npm test
       - run: npm run test:integration
       - name: Install Playwright (same version as the dev container)

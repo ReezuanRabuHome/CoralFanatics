@@ -9,7 +9,8 @@
 # Both images run as the unprivileged "node" user (uid 1000) and hold no secrets: settings come from
 # deploy/.env.production at run time (deploy/docker-compose.prod.yml).
 
-ARG NODE_IMAGE=node:22-bookworm-slim
+# Pinned to a minor version, so a rebuild (a rollback, a fix) gets the same Node. Raise it on purpose, e.g. monthly.
+ARG NODE_IMAGE=node:22.23-bookworm-slim
 
 # ── base: Node 22 (the version in .node-version and CI) on Debian bookworm, glibc linux-x64 ──
 FROM ${NODE_IMAGE} AS base

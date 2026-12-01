@@ -3,24 +3,37 @@ import { describe, expect, test } from "vitest";
 import { ENV_KEYS } from "@/env";
 
 /**
- * deploy/.env.production.example lists every setting the server reads (src/env.ts), so the two can't drift apart.
+ * The production setting files (templates in deploy/, no values). Each container and the backup get only their own:
+ * - .env.production: the app and the worker, every setting src/env.ts reads, nothing else;
+ * - db.env: the database container, its password only;
+ * - backup.env: deploy/backup.sh on the host only, never a container;
+ * - .env: what docker compose fills into the compose file (the image tag).
  * A line is `KEY=value` or, for an optional setting left at its default, `# KEY=`.
  */
-const FILE = "deploy/.env.production.example";
-const text = readFileSync(FILE, "utf8");
-const lines = text.split("\n");
 const setting = /^(# )?([A-Z][A-Z0-9_]*)=(.*)$/;
-const entries = lines.flatMap((line) => {
-  const m = setting.exec(line);
-  return m ? [{ key: m[2]!, commented: !!m[1], value: m[3]! }] : [];
-});
-const keys = entries.map((e) => e.key);
+type Entry = { key: string; commented: boolean; value: string };
+
+function read(file: string) {
+  const text = readFileSync(file, "utf8");
+  const lines = text.split("\n");
+  const entries: Entry[] = lines.flatMap((line) => {
+    const m = setting.exec(line);
+    return m ? [{ key: m[2]!, commented: !!m[1], value: m[3]! }] : [];
+  });
+  return { file, text, lines, entries, keys: entries.map((e) => e.key) };
+}
+
+const APP = read("deploy/.env.production.example");
+const DB = read("deploy/db.env.example");
+const BACKUP = read("deploy/backup.env.example");
+const COMPOSE_VARS = read("deploy/.env.example");
+const FILES = [APP, DB, BACKUP, COMPOSE_VARS];
 
 /** src/env.ts settings that production never sets. */
 const TEST_ONLY = ["R2_ENDPOINT"];
-/** Settings read outside src/env.ts: the database container and deploy/backup.sh. */
-const DEPLOY_ONLY = ["POSTGRES_PASSWORD", "BACKUP_AGE_RECIPIENT", "BACKUP_DIR", "BACKUP_R2_BUCKET", "BACKUP_R2_ACCESS_KEY_ID", "BACKUP_R2_SECRET_ACCESS_KEY"];
-/** The only settings that carry a value in the example: none of them is a secret. */
+/** What deploy/backup.sh reads through `setting NAME`. */
+const BACKUP_READS = [...readFileSync("deploy/backup.sh", "utf8").matchAll(/\bsetting ([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]!);
+/** The only settings that carry a value in the templates: none of them is a secret. */
 const FILLED: Record<string, string> = {
   NODE_ENV: "production",
   BETTER_AUTH_URL: "https://coralfanatics.com.sg",
@@ -31,33 +44,103 @@ const FILLED: Record<string, string> = {
   EMAIL_TRANSPORT: "resend",
   BACKUP_DIR: "/var/backups/coralfanatics",
 };
+const SECRETISH = /SECRET|KEY|SALT|PASSWORD|TOKEN|DATABASE_URL/;
 
-describe(FILE, () => {
+/** Each compose service's env_file lines (the compose file is plain enough to read line by line). */
+function envFilesByService(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  let service = "";
+  let inServices = false;
+  for (const line of readFileSync("deploy/docker-compose.prod.yml", "utf8").split("\n")) {
+    if (/^\S/.test(line)) inServices = line.startsWith("services:");
+    const name = /^ {2}([a-z]+):\s*$/.exec(line);
+    if (inServices && name) out[(service = name[1]!)] = [];
+    const file = /^ {4}env_file:\s*(\S+)/.exec(line);
+    if (inServices && service && file) out[service]!.push(file[1]!);
+  }
+  return out;
+}
+
+describe("deploy/.env.production.example (the app and the worker)", () => {
   test("lists every setting src/env.ts reads, except the test-only ones", () => {
-    for (const key of ENV_KEYS.filter((k) => !TEST_ONLY.includes(k))) expect(keys, key).toContain(key);
+    for (const key of ENV_KEYS.filter((k) => !TEST_ONLY.includes(k))) expect(APP.keys, key).toContain(key);
   });
 
-  test("lists nothing src/env.ts or the deploy scripts don't read", () => {
-    for (const key of keys) expect([...ENV_KEYS, ...DEPLOY_ONLY], key).toContain(key);
+  test("lists nothing else: no backup key, no database password", () => {
+    for (const key of APP.keys) expect(ENV_KEYS, key).toContain(key);
+    expect(APP.text).not.toMatch(/^#? ?(BACKUP_|POSTGRES_)/m);
+  });
+
+  test("fills in the production choices (live HitPay, real email, R2, not indexed)", () => {
+    for (const key of Object.keys(FILLED).filter((k) => !k.startsWith("BACKUP_"))) expect(APP.entries.find((e) => e.key === key)?.value, key).toBe(FILLED[key]);
   });
 
   test("never mentions a test-only setting, even commented out", () => {
-    for (const key of TEST_ONLY) expect(text).not.toContain(key);
+    for (const key of TEST_ONLY) for (const f of FILES) expect(f.text, f.file).not.toContain(key);
+  });
+});
+
+describe("deploy/db.env.example (the database container)", () => {
+  test("holds the database password only", () => {
+    expect(DB.keys).toEqual(["POSTGRES_PASSWORD"]);
+  });
+});
+
+describe("deploy/backup.env.example (backup.sh on the host)", () => {
+  test("lists exactly what backup.sh reads, all of it backup settings", () => {
+    expect(BACKUP_READS.length).toBeGreaterThan(3);
+    expect([...BACKUP.keys].sort()).toEqual([...new Set(BACKUP_READS)].sort());
+    for (const key of BACKUP.keys) expect(key, key).toMatch(/^BACKUP_/);
+    expect(BACKUP.entries.find((e) => e.key === "BACKUP_DIR")?.value).toBe(FILLED.BACKUP_DIR);
   });
 
+  test("backup.sh reads backup.env by default, never the app's file", () => {
+    const script = readFileSync("deploy/backup.sh", "utf8");
+    expect(script).toContain('ENV_FILE="${ENV_FILE:-$here/backup.env}"');
+    expect(script).not.toContain(".env.production");
+  });
+});
+
+describe("deploy/.env.example (compose's own variables)", () => {
+  test("holds the image tag only, with no default", () => {
+    expect(COMPOSE_VARS.keys).toEqual(["CF_IMAGE_TAG"]);
+    expect(COMPOSE_VARS.entries[0]!.value).toBe("");
+  });
+});
+
+describe("deploy/docker-compose.prod.yml", () => {
+  test("each service gets only its own settings file, and no container gets the backup file", () => {
+    const files = envFilesByService();
+    expect(files).toEqual({ app: [".env.production"], worker: [".env.production"], db: ["db.env"], caddy: [] });
+    // Not as an env_file, not mounted: only a comment may name it.
+    const config = readFileSync("deploy/docker-compose.prod.yml", "utf8")
+      .split("\n")
+      .filter((l) => !/^\s*#/.test(l));
+    expect(config.join("\n")).not.toContain("backup.env");
+  });
+
+  test("never builds on the server, and refuses to start without an image tag", () => {
+    const text = readFileSync("deploy/docker-compose.prod.yml", "utf8");
+    expect(text).not.toMatch(/^\s+build:/m);
+    expect(text.match(/\$\{CF_IMAGE_TAG:\?[^}]+\}/g)?.length).toBe(2);
+  });
+});
+
+describe.each(FILES.map((f) => [f.file, f] as const))("%s", (_, f) => {
   test("each setting appears once and has a comment line just above it", () => {
-    expect(new Set(keys).size).toBe(keys.length);
-    for (const e of entries) {
-      const i = lines.findIndex((l) => setting.exec(l)?.[2] === e.key);
-      expect(lines[i - 1], `${e.key} needs a one-line comment above it`).toMatch(/^# (?![A-Z][A-Z0-9_]*=)\S/);
+    expect(new Set(f.keys).size).toBe(f.keys.length);
+    for (const e of f.entries) {
+      const i = f.lines.findIndex((l) => setting.exec(l)?.[2] === e.key);
+      expect(f.lines[i - 1], `${e.key} needs a one-line comment above it`).toMatch(/^# (?![A-Z][A-Z0-9_]*=)\S/);
     }
   });
 
   test("holds no values except the non-secret production settings (a commented-out line may show its default)", () => {
-    for (const e of entries) {
-      if (e.key in FILLED) expect(e.value, e.key).toBe(FILLED[e.key]);
-      else if (!e.commented || /SECRET|KEY|SALT|PASSWORD|TOKEN|DATABASE_URL/.test(e.key)) expect(e.value, `${e.key} must be left empty`).toBe("");
+    for (const e of f.entries) {
+      if (e.key in FILLED) {
+        expect(e.value, e.key).toBe(FILLED[e.key]);
+        expect(e.commented, e.key).toBe(false);
+      } else if (!e.commented || SECRETISH.test(e.key)) expect(e.value, `${e.key} must be left empty`).toBe("");
     }
-    for (const key of Object.keys(FILLED)) expect(entries.find((e) => e.key === key)?.commented, key).toBe(false);
   });
 });

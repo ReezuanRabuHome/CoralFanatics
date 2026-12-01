@@ -97,7 +97,9 @@ describe("payment and email settings", () => {
   });
   test("resend needs RESEND_API_KEY", () => {
     expect(() => parseEnv({ ...valid, EMAIL_TRANSPORT: "resend" })).toThrow(/RESEND_API_KEY.*EMAIL_TRANSPORT|EMAIL_TRANSPORT.*RESEND_API_KEY/s);
-    expect(parseEnv({ ...valid, EMAIL_TRANSPORT: "resend", RESEND_API_KEY: "k" }).EMAIL_TRANSPORT).toBe("resend");
+    expect(
+      parseEnv({ ...valid, EMAIL_TRANSPORT: "resend", RESEND_API_KEY: "k", EMAIL_FROM: "Coral Fanatics <orders@coralfanatics.com.sg>" }).EMAIL_TRANSPORT,
+    ).toBe("resend");
   });
   test("error messages never echo secret values", () => {
     let message = "";
@@ -206,5 +208,61 @@ describe("empty values", () => {
           "RESEND_API_KEY",
         ].length,
     );
+  });
+});
+
+/**
+ * Fix round 1: an empty value counting as "not set" must not let production start half-configured. The rules apply
+ * only when the setting asks for production behaviour (live HitPay, real email), so the build and CI are unaffected.
+ */
+describe("production settings that must come together", () => {
+  const live = { HITPAY_API_BASE: "https://api.hit-pay.com", HITPAY_API_KEY: "live-key", HITPAY_WEBHOOK_SALT: "live-salt" };
+  const resend = { EMAIL_TRANSPORT: "resend", RESEND_API_KEY: "re-key", EMAIL_FROM: "Coral Fanatics <orders@coralfanatics.com.sg>" };
+
+  test("the live HitPay API needs the API key and the webhook salt, blank or missing", () => {
+    expect(parseEnv({ ...valid, ...live }).HITPAY_API_BASE).toBe("https://api.hit-pay.com");
+    expect(() => parseEnv({ ...valid, ...live, HITPAY_API_KEY: "", HITPAY_WEBHOOK_SALT: undefined })).toThrow(
+      /HITPAY_API_KEY: is required with the live HitPay API[\s\S]*HITPAY_WEBHOOK_SALT: is required with the live HitPay API/,
+    );
+  });
+
+  test("the sandbox, the fake HitPay and the default still start without keys (development, CI, the journeys)", () => {
+    expect(parseEnv(valid).HITPAY_API_KEY).toBeUndefined();
+    expect(parseEnv({ ...valid, NODE_ENV: "production", HITPAY_API_BASE: "http://localhost:4010" }).HITPAY_API_BASE).toBe("http://localhost:4010");
+    expect(parseEnv({ ...valid, NODE_ENV: "production", HITPAY_API_BASE: "https://api.sandbox.hit-pay.com" }).HITPAY_API_KEY).toBeUndefined();
+  });
+
+  test("resend needs a real sending address, not the example.invalid default", () => {
+    expect(parseEnv({ ...valid, ...resend }).EMAIL_FROM).toBe(resend.EMAIL_FROM);
+    for (const from of [undefined, "", "Coral Fanatics <orders@example.invalid>", "shop@example.invalid"])
+      expect(() => parseEnv({ ...valid, ...resend, EMAIL_FROM: from }), String(from)).toThrow(
+        /EMAIL_FROM: must be the shop's own sending address when EMAIL_TRANSPORT is resend/,
+      );
+    expect(parseEnv({ ...valid, EMAIL_TRANSPORT: "log" }).EMAIL_FROM).toBe("Coral Fanatics <orders@example.invalid>");
+  });
+
+  test("in production a blank EMAIL_TRANSPORT= or HITPAY_API_BASE= fails instead of quietly meaning log or the sandbox", () => {
+    const prod = { ...valid, NODE_ENV: "production" };
+    expect(() => parseEnv({ ...prod, EMAIL_TRANSPORT: "" })).toThrow(/EMAIL_TRANSPORT: is empty/);
+    expect(() => parseEnv({ ...prod, HITPAY_API_BASE: "" })).toThrow(/HITPAY_API_BASE: is empty/);
+    expect(() => parseEnv({ ...prod, EMAIL_TRANSPORT: "", HITPAY_API_BASE: "" })).toThrow(/EMAIL_TRANSPORT: is empty[\s\S]*HITPAY_API_BASE: is empty/);
+  });
+
+  test("left out altogether (the build, CI), or blank outside production, they keep their defaults", () => {
+    expect(parseEnv({ ...valid, NODE_ENV: "production" }).EMAIL_TRANSPORT).toBe("log");
+    expect(parseEnv({ ...valid, NODE_ENV: "production" }).HITPAY_API_BASE).toBe("https://api.sandbox.hit-pay.com");
+    expect(parseEnv({ ...valid, EMAIL_TRANSPORT: "", HITPAY_API_BASE: "" }).EMAIL_TRANSPORT).toBe("log");
+  });
+
+  test("the blank-line message names the choices and never a value", () => {
+    let message = "";
+    try {
+      parseEnv({ ...valid, NODE_ENV: "production", EMAIL_TRANSPORT: "", BETTER_AUTH_SECRET: "tiny-secret" });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/EMAIL_TRANSPORT: is empty: set resend \(or log to send no email\), or remove the line/);
+    expect(message).toMatch(/BETTER_AUTH_SECRET/);
+    expect(message).not.toContain("tiny-secret");
   });
 });
