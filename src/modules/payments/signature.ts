@@ -1,3 +1,4 @@
+import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /** Hex HMAC-SHA256 over the raw body bytes: the HitPay event-webhook signature. */

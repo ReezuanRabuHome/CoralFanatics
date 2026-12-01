@@ -1,0 +1,405 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { policies } from "@/config/placeholders";
+import { db, resetData } from "./helpers";
+
+/**
+ * placeOrder against the real test database and the fake HitPay (in this process, never the network).
+ * The env is read once, on first use, so the fake's address is fixed before anything imports it.
+ */
+const FAKE = vi.hoisted(() => {
+  const port = 41_000 + Math.floor(Math.random() * 20_000);
+  process.env.HITPAY_API_BASE = `http://127.0.0.1:${port}`;
+  process.env.HITPAY_API_KEY = "fake-api-key-for-place-order";
+  process.env.HITPAY_WEBHOOK_SALT = "fake-webhook-salt-for-place-order";
+  return { port, apiKey: process.env.HITPAY_API_KEY };
+});
+
+// The server action reads the request's headers and sets the order cookie through next/headers.
+const jar = vi.hoisted(() => ({ set: [] as { name: string; value: string; options: Record<string, unknown> }[], ip: "198.51.100.10" }));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-forwarded-for": jar.ip }),
+  cookies: async () => ({ set: (name: string, value: string, options: Record<string, unknown>) => jar.set.push({ name, value, options }) }),
+}));
+
+import { checkoutDates } from "@/modules/checkout/rules";
+import { placeOrder, releaseOrder, orderFromAccessCookie, type PlaceOrderInput } from "@/modules/checkout/service";
+import { placeOrderAction } from "@/modules/checkout/actions";
+
+const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
+  start(o: { port?: number; salt: string; apiKey: string }): Promise<{ url: string; close(): Promise<void> }>;
+};
+let server: { url: string; close(): Promise<void> };
+const fakeJson = async (path: string, init?: RequestInit) => (await fetch(server.url + path, init)).json();
+const paymentRequests = async () =>
+  ((await fakeJson("/test/requests")) as { requests: { method: string; path: string; form?: Record<string, string> }[] }).requests.filter(
+    (r) => r.method === "POST" && r.path === "/v1/payment-requests",
+  );
+
+beforeAll(async () => {
+  server = await fake.start({ port: FAKE.port, salt: "unused", apiKey: FAKE.apiKey });
+});
+afterAll(async () => {
+  await server.close();
+  await db.$disconnect();
+});
+
+// ── Fixtures: one coral, a fish with a limit, salt (5 in stock), a collection-only heater ──
+
+type Fixture = { coral: string; coralId: string; fish: string; salt: string; saltItem: string; heater: string; fishItem: string };
+let f: Fixture;
+
+async function fixtures(): Promise<Fixture> {
+  const corals = await db.category.create({ data: { name: "Corals", slug: "corals", isLivestock: true } });
+  const sps = await db.category.create({ data: { name: "SPS", slug: "sps", parentId: corals.id, isLivestock: true, specimenCode: "SPS" } });
+  const life = await db.category.create({ data: { name: "Marine life", slug: "marine-life", isLivestock: true } });
+  const fishCat = await db.category.create({ data: { name: "Fish", slug: "fish", parentId: life.id, isLivestock: true } });
+  const equipment = await db.category.create({ data: { name: "Equipment", slug: "equipment" } });
+
+  const species = await db.product.create({
+    data: { categoryId: sps.id, name: "Fox Flame Acropora", slug: "fox-flame-acropora", inventoryModel: "SPECIMEN", isLivestock: true, status: "PUBLISHED" },
+  });
+  const coral = await db.specimen.create({
+    data: { code: "CF-SPS-0142", productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
+  });
+
+  const counted = async (categoryId: string, name: string, slug: string, priceCents: number, onHand: number, extra: Record<string, unknown> = {}) => {
+    const p = await db.product.create({ data: { categoryId, name, slug, inventoryModel: "QUANTITY", status: "PUBLISHED", ...extra } });
+    const v = await db.productVariant.create({ data: { productId: p.id, name: "Standard", sku: `SKU-${slug}`, priceCents } });
+    const i = await db.inventoryItem.create({ data: { variantId: v.id, onHand } });
+    return { variant: v.id, item: i.id };
+  };
+  const fish = await counted(fishCat.id, "Royal Gramma", "royal-gramma", 3_500, 10, { isLivestock: true, maxPerOrder: 2 });
+  const salt = await counted(equipment.id, "Reef Salt", "reef-salt", 4_500, 5);
+  const heater = await counted(equipment.id, "Titanium Heater", "titanium-heater", 8_900, 3, { collectionOnly: true });
+  return { coral: coral.code, coralId: coral.id, fish: fish.variant, fishItem: fish.item, salt: salt.variant, saltItem: salt.item, heater: heater.variant };
+}
+
+beforeEach(async () => {
+  await resetData();
+  f = await fixtures();
+  jar.set = [];
+  await fetch(server.url + "/test/reset", { method: "POST" });
+});
+
+const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
+const [, , day] = checkoutDates(new Date(), "COLLECTION");
+const [, , deliveryDay] = checkoutDates(new Date(), "DELIVERY");
+
+function order(lines: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput> = {}): PlaceOrderInput {
+  return {
+    lines,
+    email: "Shopper@Example.com",
+    name: "Sam Tan",
+    phone: "8123 4567",
+    method: "COLLECTION",
+    date: day!.value,
+    window: "12:00 – 16:00",
+    livestockTermsAccepted: true,
+    idempotencyKey: randomUUID(),
+    ...extra,
+  };
+}
+const coralLine = () => ({ kind: "specimen" as const, code: f.coral });
+const variantLine = (variantId: string, qty = 1) => ({ kind: "variant" as const, variantId, qty });
+
+describe("placeOrder", () => {
+  test("prices come from the database; a price sent by the browser is ignored", async () => {
+    const tampered = {
+      ...order([
+        { ...coralLine(), priceCents: 1, unitCents: 1 },
+        { ...variantLine(f.salt, 2), priceCents: 1, unitCents: 1 },
+      ] as unknown as PlaceOrderInput["lines"]),
+      subtotalCents: 2,
+      totalCents: 2,
+      deliveryFeeCents: 0,
+    };
+    const r = await placeOrder(tampered, CTX);
+    expect(r).toMatchObject({ ok: true, number: "CF-10001" });
+    const o = await db.order.findUniqueOrThrow({ where: { number: "CF-10001" }, include: { items: { orderBy: { unitPriceCents: "desc" } } } });
+    expect(o.subtotalCents).toBe(12_000 + 2 * 4_500);
+    expect(o.totalCents).toBe(21_000);
+    expect(o.gstCents).toBe(0);
+    expect(o.items.map((i) => [i.productName, i.unitPriceCents, i.quantity, i.lineTotalCents])).toEqual([
+      ["Fox Flame Acropora", 12_000, 1, 12_000],
+      ["Reef Salt", 4_500, 2, 9_000],
+    ]);
+    expect(o.items[0]!.specimenCode).toBe("CF-SPS-0142");
+    // HitPay was asked for the database total, in dollars, with the order number as the reference.
+    const [req] = await paymentRequests();
+    expect(req!.form).toMatchObject({ amount: "210.00", currency: "SGD", reference_number: "CF-10001", email: "shopper@example.com" });
+    expect(req!.form!.redirect_url).toBe("http://shop.test/checkout/return?order=CF-10001");
+    // Delivery adds the configured fee, from the server.
+    const d = await placeOrder(
+      {
+        ...order([variantLine(f.salt)], { method: "DELIVERY", date: deliveryDay!.value, address: { postalCode: "018956", street: "10 Bayfront Avenue" } }),
+        deliveryFeeCents: 0,
+      },
+      CTX,
+    );
+    expect(d.ok).toBe(true);
+    const o2 = await db.order.findUniqueOrThrow({ where: { number: "CF-10002" } });
+    expect(o2).toMatchObject({
+      fulfilmentMethod: "DELIVERY",
+      deliveryFeeCents: 1_500,
+      totalCents: 6_000,
+      deliveryPostalCode: "018956",
+      deliveryStreet: "10 Bayfront Avenue",
+    });
+  });
+
+  test("twenty orders for one coral at once: exactly one wins, the others are told it was just bought", async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => placeOrder(order([coralLine()], { email: `buyer${i}@example.com` }), CTX)));
+    const won = results.filter((r) => r.ok);
+    const lost = results.filter((r) => !r.ok);
+    expect(won).toHaveLength(1);
+    expect(lost).toHaveLength(19);
+    for (const r of lost) {
+      expect(r).toEqual({ ok: false, error: "CF-SPS-0142 was just bought by someone else.", gone: { codes: ["CF-SPS-0142"], variants: [] } });
+    }
+    // The database agrees: one order, the coral reserved for it, and no order number used up by the losers.
+    const orders = await db.order.findMany();
+    expect(orders).toHaveLength(1);
+    const coral = await db.specimen.findUniqueOrThrow({ where: { code: f.coral } });
+    expect(coral).toMatchObject({ status: "RESERVED", reservedOrderId: orders[0]!.id });
+    expect(coral.reservedUntil!.getTime()).toBe(orders[0]!.reservationExpiresAt!.getTime());
+    expect((await db.orderSequence.findUniqueOrThrow({ where: { id: 1 } })).nextValue).toBe(10_002);
+    expect(await db.orderItem.count()).toBe(1);
+    expect(await paymentRequests()).toHaveLength(1);
+  });
+
+  test("twenty orders of 1 against a stock of 5: exactly five win, stock is never oversold", async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, () => placeOrder(order([variantLine(f.salt)]), CTX)));
+    expect(results.filter((r) => r.ok)).toHaveLength(5);
+    for (const r of results.filter((r) => !r.ok)) {
+      expect(r).toEqual({ ok: false, error: "Reef Salt is sold out.", gone: { codes: [], variants: [{ variantId: f.salt, available: 0 }] } });
+    }
+    const item = await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } });
+    expect(item).toMatchObject({ onHand: 5, reserved: 5 });
+    expect(await db.stockReservation.count({ where: { inventoryItemId: f.saltItem, status: "ACTIVE", quantity: 1 } })).toBe(5);
+    expect(await db.order.count()).toBe(5);
+    expect((await db.order.findMany({ orderBy: { number: "asc" } })).map((o) => o.number)).toEqual([
+      "CF-10001",
+      "CF-10002",
+      "CF-10003",
+      "CF-10004",
+      "CF-10005",
+    ]);
+    // Reserving doesn't change what's on the shelf, so it writes no stock movement.
+    expect(await db.inventoryMovement.count({ where: { inventoryItemId: f.saltItem } })).toBe(0);
+  });
+
+  test("a short line names how many are left, and nothing is kept when any line fails", async () => {
+    const r = await placeOrder(order([coralLine(), variantLine(f.salt, 2), variantLine(f.fish, 1)]), CTX);
+    expect(r.ok).toBe(true);
+    const again = await placeOrder(order([variantLine(f.salt, 4), variantLine(f.fish, 1), coralLine()]), CTX);
+    expect(again).toEqual({
+      ok: false,
+      error: "Only 3 left of Reef Salt. CF-SPS-0142 was just bought by someone else.",
+      gone: { codes: ["CF-SPS-0142"], variants: [{ variantId: f.salt, available: 3 }] },
+    });
+    // The fish line could have been held, but the failed order kept nothing.
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.fishItem } })).toMatchObject({ reserved: 1 });
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ reserved: 2 });
+    expect(await db.order.count()).toBe(1);
+    // Hidden, archived and unknown things are gone too.
+    await db.product.update({ where: { slug: "royal-gramma" }, data: { status: "ARCHIVED" } });
+    const hidden = await placeOrder(order([variantLine(f.fish), { kind: "specimen", code: "CF-SPS-9999" }]), CTX);
+    expect(hidden).toEqual({
+      ok: false,
+      error: "Royal Gramma is no longer available. CF-SPS-9999 is no longer available.",
+      gone: { codes: ["CF-SPS-9999"], variants: [{ variantId: f.fish, available: 0 }] },
+    });
+  });
+
+  test("the same idempotency key returns the same order", async () => {
+    const input = order([coralLine(), variantLine(f.salt)]);
+    const first = await placeOrder(input, CTX);
+    const second = await placeOrder({ ...input, lines: [variantLine(f.salt, 3)] }, CTX);
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    expect(second).toEqual({ ok: true, number: first.number, checkoutUrl: first.checkoutUrl, holdEndsAt: first.holdEndsAt, accessToken: null });
+    expect(first.accessToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Two identical requests at the same moment still make one order.
+    const key = randomUUID();
+    const pair = await Promise.all([
+      placeOrder(order([variantLine(f.salt)], { idempotencyKey: key }), CTX),
+      placeOrder(order([variantLine(f.salt)], { idempotencyKey: key }), CTX),
+    ]);
+    expect(pair.every((r) => r.ok)).toBe(true);
+    if (!pair[0].ok || !pair[1].ok) return;
+    expect(pair[0].number).toBe(pair[1].number);
+    expect(pair[0].checkoutUrl).toBe(pair[1].checkoutUrl);
+    expect([pair[0].accessToken, pair[1].accessToken].filter(Boolean)).toHaveLength(1);
+    expect(await db.order.count()).toBe(2);
+    expect(await paymentRequests()).toHaveLength(2);
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ reserved: 2 });
+  });
+
+  test("max per order and collection-only are enforced", async () => {
+    expect(await placeOrder(order([variantLine(f.fish, 3)]), CTX)).toEqual({ ok: false, error: "You can buy up to 2 of Royal Gramma per order." });
+    // Two lines for the same size count together.
+    expect(await placeOrder(order([variantLine(f.fish, 2), variantLine(f.fish, 1)]), CTX)).toMatchObject({
+      ok: false,
+      error: "You can buy up to 2 of Royal Gramma per order.",
+    });
+    const delivery = { method: "DELIVERY" as const, date: deliveryDay!.value, address: { postalCode: "018956", street: "10 Bayfront Avenue" } };
+    expect(await placeOrder(order([variantLine(f.heater), variantLine(f.salt)], delivery), CTX)).toEqual({
+      ok: false,
+      error: "Some items can only be collected in store.",
+    });
+    expect(await db.order.count()).toBe(0);
+    expect((await placeOrder(order([variantLine(f.fish, 2)]), CTX)).ok).toBe(true);
+    expect((await placeOrder(order([variantLine(f.heater), variantLine(f.salt)]), CTX)).ok).toBe(true);
+    // Delivery needs a 6-digit postal code; the date and window are checked on the server.
+    expect(await placeOrder(order([variantLine(f.salt)], { ...delivery, address: { postalCode: "18956", street: "10 Bayfront Avenue" } }), CTX)).toEqual({
+      ok: false,
+      error: "Please enter a 6-digit postal code.",
+    });
+    expect(await placeOrder(order([variantLine(f.salt)], { date: "2020-01-01" }), CTX)).toEqual({ ok: false, error: "Please choose a date from the list." });
+    expect(await placeOrder(order([variantLine(f.salt)], { window: "03:00 – 04:00" }), CTX)).toEqual({
+      ok: false,
+      error: "Please choose a time from the list.",
+    });
+    expect(await placeOrder(order([variantLine(f.salt)], { phone: "1234 5678" }), CTX)).toEqual({
+      ok: false,
+      error: "Please enter an 8-digit Singapore phone number.",
+    });
+  });
+
+  test("livestock terms must be accepted for livestock", async () => {
+    const refused = { ok: false, error: "Please accept the livestock terms to continue." };
+    expect(await placeOrder(order([coralLine()], { livestockTermsAccepted: false }), CTX)).toEqual(refused);
+    expect(await placeOrder(order([variantLine(f.fish)], { livestockTermsAccepted: false }), CTX)).toEqual(refused);
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "AVAILABLE", reservedOrderId: null });
+    // Dry goods alone don't need them.
+    const dry = await placeOrder(order([variantLine(f.salt)], { livestockTermsAccepted: false }), CTX);
+    expect(dry.ok).toBe(true);
+    expect(await db.order.findFirstOrThrow()).toMatchObject({ containsLivestock: false, livestockTermsVersion: null, termsAcceptedAt: null });
+    const live = await placeOrder(order([coralLine()]), CTX);
+    expect(live.ok).toBe(true);
+    const o = await db.order.findUniqueOrThrow({ where: { number: "CF-10002" } });
+    expect(o.containsLivestock).toBe(true);
+    expect(o.livestockTermsVersion).toBe(createHash("sha256").update(policies.livestockTerms).digest("hex").slice(0, 12));
+    expect(o.termsAcceptedAt).toBeInstanceOf(Date);
+  });
+
+  test("if HitPay can't be reached, the hold is released and nothing stays reserved", async () => {
+    await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "down" }) });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await placeOrder(order([coralLine(), variantLine(f.salt, 2)]), CTX);
+    expect(r).toEqual({ ok: false, error: "We couldn't start the payment. Nothing was charged. Please try again." });
+    // Logged on the server, without the key.
+    expect(errors).toHaveBeenCalled();
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(FAKE.apiKey);
+    errors.mockRestore();
+
+    const o = await db.order.findUniqueOrThrow({
+      where: { number: "CF-10001" },
+      include: { reservations: true, payments: true, history: { orderBy: { createdAt: "asc" } } },
+    });
+    expect(o.status).toBe("CANCELLED");
+    expect(o.payments).toHaveLength(0);
+    expect(o.reservations.map((x) => x.status)).toEqual(["RELEASED"]);
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({
+      status: "AVAILABLE",
+      reservedOrderId: null,
+      reservedUntil: null,
+    });
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ onHand: 5, reserved: 0 });
+    expect(o.history.map((h) => [h.field, h.fromValue, h.toValue, h.actorType])).toEqual([
+      ["ORDER", null, "PENDING_PAYMENT", "CUSTOMER"],
+      ["ORDER", "PENDING_PAYMENT", "CANCELLED", "SYSTEM"],
+    ]);
+    expect(o.history[1]!.note).toBe("Payment couldn't start");
+    // The coral's own history shows it was held and returned.
+    const moves = await db.inventoryMovement.findMany({ where: { specimenId: f.coralId }, orderBy: { createdAt: "asc" } });
+    expect(moves.map((m) => [m.type, m.fromStatus, m.toStatus, m.orderId])).toEqual([
+      ["STATUS_CHANGE", "AVAILABLE", "RESERVED", o.id],
+      ["STATUS_CHANGE", "RESERVED", "AVAILABLE", o.id],
+    ]);
+    // Releasing again changes nothing; the shop can sell the coral at once.
+    expect(await releaseOrder("CF-10001", "Hold expired", { type: "SYSTEM" })).toEqual({ released: false });
+    await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "ok" }) });
+    expect((await placeOrder(order([coralLine()]), CTX)).ok).toBe(true);
+  });
+
+  test("an order writes history and an access token hash, never the token", async () => {
+    const r = await placeOrder(order([coralLine(), variantLine(f.salt)]), CTX);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.accessToken).toBeTruthy();
+    const token = r.accessToken!;
+    const o = await db.order.findUniqueOrThrow({
+      where: { number: r.number },
+      include: { payments: true, history: { orderBy: { createdAt: "asc" } }, reservations: true },
+    });
+    expect(o.accessTokenHash).toBe(createHash("sha256").update(token).digest("hex"));
+    expect(o).toMatchObject({
+      status: "PENDING_PAYMENT",
+      paymentStatus: "PENDING",
+      contactEmail: "shopper@example.com",
+      contactPhone: "+6581234567",
+      scheduledWindow: "12:00 – 16:00",
+    });
+    expect(o.scheduledDate!.toISOString().slice(0, 10)).toBe(day!.value);
+    expect(o.reservationExpiresAt!.getTime()).toBe(r.holdEndsAt.getTime());
+    expect(r.holdEndsAt.getTime() - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(o.reservations).toMatchObject([{ status: "ACTIVE", quantity: 1, expiresAt: r.holdEndsAt }]);
+    expect(o.payments).toHaveLength(1);
+    expect(o.payments[0]).toMatchObject({ status: "PENDING", amountCents: o.totalCents, checkoutUrl: r.checkoutUrl, expiresAt: r.holdEndsAt });
+    expect(r.checkoutUrl).toBe(`${server.url}/checkout/${o.payments[0]!.providerPaymentRequestId}`);
+    expect(o.history.map((h) => [h.field, h.fromValue, h.toValue, h.actorType])).toEqual([
+      ["ORDER", null, "PENDING_PAYMENT", "CUSTOMER"],
+      ["PAYMENT", "UNPAID", "PENDING", "SYSTEM"],
+    ]);
+    expect(await db.customer.findUniqueOrThrow({ where: { email: "shopper@example.com" } })).toMatchObject({ name: "Sam Tan", phone: "+6581234567" });
+    // The token is nowhere in the database.
+    const everything = await db.$queryRawUnsafe<{ t: string }[]>(
+      `SELECT (SELECT json_agg(o)::text FROM "Order" o) || (SELECT json_agg(a)::text FROM "AuditLog" a) || (SELECT json_agg(h)::text FROM "OrderStatusHistory" h) || (SELECT json_agg(p)::text FROM "Payment" p) AS t`,
+    );
+    expect(everything[0]!.t).not.toContain(token);
+    // The cookie value opens this order only.
+    expect(await orderFromAccessCookie(`${r.number}.${token}`)).toMatchObject({ number: r.number });
+    expect(await orderFromAccessCookie(`CF-10002.${token}`)).toBeNull();
+    expect(await orderFromAccessCookie(`${r.number}.${token.slice(1)}`)).toBeNull();
+    for (const bad of [undefined, "", "CF-10001", `${r.number}.`]) expect(await orderFromAccessCookie(bad)).toBeNull();
+  });
+
+  test("releasing is a no-op once the order is paid, and expiry is the default outcome", async () => {
+    const r = await placeOrder(order([coralLine(), variantLine(f.salt, 2)]), CTX);
+    if (!r.ok) throw new Error(r.error);
+    // The webhook got there first.
+    await db.order.update({ where: { number: r.number }, data: { status: "CONFIRMED", paymentStatus: "PAID" } });
+    expect(await releaseOrder(r.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: false });
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "RESERVED" });
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ reserved: 2 });
+
+    const second = await placeOrder(order([variantLine(f.salt, 3)]), CTX);
+    if (!second.ok) throw new Error(second.error);
+    expect(await releaseOrder(second.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    expect(await releaseOrder(second.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: false });
+    const o = await db.order.findUniqueOrThrow({ where: { number: second.number }, include: { reservations: true, payments: true } });
+    expect(o).toMatchObject({ status: "EXPIRED", paymentStatus: "EXPIRED" });
+    expect(o.reservations.map((x) => x.status)).toEqual(["RELEASED"]);
+    expect(o.payments.map((p) => p.status)).toEqual(["EXPIRED"]);
+    expect(await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).toMatchObject({ onHand: 5, reserved: 2 });
+    expect(await releaseOrder("CF-99999", "Hold expired", { type: "SYSTEM" })).toEqual({ released: false });
+  });
+
+  test("the action sets the order cookie, never hands the token to the page, and is rate limited", async () => {
+    jar.ip = "198.51.100.77";
+    const r = (await placeOrderAction(order([variantLine(f.salt)]))) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, number: "CF-10001" });
+    expect(r).not.toHaveProperty("accessToken");
+    expect(jar.set).toHaveLength(1);
+    const c = jar.set[0]!;
+    expect(c.name).toBe("cf_order");
+    expect(c.value).toMatch(/^CF-10001\.[A-Za-z0-9_-]{43}$/);
+    expect(c.options).toEqual({ httpOnly: true, sameSite: "lax", secure: false, path: "/", maxAge: 7 * 24 * 60 * 60 });
+    expect(await orderFromAccessCookie(c.value)).toMatchObject({ number: "CF-10001" });
+    for (let i = 0; i < 9; i++) await placeOrderAction({});
+    expect(await placeOrderAction(order([variantLine(f.salt)]))).toEqual({ ok: false, error: "Too many attempts. Please wait a minute and try again." });
+    expect(await db.order.count()).toBe(1);
+  });
+});

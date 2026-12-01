@@ -23,6 +23,7 @@ Rules:
 | Q11 | Store address, hours, phone, socials | "[Address TBC]", "[Hours TBC]", "[Phone TBC]"; social icons hidden until URLs are provided | Footer, Visit block | ☐ |
 | Q12 | Brand story copy | Lorem-free neutral draft marked "[DRAFT COPY: to be written with the owner]" | Homepage G, Our Story | ☐ |
 | Q13 | Where real numbering starts | Orders start at CF-10001 and specimen IDs at 0001 for each prefix (SPS, LPS, MUS). Does the shop already label tanks or racks with numbers that IDs should follow? | Admin, specimen labels, order numbers | ☐ |
+| Q14 | Sender address for order emails | `EMAIL_FROM` defaults to `Coral Fanatics <orders@example.invalid>` (`src/env.ts`); a reserved, undeliverable domain so nothing goes out by mistake. Needs a real address on `coralfanatics.com.sg` with its sending domain verified (Phase 7) | Order confirmation and new-order emails | ☐ |
 
 ## Photo-to-specimen mapping
 

@@ -10,7 +10,15 @@ const valid = {
 
 describe("parseEnv", () => {
   test("returns the values when everything is valid", () => {
-    expect(parseEnv(valid)).toMatchObject({ ...valid, MEDIA_DIR: ".media", SITE_INDEXABLE: false });
+    expect(parseEnv(valid)).toEqual({
+      ...valid,
+      MEDIA_DIR: ".media",
+      SITE_INDEXABLE: false,
+      HITPAY_API_BASE: "https://api.sandbox.hit-pay.com",
+      HOLD_MINUTES: 15,
+      EMAIL_TRANSPORT: "log",
+      EMAIL_FROM: "Coral Fanatics <orders@example.invalid>",
+    });
   });
 
   test("defaults NODE_ENV to development", () => {

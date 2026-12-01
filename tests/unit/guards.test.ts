@@ -92,16 +92,55 @@ describe("guards", () => {
 
   const actionFiles = walk("src/modules").filter((f) => f.endsWith("actions.ts"));
 
-  test("every exported server action calls requireActor first", () => {
+  /**
+   * Server actions anyone may call, by `file#name`. Each has the reason it is safe, and what makes it safe must be in
+   * its body (or in the helper file it relies on). Every other action calls requireActor first.
+   */
+  const PUBLIC_ACTIONS: Record<string, { reason: string; mustUse: RegExp[]; alsoCheck?: Record<string, RegExp[]> }> = {
+    // Guest checkout: no account exists to check. Limited per visitor; the service prices and checks everything itself.
+    "src/modules/checkout/actions.ts#placeOrderAction": {
+      reason: "Guest checkout places an order without an account; limited to 10 attempts a minute per visitor, prices and stock read on the server.",
+      mustUse: [
+        /const ip = clientIp\(await headers\(\)\);/,
+        /if \(!\(await limitRequest\(`checkout:\$\{ip\}`, 10, 60_000\)\)\.ok\) return/,
+        /placeOrder\(input, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
+        /httpOnly: true/,
+      ],
+      alsoCheck: {
+        "src/modules/checkout/service.ts": [
+          /visibleSpecimenWhere/,
+          /visibleProductWhere/,
+          /"status" = 'AVAILABLE'/,
+          /"onHand" - "reserved" >= \$\{s\.qty\}/,
+          /parse\(inputSchema, input\)/,
+        ],
+      },
+    },
+  };
+
+  test("every exported server action calls requireActor first, or is on the public list", () => {
     expect(actionFiles.length).toBeGreaterThan(0);
+    const seen: string[] = [];
     for (const file of actionFiles) {
       const src = readFileSync(file, "utf8");
       expect(src.startsWith('"use server"'), file).toBe(true);
       for (const body of src.split(/export async function /).slice(1)) {
         const name = body.slice(0, body.indexOf("("));
+        const open = PUBLIC_ACTIONS[`${file}#${name}`];
+        if (open) {
+          seen.push(`${file}#${name}`);
+          expect(open.reason.length, name).toBeGreaterThan(20);
+          expect(body, `${file}: ${name} is public and must not pretend otherwise`).not.toContain("requireActor");
+          for (const use of open.mustUse) expect(body, `${file}: ${name} must use ${use}`).toMatch(use);
+          for (const [helper, uses] of Object.entries(open.alsoCheck ?? {}))
+            for (const use of uses) expect(readFileSync(helper, "utf8"), `${helper} (used by ${name}) must use ${use}`).toMatch(use);
+          continue;
+        }
         expect(body.split("\n").slice(1, 3).join("\n"), `${file}: ${name}`).toContain("await requireActor()");
       }
     }
+    // No stale entries: every public action listed exists.
+    for (const k of Object.keys(PUBLIC_ACTIONS)) expect(seen, k).toContain(k);
   });
 
   test("server actions export nothing but async functions", () => {

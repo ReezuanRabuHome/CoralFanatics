@@ -2,7 +2,7 @@
 /**
  * Fake HitPay for tests and local checkout journeys. Plain Node, no dependencies. Never contacts the real HitPay.
  *
- * Standalone:  FAKE_HITPAY_PORT=4010 APP_WEBHOOK_URL=http://localhost:3000/api/hitpay/webhook \
+ * Standalone:  FAKE_HITPAY_PORT=4010 APP_WEBHOOK_URL=http://localhost:3000/api/webhooks/hitpay \
  *              HITPAY_WEBHOOK_SALT=... HITPAY_API_KEY=... node tests/fakes/hitpay-server.cjs
  * In-process:  const { url, close } = await require("./hitpay-server.cjs").start({ port, appWebhookUrl, salt, apiKey })
  *
@@ -38,7 +38,6 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
       req.on("error", () => resolve(Buffer.concat(chunks)));
     });
   const json = (res, status, obj) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(obj));
-  const money = (s) => String(s);
 
   async function sendEvent(p, outcome) {
     if (!appWebhookUrl) return;
@@ -155,7 +154,7 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
       if (m && req.method === "GET") {
         const p = payments.get(decodeURIComponent(m[1]));
         if (!p) return json(res, 404, { message: "Not found" });
-        return json(res, 200, { ...p, amount: money(p.amount), url: `http://${req.headers.host}/checkout/${p.id}` });
+        return json(res, 200, { ...p, amount: p.amount, url: `http://${req.headers.host}/checkout/${p.id}` });
       }
       return json(res, 404, { message: "Not found" });
     }

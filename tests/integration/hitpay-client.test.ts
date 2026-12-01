@@ -39,7 +39,7 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
-  appUrl = `http://127.0.0.1:${(app.address() as AddressInfo).port}/api/hitpay/webhook`;
+  appUrl = `http://127.0.0.1:${(app.address() as AddressInfo).port}/api/webhooks/hitpay`;
   fakeServer = await fake.start({ port: 0, appWebhookUrl: appUrl, salt: SALT, apiKey: API_KEY });
   // env is read lazily on first use, so set it before the client module touches it
   process.env.HITPAY_API_BASE = fakeServer.url;

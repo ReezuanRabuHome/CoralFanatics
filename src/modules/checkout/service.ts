@@ -1,0 +1,689 @@
+import "server-only";
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
+import { policies } from "@/config/placeholders";
+import { env } from "@/env";
+import { Prisma, type ActorType } from "@/generated/prisma/client";
+import { prisma } from "@/lib/db";
+import { createPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
+import { parse, Refusal, refuse } from "@/modules/shared/service";
+import { MAX_BAG_LINES, MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
+import { categoryTree } from "@/modules/storefront/map";
+import { visibleProductWhere, visibleSpecimenWhere } from "@/modules/storefront/visibility";
+import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
+
+/**
+ * Placing an order (Phase 5 spec, decisions 2 to 4) and releasing its hold.
+ *
+ * Lock order (ADR 0006), the same in placeOrder, releaseOrder and the payment webhook:
+ *   0. placeOrder only: an advisory lock on the idempotency key, so two identical requests run one after the other.
+ *      releaseOrder and the webhook: the order row (FOR UPDATE, then a conditional UPDATE), so exactly one of
+ *      "paid" and "released" wins.
+ *   1. a share lock on every product in the order, in one statement, in ascending product id. It is taken through
+ *      the order's lines (sizes and corals), so the lookup and the lock are one step. Product and size state
+ *      (archived, published, active, max per order, collection only) is read only after this.
+ *   2. placeOrder only: the order-number row (OrderSequence), then the customer row, then the new order row.
+ *      Only placeOrder takes these, always at this point and before any stock or coral, so they can't form a
+ *      cycle with anyone. The order must exist before step 4: a reserved coral points at it (foreign key and the
+ *      Specimen_reservation check).
+ *   3. the stock rows (InventoryItem), one conditional UPDATE each, in ascending id.
+ *   4. the corals (Specimen), one conditional UPDATE each, in ascending id.
+ *   5. the remaining inserts (order lines, stock reservations, history, movements, audit).
+ * Staff stock writers take product share -> stock row; staff catalogue edits take the product FOR UPDATE; so every
+ * writer meets the shared rows in the same order (product, stock, coral) and no cycle can form. PostgreSQL still
+ * aborts any rare deadlock it finds (40P01); each transaction here is retried once when that happens.
+ *
+ * System writers never use the inventory service's lockItem or its staff-only refusals: a held or paid order on an
+ * archived size or species still has to be released or sold.
+ *
+ * Reserving and releasing counted stock change `reserved`, not `onHand`, so they write no InventoryMovement (only
+ * the sale does, in the webhook). A coral's status change does write one (STATUS_CHANGE), as every coral status
+ * change does, so its history shows the hold.
+ */
+
+type Tx = Prisma.TransactionClient;
+const TX = { maxWait: 15_000, timeout: 30_000 };
+/** Namespace for advisory locks taken on idempotency keys (the two-int form, so it can't meet a single-key lock). */
+const IDEMPOTENCY_LOCK = 50_001;
+/** How long a repeated request waits for the first one to finish starting the payment. */
+const REPLAY_WAIT_MS = 12_000;
+
+export const PAYMENT_FAILED = "We couldn't start the payment. Nothing was charged. Please try again.";
+export const TERMS_REQUIRED = "Please accept the livestock terms to continue.";
+const COLLECTION_ONLY = "Some items can only be collected in store.";
+const CHECKOUT_ENDED = "This checkout has ended. Please check your bag and try again.";
+const ALREADY_PAID = "This order has already been paid.";
+const STILL_STARTING = "We're still starting the payment for this order. Please try again in a moment.";
+const NO_LONGER = "is no longer available.";
+
+// ── Input ──
+
+const EMAIL = "Please enter a valid email address.";
+const PHONE = "Please enter an 8-digit Singapore phone number.";
+const ITEM = "Something in your bag isn't valid. Please refresh the page.";
+const lineSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z.object({
+      kind: z.literal("specimen"),
+      code: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z0-9-]{1,40}$/, ITEM),
+    }),
+    z.object({
+      kind: z.literal("variant"),
+      variantId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, ITEM),
+      qty: z.number(ITEM).int(ITEM).min(1, ITEM).max(MAX_LINE_QTY, ITEM),
+    }),
+  ],
+  { error: ITEM },
+);
+
+/** What the checkout page sends: ids and quantities, never prices. Anything else is dropped. */
+const inputSchema = z.object({
+  lines: z.array(lineSchema, { error: "Your bag is empty." }).min(1, "Your bag is empty.").max(MAX_BAG_LINES, "Your bag has too many lines."),
+  email: z.string({ error: EMAIL }).trim().toLowerCase().max(254, EMAIL).pipe(z.email(EMAIL)),
+  name: z.string({ error: "Please enter your full name." }).trim().min(1, "Please enter your full name.").max(100, "Please shorten your name."),
+  phone: z.string({ error: PHONE }).max(30, PHONE),
+  method: z.enum(["COLLECTION", "DELIVERY"], { error: "Please choose collection or delivery." }),
+  date: z.string({ error: "Please choose a date from the list." }).max(10, "Please choose a date from the list."),
+  window: z.string({ error: "Please choose a time from the list." }).max(40, "Please choose a time from the list."),
+  address: z
+    .object({
+      postalCode: z.string().trim(),
+      street: z.string().trim().max(200, "Please shorten the street."),
+      unit: z.string().trim().max(20, "Please shorten the unit number.").optional(),
+      building: z.string().trim().max(100, "Please shorten the building name.").optional(),
+    })
+    .optional(),
+  livestockTermsAccepted: z.boolean().optional().default(false),
+  idempotencyKey: z.string({ error: ITEM }).regex(/^[A-Za-z0-9_-]{16,100}$/, ITEM),
+  note: z.string().trim().max(500, "Please keep the note under 500 characters.").optional(),
+});
+export type PlaceOrderInput = z.input<typeof inputSchema>;
+type Details = z.output<typeof inputSchema> & { phone: string };
+/** One bag line as placeOrder reads it: a coral code, or a size id and quantity. */
+export type CheckoutLine = z.output<typeof lineSchema>;
+type Line = CheckoutLine;
+
+/** Checks everything that needs no database, against the same rules the page shows. */
+function checkDetails(input: unknown, now: Date): Details {
+  const d = parse(inputSchema, input);
+  const phone = normalisePhone(d.phone) ?? refuse(PHONE);
+  if (d.method === "DELIVERY") {
+    if (!d.address || !isPostalCode(d.address.postalCode)) refuse("Please enter a 6-digit postal code.");
+    if (!d.address!.street) refuse("Please enter your block and street.");
+  }
+  if (!checkoutDates(now, d.method).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
+  if (!windowsFor(d.method, d.date, now).includes(d.window)) refuse("Please choose a time from the list.");
+  return { ...d, phone };
+}
+
+// ── Results ──
+
+export type GoneItems = { codes: string[]; variants: { variantId: string; available: number }[] };
+export type PlacedOrder = { number: string; checkoutUrl: string; holdEndsAt: Date; accessToken: string | null };
+export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems };
+
+type GoneLine = { key: string; message: string } & ({ code: string } | { variantId: string; available: number });
+
+/** Items that can't be had: every one is named, and the whole order is rolled back. */
+class GoneRefusal extends Refusal {
+  constructor(readonly lines: GoneLine[]) {
+    super(lines.map((l) => l.message).join(" "));
+  }
+  get gone(): GoneItems {
+    return {
+      codes: this.lines.flatMap((l) => ("code" in l ? [l.code] : [])),
+      variants: this.lines.flatMap((l) => ("variantId" in l ? [{ variantId: l.variantId, available: l.available }] : [])),
+    };
+  }
+}
+
+const justBought = (code: string): GoneLine => ({ key: `s:${code}`, code, message: `${code} was just bought by someone else.` });
+const shortOf = (variantId: string, label: string, available: number): GoneLine => ({
+  key: `v:${variantId}`,
+  variantId,
+  available,
+  message: available > 0 ? `Only ${available} left of ${label}.` : `${label} is sold out.`,
+});
+
+// ── Pricing ──
+
+export type PricedItem = {
+  key: string;
+  productId: string;
+  productName: string;
+  label: string;
+  qty: number;
+  unitCents: number;
+  isLivestock: boolean;
+  maxPerOrder: number | null;
+  collectionOnly: boolean;
+  imageKey: string | null;
+} & (
+  { kind: "specimen"; specimenId: string; code: string } | { kind: "variant"; variantId: string; variantName: string; sku: string; inventoryItemId: string }
+);
+
+/** Merges repeated lines: one coral once, one size with its quantities added. Request order is kept. */
+function mergeLines(lines: Line[]): { codes: string[]; qty: Map<string, number>; keys: string[] } {
+  const codes: string[] = [];
+  const qty = new Map<string, number>();
+  const keys: string[] = [];
+  for (const l of lines) {
+    const key = l.kind === "specimen" ? `s:${l.code}` : `v:${l.variantId}`;
+    if (!keys.includes(key)) keys.push(key);
+    if (l.kind === "specimen") {
+      if (!codes.includes(l.code)) codes.push(l.code);
+    } else qty.set(l.variantId, (qty.get(l.variantId) ?? 0) + l.qty);
+  }
+  return { codes, qty, keys };
+}
+
+const firstImage = { select: { r2KeyBase: true }, orderBy: [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }], take: 1 };
+
+/**
+ * Prices the lines from the database, and finds the ones a shopper can't buy (hidden, archived, unknown, or
+ * a coral that isn't AVAILABLE). Call it with the product share locks held: it reads product and size state.
+ * It uses the shop's own visibility rules, so checkout sells exactly what the shop shows.
+ */
+export async function priceOrder(
+  tx: Tx,
+  lines: Line[],
+  method: Method,
+): Promise<{
+  items: PricedItem[];
+  unavailable: GoneLine[];
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  totalCents: number;
+  containsLivestock: boolean;
+  collectionOnly: boolean;
+}> {
+  const { codes, qty, keys } = mergeLines(lines);
+  const variantIds = [...qty.keys()];
+  const productSelect = { name: true, isLivestock: true, categoryId: true, maxPerOrder: true, collectionOnly: true, images: firstImage };
+  const [tree, corals, sellableCorals, sizes] = await Promise.all([
+    tx.category
+      .findMany({ select: { id: true, parentId: true, name: true, slug: true, status: true, specimenCode: true, description: true, sortOrder: true } })
+      .then(categoryTree),
+    tx.specimen.findMany({
+      where: { code: { in: codes } },
+      select: { id: true, code: true, priceCents: true, status: true, productId: true, product: { select: productSelect }, images: firstImage },
+    }),
+    tx.specimen.findMany({ where: { AND: [visibleSpecimenWhere, { status: "AVAILABLE", code: { in: codes } }] }, select: { id: true } }),
+    tx.productVariant.findMany({
+      where: { id: { in: variantIds } },
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        priceCents: true,
+        status: true,
+        productId: true,
+        inventoryItem: { select: { id: true } },
+        product: { select: { ...productSelect, _count: { select: { variants: { where: { status: "ACTIVE" } } } } } },
+      },
+    }),
+  ]);
+  const visibleProducts = new Set(
+    (await tx.product.findMany({ where: { AND: [visibleProductWhere, { id: { in: sizes.map((v) => v.productId) } }] }, select: { id: true } })).map(
+      (p) => p.id,
+    ),
+  );
+  const sellable = new Set(sellableCorals.map((s) => s.id));
+
+  const found = new Map<string, PricedItem>();
+  const missing = new Map<string, GoneLine>();
+  for (const code of codes) {
+    const s = corals.find((c) => c.code === code);
+    const key = `s:${code}`;
+    if (s && sellable.has(s.id) && tree.coralType(s.product.categoryId)) {
+      found.set(key, {
+        key,
+        kind: "specimen",
+        specimenId: s.id,
+        code,
+        productId: s.productId,
+        productName: s.product.name,
+        label: code,
+        qty: 1,
+        unitCents: s.priceCents,
+        isLivestock: true,
+        maxPerOrder: s.product.maxPerOrder,
+        collectionOnly: s.product.collectionOnly,
+        imageKey: s.images[0]?.r2KeyBase ?? s.product.images[0]?.r2KeyBase ?? null,
+      });
+    } else if (s && (s.status === "RESERVED" || s.status === "SOLD")) missing.set(key, justBought(code));
+    else missing.set(key, { key, code, message: `${code} ${NO_LONGER}` });
+  }
+  for (const [variantId, n] of qty) {
+    const v = sizes.find((x) => x.id === variantId);
+    const key = `v:${variantId}`;
+    const label = v ? (v.product._count.variants > 1 ? `${v.product.name} (${v.name})` : v.product.name) : "An item in your bag";
+    if (v && v.status === "ACTIVE" && v.inventoryItem && visibleProducts.has(v.productId) && tree.section(v.product.categoryId)) {
+      found.set(key, {
+        key,
+        kind: "variant",
+        variantId,
+        variantName: v.name,
+        sku: v.sku,
+        inventoryItemId: v.inventoryItem.id,
+        productId: v.productId,
+        productName: v.product.name,
+        label,
+        qty: n,
+        unitCents: v.priceCents,
+        isLivestock: v.product.isLivestock,
+        maxPerOrder: v.product.maxPerOrder,
+        collectionOnly: v.product.collectionOnly,
+        imageKey: v.product.images[0]?.r2KeyBase ?? null,
+      });
+    } else missing.set(key, { key, variantId, available: 0, message: `${label} ${NO_LONGER}` });
+  }
+
+  const items = keys.flatMap((k) => found.get(k) ?? []);
+  const totals = computeTotals(
+    items.map((i) => ({ unitCents: i.unitCents, qty: i.qty })),
+    method,
+  );
+  return {
+    items,
+    unavailable: keys.flatMap((k) => missing.get(k) ?? []),
+    subtotalCents: totals.subtotalCents,
+    deliveryFeeCents: totals.deliveryFeeCents,
+    totalCents: totals.totalCents,
+    containsLivestock: items.some((i) => i.isLivestock),
+    collectionOnly: items.some((i) => i.collectionOnly),
+  };
+}
+
+// ── Placing ──
+
+/** Code-unit order, the same comparison the staff stock writers sort by (inventory/service.ts), so every writer agrees. */
+const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+/** PostgreSQL found a deadlock (40P01) and aborted this transaction. */
+function isDeadlock(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const code = (e as { code?: string }).code;
+  const meta = JSON.stringify((e as { meta?: unknown }).meta ?? {});
+  return code === "P2034" || code === "40P01" || meta.includes("40P01") || /deadlock detected/i.test(e.message);
+}
+
+/** Runs a transaction, and once more if PostgreSQL aborted it for a deadlock (ADR 0006). */
+async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!isDeadlock(e)) throw e;
+    return fn();
+  }
+}
+
+const isKeyClash = (e: unknown) =>
+  e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002" && JSON.stringify(e.meta ?? {}).includes("idempotencyKey");
+
+type Reserved = { replay: true } | { replay: false; orderId: string; number: string; totalCents: number };
+
+/** The one transaction: locks, checks, reserves every line or nothing, and writes the order. */
+async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, tokenHash: string, ip: string): Promise<Reserved> {
+  // 0. One request per idempotency key at a time; a repeat finds the first one's order.
+  await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${IDEMPOTENCY_LOCK}::int, hashtext(${d.idempotencyKey}))`;
+  if (await tx.order.findUnique({ where: { idempotencyKey: d.idempotencyKey }, select: { id: true } })) return { replay: true };
+
+  // 1. Product share locks, ascending, through the lines; then read product and size state.
+  const { codes, qty } = mergeLines(d.lines);
+  await tx.$queryRaw`
+    SELECT p.id FROM "Product" p
+    WHERE p.id IN (
+      SELECT v."productId" FROM "ProductVariant" v WHERE v.id = ANY(${[...qty.keys()]}::text[])
+      UNION SELECT s."productId" FROM "Specimen" s WHERE s.code = ANY(${codes}::text[])
+    )
+    ORDER BY p.id FOR SHARE OF p`;
+  const priced = await priceOrder(tx, d.lines, d.method);
+
+  // Rules on what is in the order (only when every line is still for sale; a gone line is reported first).
+  if (!priced.unavailable.length) {
+    const perProduct = new Map<string, { n: number; item: PricedItem }>();
+    for (const i of priced.items) perProduct.set(i.productId, { n: (perProduct.get(i.productId)?.n ?? 0) + i.qty, item: i });
+    for (const { n, item } of perProduct.values())
+      if (item.maxPerOrder !== null && n > item.maxPerOrder) refuse(`You can buy up to ${item.maxPerOrder} of ${item.productName} per order.`);
+    if (priced.collectionOnly && d.method === "DELIVERY") refuse(COLLECTION_ONLY);
+    if (priced.containsLivestock && !d.livestockTermsAccepted) refuse(TERMS_REQUIRED);
+  }
+
+  // 2. Order number, customer, order.
+  const [seq] = await tx.$queryRaw<{ n: number }[]>`UPDATE "OrderSequence" SET "nextValue" = "nextValue" + 1 WHERE id = 1 RETURNING "nextValue" - 1 AS n`;
+  const number = `CF-${seq!.n}`;
+  const customer = await tx.customer.upsert({ where: { email: d.email }, update: {}, create: { email: d.email, name: d.name, phone: d.phone } });
+  const delivery = d.method === "DELIVERY" && d.address;
+  const order = await tx.order.create({
+    data: {
+      number,
+      customerId: customer.id,
+      contactEmail: d.email,
+      contactName: d.name,
+      contactPhone: d.phone,
+      fulfilmentMethod: d.method,
+      scheduledDate: new Date(`${d.date}T00:00:00Z`),
+      scheduledWindow: d.window,
+      ...(delivery
+        ? {
+            deliveryRecipient: d.name,
+            deliveryPhone: d.phone,
+            deliveryPostalCode: delivery.postalCode,
+            deliveryStreet: delivery.street,
+            deliveryBuilding: delivery.building || null,
+            deliveryUnit: delivery.unit || null,
+          }
+        : {}),
+      subtotalCents: priced.subtotalCents,
+      deliveryFeeCents: priced.deliveryFeeCents,
+      gstCents: 0,
+      totalCents: priced.totalCents,
+      containsLivestock: priced.containsLivestock,
+      ...(priced.containsLivestock ? { livestockTermsVersion: termsVersion(policies.livestockTerms), termsAcceptedAt: now } : {}),
+      reservationExpiresAt: holdEndsAt,
+      customerNote: d.note || null,
+      idempotencyKey: d.idempotencyKey,
+      accessTokenHash: tokenHash,
+    },
+  });
+
+  // 3. Stock, ascending id. The conditional UPDATE is the only test: no row back means not enough is left.
+  const gone = new Map<string, GoneLine>(priced.unavailable.map((g) => [g.key, g]));
+  const sizes = priced.items.flatMap((i) => (i.kind === "variant" ? [i] : [])).sort((a, b) => ascending(a.inventoryItemId, b.inventoryItemId));
+  for (const s of sizes) {
+    const held = await tx.$queryRaw<{ id: string }[]>`
+      UPDATE "InventoryItem" SET "reserved" = "reserved" + ${s.qty}, "updatedAt" = now()
+      WHERE id = ${s.inventoryItemId} AND "onHand" - "reserved" >= ${s.qty}
+      RETURNING id`;
+    if (held.length) continue;
+    const [left] = await tx.$queryRaw<{ available: number }[]>`
+      SELECT GREATEST("onHand" - "reserved", 0)::int AS available FROM "InventoryItem" WHERE id = ${s.inventoryItemId}`;
+    gone.set(s.key, shortOf(s.variantId, s.label, left?.available ?? 0));
+  }
+
+  // 4. Corals, ascending id: AVAILABLE to RESERVED for this order, in one conditional UPDATE each.
+  const corals = priced.items.flatMap((i) => (i.kind === "specimen" ? [i] : [])).sort((a, b) => ascending(a.specimenId, b.specimenId));
+  for (const c of corals) {
+    const held = await tx.$queryRaw<{ priceCents: number }[]>`
+      UPDATE "Specimen" SET "status" = 'RESERVED', "reservedOrderId" = ${order.id}, "reservedUntil" = ${holdEndsAt}::timestamp, "updatedAt" = now()
+      WHERE id = ${c.specimenId} AND "status" = 'AVAILABLE' AND "productId" = ${c.productId}
+      RETURNING "priceCents"`;
+    if (!held.length) gone.set(c.key, justBought(c.code));
+    else if (held[0]!.priceCents !== c.unitCents) refuse(`The price of ${c.code} has just changed. Please check your bag and try again.`);
+  }
+
+  if (gone.size) {
+    const keys = mergeLines(d.lines).keys;
+    throw new GoneRefusal(keys.flatMap((k) => gone.get(k) ?? []));
+  }
+
+  // 5. Lines, holds, history.
+  await tx.orderItem.createMany({
+    data: priced.items.map((i) => ({
+      orderId: order.id,
+      productId: i.productId,
+      productName: i.productName,
+      imageKey: i.imageKey,
+      isLivestock: i.isLivestock,
+      unitPriceCents: i.unitCents,
+      quantity: i.qty,
+      lineTotalCents: i.unitCents * i.qty,
+      ...(i.kind === "specimen" ? { specimenId: i.specimenId, specimenCode: i.code } : { variantId: i.variantId, variantName: i.variantName, sku: i.sku }),
+    })),
+  });
+  if (sizes.length)
+    await tx.stockReservation.createMany({
+      data: sizes.map((s) => ({ orderId: order.id, inventoryItemId: s.inventoryItemId, quantity: s.qty, status: "ACTIVE" as const, expiresAt: holdEndsAt })),
+    });
+  if (corals.length)
+    await tx.inventoryMovement.createMany({
+      data: corals.map((c) => ({
+        specimenId: c.specimenId,
+        type: "STATUS_CHANGE" as const,
+        quantityDelta: 0,
+        fromStatus: "AVAILABLE" as const,
+        toStatus: "RESERVED" as const,
+        orderId: order.id,
+        reason: `Held for order ${number}`,
+      })),
+    });
+  await tx.orderStatusHistory.create({ data: { orderId: order.id, field: "ORDER", toValue: "PENDING_PAYMENT", actorType: "CUSTOMER", note: "Order placed" } });
+  await tx.auditLog.create({
+    data: {
+      actorType: "CUSTOMER",
+      action: "order.placed",
+      entityType: "order",
+      entityId: order.id,
+      after: { number, totalCents: priced.totalCents, lines: priced.items.length },
+      ip,
+    },
+  });
+  return { replay: false, orderId: order.id, number, totalCents: priced.totalCents };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The answer for a repeated idempotency key: the first request's order, without a new access token (the first
+ * response set the cookie; issuing another would replace a token the shopper may already hold). Waits briefly when
+ * the first request is still starting the payment. Null when there is no such order.
+ */
+async function replay(key: string): Promise<PlaceOrderResult | null> {
+  for (let waited = 0; ; waited += 250) {
+    const o = await prisma.order.findUnique({
+      where: { idempotencyKey: key },
+      select: {
+        number: true,
+        status: true,
+        reservationExpiresAt: true,
+        payments: { where: { checkoutUrl: { not: null } }, orderBy: { createdAt: "desc" }, take: 1, select: { checkoutUrl: true } },
+      },
+    });
+    if (!o) return null;
+    if (o.status === "CANCELLED") return { ok: false, error: PAYMENT_FAILED };
+    if (o.status === "CONFIRMED" || o.status === "COMPLETED") return { ok: false, error: ALREADY_PAID };
+    if (o.status !== "PENDING_PAYMENT") return { ok: false, error: CHECKOUT_ENDED };
+    const url = o.payments[0]?.checkoutUrl;
+    if (url && o.reservationExpiresAt) return { ok: true, number: o.number, checkoutUrl: url, holdEndsAt: o.reservationExpiresAt, accessToken: null };
+    if (waited >= REPLAY_WAIT_MS) return { ok: false, error: STILL_STARTING };
+    await sleep(250);
+  }
+}
+
+/**
+ * Places an order: checks the details, then in one transaction prices every line from the database and holds
+ * every coral and every unit of stock (or nothing), then, after the commit, starts the HitPay payment.
+ *
+ * - A line that can't be had is named in the refusal (`gone`), and nothing is kept.
+ * - The same idempotency key returns the same order (accessToken null on the repeat).
+ * - If HitPay can't be reached, or isn't configured, the order is cancelled, its hold released, and the shopper
+ *   is told nothing was charged.
+ * - The access token goes back once, for the cookie; only its SHA-256 is stored.
+ */
+export async function placeOrder(input: unknown, ctx: { ip: string; origin: string }): Promise<PlaceOrderResult> {
+  try {
+    const now = new Date();
+    const d = checkDetails(input, now);
+    const repeated = await replay(d.idempotencyKey);
+    if (repeated) return repeated;
+
+    const holdEndsAt = new Date(now.getTime() + env.HOLD_MINUTES * 60_000);
+    const token = randomBytes(32).toString("base64url");
+    let placed: Reserved;
+    try {
+      placed = await withDeadlockRetry(() => prisma.$transaction((tx) => reserve(tx, d, now, holdEndsAt, sha256(token), ctx.ip), TX));
+    } catch (e) {
+      if (!isKeyClash(e)) throw e;
+      placed = { replay: true };
+    }
+    if (placed.replay) return (await replay(d.idempotencyKey)) ?? { ok: false, error: PAYMENT_FAILED };
+
+    const { orderId, number, totalCents } = placed;
+    let payment: { id: string; url: string };
+    try {
+      payment = await createPaymentRequest({
+        amountCents: totalCents,
+        email: d.email,
+        name: d.name,
+        orderNumber: number,
+        redirectUrl: `${ctx.origin.replace(/\/+$/, "")}/checkout/return?order=${encodeURIComponent(number)}`,
+        expiresAt: holdEndsAt,
+      });
+    } catch (e) {
+      // PaymentStartError messages never hold the key or HitPay's reply; anything else is logged by name only.
+      console.error(`[checkout] ${number}: the payment could not start: ${e instanceof PaymentStartError ? e.message : (e as Error)?.name}`);
+      await releaseOrder(number, "Payment couldn't start", { type: "SYSTEM" }, { status: "CANCELLED" });
+      if (e instanceof PaymentStartError) return { ok: false, error: PAYMENT_FAILED };
+      throw e;
+    }
+
+    // The order row first (the same order as the webhook and releaseOrder), then the payment it started.
+    // The Payment row is always stored, so a webhook for this request can still find its order.
+    const stillHeld = await prisma.$transaction(async (tx) => {
+      const moved = await tx.order.updateMany({
+        where: { id: orderId, status: "PENDING_PAYMENT", paymentStatus: "UNPAID" },
+        data: { paymentStatus: "PENDING" },
+      });
+      if (moved.count)
+        await tx.orderStatusHistory.create({
+          data: { orderId, field: "PAYMENT", fromValue: "UNPAID", toValue: "PENDING", actorType: "SYSTEM", note: "Payment started" },
+        });
+      await tx.payment.create({
+        data: {
+          orderId,
+          providerPaymentRequestId: payment.id,
+          amountCents: totalCents,
+          currency: "SGD",
+          status: moved.count ? "PENDING" : "EXPIRED",
+          checkoutUrl: payment.url,
+          expiresAt: holdEndsAt,
+        },
+      });
+      return moved.count === 1;
+    });
+    // The hold ended while HitPay was answering (only possible with a very short hold).
+    if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED };
+    return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, accessToken: token };
+  } catch (e) {
+    if (e instanceof GoneRefusal) return { ok: false, error: e.message, gone: e.gone };
+    if (e instanceof Refusal) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+// ── Releasing ──
+
+export type ReleaseActor = { type: ActorType; userId?: string };
+
+/**
+ * Ends an unpaid order's hold: its corals go back to AVAILABLE and its stock reservations are released. Shared by
+ * placeOrder (payment couldn't start: CANCELLED) and the worker (hold expired: EXPIRED, the default).
+ *
+ * It acts only while the order is PENDING_PAYMENT and not PAID, decided on the locked order row, so against the
+ * payment webhook exactly one of "paid" and "released" wins. A second call is a no-op ({ released: false }).
+ * It succeeds on archived sizes and species: a customer's hold is never stranded.
+ */
+export async function releaseOrder(
+  orderNumber: string,
+  reason: string,
+  actor: ReleaseActor,
+  opts: { status?: "EXPIRED" | "CANCELLED" } = {},
+): Promise<{ released: boolean }> {
+  const to = opts.status ?? "EXPIRED";
+  const userId = actor.type === "USER" ? (actor.userId ?? null) : null;
+  return withDeadlockRetry(() =>
+    prisma.$transaction(async (tx) => {
+      // 0. The order row first: whoever holds it decides, and a released or paid order is left alone.
+      const [o] = await tx.$queryRaw<{ id: string; status: string; paymentStatus: string }[]>`
+        SELECT id, "status"::text AS status, "paymentStatus"::text AS "paymentStatus" FROM "Order" WHERE number = ${orderNumber} FOR UPDATE`;
+      if (!o || o.status !== "PENDING_PAYMENT" || o.paymentStatus === "PAID") return { released: false };
+      const ended = await tx.order.updateMany({
+        where: { id: o.id, status: "PENDING_PAYMENT", paymentStatus: { not: "PAID" } },
+        data: { status: to, ...(to === "EXPIRED" ? { paymentStatus: "EXPIRED" as const } : {}) },
+      });
+      if (ended.count !== 1) return { released: false };
+
+      // 1. Product share locks, ascending, through the order's lines.
+      await tx.$queryRaw`
+        SELECT p.id FROM "Product" p WHERE p.id IN (SELECT "productId" FROM "OrderItem" WHERE "orderId" = ${o.id})
+        ORDER BY p.id FOR SHARE OF p`;
+
+      // 2. Stock, ascending id. A reservation is released once (ACTIVE -> RELEASED) and only then given back;
+      //    its rows are only ever changed under this order's row lock (here and in the webhook).
+      const holds = (await tx.stockReservation.findMany({ where: { orderId: o.id, status: "ACTIVE" } })).sort(
+        (a, b) => ascending(a.inventoryItemId, b.inventoryItemId) || ascending(a.id, b.id),
+      );
+      const now = new Date();
+      for (const h of holds) {
+        const flipped = await tx.stockReservation.updateMany({ where: { id: h.id, status: "ACTIVE" }, data: { status: "RELEASED", resolvedAt: now } });
+        if (!flipped.count) continue;
+        const back = await tx.$executeRaw`
+          UPDATE "InventoryItem" SET "reserved" = "reserved" - ${h.quantity}, "updatedAt" = now()
+          WHERE id = ${h.inventoryItemId} AND "reserved" >= ${h.quantity}`;
+        if (back !== 1) throw new Error(`Stock reservation ${h.id} is more than the stock row holds`);
+      }
+
+      // 3. Corals, ascending id: back to AVAILABLE only if still held for this order.
+      const lines = await tx.orderItem.findMany({ where: { orderId: o.id, specimenId: { not: null } }, select: { specimenId: true } });
+      for (const specimenId of lines.map((l) => l.specimenId!).sort(ascending)) {
+        const back = await tx.$queryRaw<{ id: string }[]>`
+          UPDATE "Specimen" SET "status" = 'AVAILABLE', "reservedOrderId" = NULL, "reservedUntil" = NULL, "updatedAt" = now()
+          WHERE id = ${specimenId} AND "reservedOrderId" = ${o.id} AND "status" = 'RESERVED'
+          RETURNING id`;
+        if (back.length)
+          await tx.inventoryMovement.create({
+            data: { specimenId, type: "STATUS_CHANGE", quantityDelta: 0, fromStatus: "RESERVED", toStatus: "AVAILABLE", orderId: o.id, reason, userId },
+          });
+      }
+
+      // 4. History; a payment left open ends with the hold.
+      await tx.orderStatusHistory.create({
+        data: { orderId: o.id, field: "ORDER", fromValue: "PENDING_PAYMENT", toValue: to, actorType: actor.type, userId, note: reason },
+      });
+      if (to === "EXPIRED") {
+        if (o.paymentStatus !== "EXPIRED")
+          await tx.orderStatusHistory.create({
+            data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "EXPIRED", actorType: actor.type, userId, note: reason },
+          });
+        await tx.payment.updateMany({ where: { orderId: o.id, status: { in: ["CREATED", "PENDING"] } }, data: { status: "EXPIRED" } });
+      }
+      return { released: true };
+    }, TX),
+  );
+}
+
+// ── The order cookie ──
+
+/** `cf_order` = `<order number>.<token>`: HttpOnly, SameSite=Lax, Secure in production, Path=/, 7 days. */
+export const ORDER_COOKIE = "cf_order";
+export const ORDER_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
+
+export const orderCookieValue = (number: string, token: string) => `${number}.${token}`;
+
+export function parseOrderCookie(value: string | null | undefined): { number: string; token: string } | null {
+  if (!value) return null;
+  const i = value.indexOf(".");
+  const number = value.slice(0, i);
+  const token = value.slice(i + 1);
+  return i > 0 && /^CF-\d{5,9}$/.test(number) && /^[A-Za-z0-9_-]{43}$/.test(token) ? { number, token } : null;
+}
+
+/**
+ * The order a `cf_order` cookie opens, or null. The token is found by its hash (one indexed lookup), must belong
+ * to the order number in the cookie, and works for 7 days from the order.
+ */
+export async function orderFromAccessCookie(value: string | null | undefined): Promise<{ id: string; number: string } | null> {
+  const c = parseOrderCookie(value);
+  if (!c) return null;
+  const o = await prisma.order.findUnique({ where: { accessTokenHash: sha256(c.token) }, select: { id: true, number: true, createdAt: true } });
+  if (!o || o.number !== c.number || o.createdAt.getTime() < Date.now() - ORDER_COOKIE_MAX_AGE * 1000) return null;
+  return { id: o.id, number: o.number };
+}
