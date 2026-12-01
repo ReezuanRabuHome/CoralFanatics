@@ -85,6 +85,24 @@ async function actorFacets(): Promise<{ value: string; label: string }[]> {
   return [...people, ...ACTOR_TYPES.filter((t) => present.has(t)).map((t) => ({ value: t, label: ACTOR_TYPE_LABEL[t] }))];
 }
 
+type Found = Awaited<ReturnType<typeof prisma.auditLog.findMany>>;
+
+/** Rows as the page and the export show them, with who acted in words. */
+async function toRows(found: Found): Promise<AuditRow[]> {
+  const names = await userLabels([...new Set(found.flatMap((r) => (r.actorUserId ? [r.actorUserId] : [])))]);
+  return found.map((r) => ({
+    id: r.id,
+    at: r.createdAt,
+    actorLabel: labelOf(r, names),
+    action: r.action,
+    entityType: r.entityType,
+    entityId: r.entityId,
+    before: r.before,
+    after: r.after,
+    ip: r.ip,
+  }));
+}
+
 export function listAuditLog(actor: Actor, query: AuditQuery, opts: { skip?: number; take?: number } = {}): Promise<Result<AuditList>> {
   return run(async () => {
     await requireCan(actor, "audit.view", NO_AUDIT);
@@ -96,19 +114,8 @@ export function listAuditLog(actor: Actor, query: AuditQuery, opts: { skip?: num
       prisma.auditLog.groupBy({ by: ["entityType"], orderBy: { entityType: "asc" } }),
       actorFacets(),
     ]);
-    const names = await userLabels([...new Set(found.flatMap((r) => (r.actorUserId ? [r.actorUserId] : [])))]);
     return {
-      rows: found.map((r) => ({
-        id: r.id,
-        at: r.createdAt,
-        actorLabel: labelOf(r, names),
-        action: r.action,
-        entityType: r.entityType,
-        entityId: r.entityId,
-        before: r.before,
-        after: r.after,
-        ip: r.ip,
-      })),
+      rows: await toRows(found),
       total,
       facets: { actors, actions: actions.map((a) => a.action), entities: entities.map((e) => e.entityType) },
     };
@@ -147,10 +154,10 @@ export function exportAuditLog(
   return run(async () => {
     await requireCan(actor, "audit.view", NO_AUDIT);
     const limit = opts.limit ?? AUDIT_EXPORT_LIMIT;
-    const listed = await listAuditLog(actor, query, { take: limit + 1 });
-    if (!listed.ok) throw new Error(listed.error);
-    if (listed.rows.length > limit) refuse(auditExportTooBig(limit));
-    const rows: Record<string, SheetValue>[] = listed.rows.map((r) => ({
+    // The list's own filter and order, in one query: no count and no facets.
+    const found = await prisma.auditLog.findMany({ where: where(query), orderBy: orderBy(query.sort), take: limit + 1 });
+    if (found.length > limit) refuse(auditExportTooBig(limit));
+    const rows: Record<string, SheetValue>[] = (await toRows(found)).map((r) => ({
       at: r.at,
       who: r.actorLabel,
       action: r.action,
@@ -161,7 +168,11 @@ export function exportAuditLog(
       ip: r.ip,
     }));
     const now = opts.now ?? new Date();
-    const names = new Map(listed.facets.actors.map((a) => [a.value, a.label]));
+    // Names for the Who filter's values, for the About sheet.
+    const names = new Map<string, string>([
+      ...ACTOR_TYPES.map((t) => [t, ACTOR_TYPE_LABEL[t]] as [string, string]),
+      ...(await userLabels((query.actor ?? []).filter((a) => !(ACTOR_TYPES as readonly string[]).includes(a)))),
+    ]);
     const file = await writeWorkbook({ name: "Audit log", columns: COLUMNS, rows }, [
       ["Exported by", `${actor.name} (${actor.email})`],
       ["Exported at", sgTime(now)],

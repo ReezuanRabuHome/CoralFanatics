@@ -3,10 +3,10 @@ import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { lowStockSummary } from "@/modules/inventory/service";
 import type { FulfilmentMethod, PaymentStatus } from "@/modules/orders/fulfilment";
-import { tabWhere } from "@/modules/orders/read";
+import { placedBefore, tabWhere } from "@/modules/orders/read";
 import { addDays } from "@/modules/reports/range";
-import { salesFigures, sumFigures, type SalesFigures } from "@/modules/reports/sales";
-import { requireCan, run, type Result } from "@/modules/shared/service";
+import { NO_REVENUE, revenueFigures, sumFigures, type SalesFigures } from "@/modules/reports/sales";
+import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 
 /**
@@ -15,13 +15,12 @@ import { sgDay } from "@/modules/shared/table-query";
  *   for more than 10 minutes, low stock (the Phase 3 rule), and published corals and products without photos. Each
  *   count links to the matching filtered list.
  * - Revenue cards (today, 7 days, 30 days, on Singapore days) and the last 14 days for the chart: the Sales report's
- *   own figures (salesFigures), only for those with `dashboard.revenue`. Without it nothing is computed.
+ *   own figures (revenueFigures), only for those with `dashboard.revenue`. Without it nothing is computed.
  * - The rest of the approved layout: orders today, awaiting payment, to fulfil, recent orders, the livestock snapshot.
  */
 
 export const AWAITING_MINUTES = 10;
 const NO_VIEW = "You don't have permission to see the overview.";
-export const NO_REVENUE = "You don't have permission to see revenue.";
 
 export type NeedsAttention = {
   collectionsToday: number;
@@ -41,8 +40,8 @@ const LINKS: NeedsAttention["links"] = {
   collectionsToday: "/admin/orders?tab=collections-today",
   deliveriesToday: "/admin/orders?tab=deliveries-today",
   needsReview: "/admin/orders?tab=review",
-  // The Awaiting payment tab, oldest first: the ones past 10 minutes are at the top.
-  awaitingPayment: "/admin/orders?tab=awaiting-payment&sort=placed&dir=asc",
+  // The Awaiting payment tab, only orders placed over 10 minutes ago, oldest first.
+  awaitingPayment: `/admin/orders?tab=awaiting-payment&waiting=${AWAITING_MINUTES}&sort=placed&dir=asc`,
   lowStock: "/admin/inventory?state=low,out&published=1",
   coralsWithoutPhotos: "/admin/livestock?status=AVAILABLE,RESERVED&photos=missing&view=table",
   productsWithoutPhotos: "/admin/products?status=PUBLISHED&photos=missing",
@@ -55,7 +54,7 @@ export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Re
       prisma.order.count({ where: tabWhere("collections-today", now) }),
       prisma.order.count({ where: tabWhere("deliveries-today", now) }),
       prisma.order.count({ where: tabWhere("review", now) }),
-      prisma.order.count({ where: { ...tabWhere("awaiting-payment", now), createdAt: { lt: new Date(now.getTime() - AWAITING_MINUTES * 60_000) } } }),
+      prisma.order.count({ where: { AND: [tabWhere("awaiting-payment", now), placedBefore(AWAITING_MINUTES, now)] } }),
       // Corals on sale (what the shop lists) with no photo of their own.
       prisma.specimen.count({ where: { status: { in: ["AVAILABLE", "RESERVED"] }, images: { none: {} } } }),
       // Published counted products with no photo: exactly what the Products list's "Photos: Missing" filter shows.
@@ -90,7 +89,8 @@ export function revenueCards(actor: Actor, now: Date = new Date()): Promise<Resu
     const to = sgDay(now);
     const ranges = { today: { from: to, to }, week: { from: addDays(to, -6), to }, month: { from: addDays(to, -29), to } };
     // One run of the Sales report, by day, over the 30 days; the shorter cards add up its last rows.
-    const report = await salesFigures({ ...ranges.month, group: "day" });
+    const report = await revenueFigures(actor, { ...ranges.month, group: "day" });
+    if (!report.ok) return refuse(report.error);
     const rows = report.rows;
     return {
       today: sumFigures(rows.slice(-1)),

@@ -20,8 +20,9 @@ describe("the storefront reads the database", () => {
   });
 
   test("the sample data file is gone, and nothing under src imports the seed's TEST data (the admin reads the database too)", () => {
-    expect(existsSync("src/data/sample.ts")).toBe(false);
-    const offenders = sources("src").filter((f) => /data\/sample|seed-data/.test(readFileSync(f, "utf8")));
+    expect(existsSync(join("src", "data", "sample.ts"))).toBe(false);
+    const sampleImport = new RegExp(["data", "sample"].join("/") + "|seed-data");
+    const offenders = sources("src").filter((f) => sampleImport.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
   });
 });

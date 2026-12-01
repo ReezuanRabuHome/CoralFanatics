@@ -28,6 +28,7 @@ vi.mock("@/env", async (importOriginal) => {
 });
 
 import { store } from "@/config/placeholders";
+import { prisma } from "@/lib/db";
 import SettingsPage from "@/app/admin/(app)/settings/page";
 import AuditPage from "@/app/admin/(app)/settings/audit/page";
 import SystemPage from "@/app/admin/(app)/system/page";
@@ -148,6 +149,30 @@ describe("Notifications", () => {
     for (const who of [staff, dev])
       expect(await updateNotifications(actorOf(who), { recipients: ["x@example.com"] })).toEqual({ ok: false, error: "Only the Owner can change settings." });
     expect(await notificationRecipients()).toEqual(["shop.owner@example.com", "second@example.com"]);
+  });
+});
+
+describe("first saves", () => {
+  test("two first saves at once take turns: the second records the first's values as its before", async () => {
+    const [a, b] = await Promise.all([
+      updateNotifications(actorOf(owner), { recipients: ["a@shop.example"] }),
+      updateNotifications(actorOf(owner), { recipients: ["b@shop.example"] }),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    const rows = await db.auditLog.findMany({ where: { action: "settings.notifications_changed" }, orderBy: { createdAt: "asc" } });
+    expect(rows).toHaveLength(2);
+    const befores = rows.map((r) => (r.before as { recipients: string[] }).recipients);
+    expect(befores.filter((x) => x.length === 0)).toHaveLength(1); // only one save saw the empty setting
+    expect(befores[1]).toEqual((rows[0]!.after as { recipients: string[] }).recipients);
+
+    const [c, d] = await Promise.all([
+      updateStaffPermissions(actorOf(owner), { viewRevenue: true, publish: true, changePrices: false }),
+      updateStaffPermissions(actorOf(owner), { viewRevenue: false, publish: false, changePrices: false }),
+    ]);
+    expect(c.ok && d.ok).toBe(true);
+    const staffRows = await db.auditLog.findMany({ where: { action: "settings.staff_permissions_changed" }, orderBy: { createdAt: "asc" } });
+    expect(staffRows).toHaveLength(2);
+    expect(staffRows[1]!.before).toEqual(staffRows[0]!.after);
   });
 });
 
@@ -296,6 +321,13 @@ describe("Audit log", () => {
       "order.expired",
       "order.paid",
     ]);
+    // The Who filter keeps real user ids: as the database made them (cuid2, read back from the User table), and in the
+    // shape Better Auth's own id generator uses (32 letters and digits, both cases).
+    const realIds = (await db.user.findMany({ select: { id: true } })).map((u) => u.id);
+    expect(realIds.length).toBe(3);
+    for (const id of realIds) expect(parseAuditQuery({ actor: id }).actor, id).toEqual([id]);
+    const betterAuthStyle = "Xk3Pq9ZaB7cD2eF4gH6jK8mN1pQ5rS0t";
+    expect(parseAuditQuery({ actor: `${staff.id},${betterAuthStyle},SYSTEM` }).actor).toEqual([staff.id, betterAuthStyle, "SYSTEM"]);
     // Junk in the address is dropped, not passed on.
     expect(parseAuditQuery({ actor: "'; DROP TABLE", action: "<b>", entity: "a b", sort: "nope" })).toEqual({});
     expect(AUDIT_PAGE_SIZE).toBe(200);
@@ -313,7 +345,13 @@ describe("Audit log", () => {
     // Export: the same rows as the filtered list, in its order, and an audit row of its own.
     const query = parseAuditQuery({ entity: "coral,order", sort: "at", dir: "asc" });
     const listed = await listAuditLog(actorOf(owner), query);
+    // One query for the rows: no count and no facet queries.
+    const count = vi.spyOn(prisma.auditLog, "count");
+    const groupBy = vi.spyOn(prisma.auditLog, "groupBy");
+    const findMany = vi.spyOn(prisma.auditLog, "findMany");
     const exported = await exportAuditLog(actorOf(owner), query, { now: new Date("2026-12-01T05:00:00Z") });
+    expect([count.mock.calls.length, groupBy.mock.calls.length, findMany.mock.calls.length]).toEqual([0, 0, 1]);
+    vi.restoreAllMocks();
     if (!exported.ok || !listed.ok) throw new Error("export failed");
     expect(exported.filename).toBe("coral-fanatics-audit-log-2026-12-01.xlsx");
     const wb = new ExcelJS.Workbook();

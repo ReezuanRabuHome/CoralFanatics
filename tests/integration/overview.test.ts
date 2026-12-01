@@ -9,7 +9,9 @@ vi.mock("@/modules/auth/session", async (real) => ({ ...(await real<object>()), 
 
 import AdminOverview from "@/app/admin/(app)/page";
 import { AWAITING_MINUTES, needsAttention, revenueCards } from "@/modules/overview/service";
-import { salesReport } from "@/modules/reports/sales";
+import { listOrders } from "@/modules/orders/read";
+import { describeOrderFilters, orderQueryToParams, parseOrderQuery } from "@/modules/orders/query";
+import { revenueFigures, salesReport } from "@/modules/reports/sales";
 
 /**
  * The Overview (Phase 6 Task 5, spec Goal 7): Needs attention counts from the database, and revenue cards that use the
@@ -154,11 +156,27 @@ describe("Overview", () => {
     // The links go to the matching filtered lists.
     const r = await needsAttention(actorOf(staff), NOW);
     if (!r.ok) throw new Error(r.error);
+    // Each orders link lists exactly the orders its line counts (awaiting payment: only those past 10 minutes).
+    for (const [key, n] of [
+      ["collectionsToday", r.collectionsToday],
+      ["deliveriesToday", r.deliveriesToday],
+      ["needsReview", r.needsReview],
+      ["awaitingPayment", r.awaitingPayment],
+    ] as const) {
+      const sp = Object.fromEntries(new URL(r.links[key], "http://x").searchParams);
+      const listed = await listOrders(actorOf(staff), parseOrderQuery(sp), { now: NOW });
+      if (!listed.ok) throw new Error(listed.error);
+      expect(listed.orders.length, key).toBe(n);
+    }
+    expect(describeOrderFilters(parseOrderQuery({ waiting: "10" }))).toEqual([{ param: "waiting", text: "Placed over 10 minutes ago" }]);
+    expect(parseOrderQuery({ waiting: "0" }).waiting).toBeUndefined();
+    expect(parseOrderQuery({ waiting: "abc" }).waiting).toBeUndefined();
+    expect(orderQueryToParams(parseOrderQuery({ waiting: "10" })).get("waiting")).toBe("10");
     expect(r.links).toEqual({
       collectionsToday: "/admin/orders?tab=collections-today",
       deliveriesToday: "/admin/orders?tab=deliveries-today",
       needsReview: "/admin/orders?tab=review",
-      awaitingPayment: "/admin/orders?tab=awaiting-payment&sort=placed&dir=asc",
+      awaitingPayment: "/admin/orders?tab=awaiting-payment&waiting=10&sort=placed&dir=asc",
       lowStock: "/admin/inventory?state=low,out&published=1",
       coralsWithoutPhotos: "/admin/livestock?status=AVAILABLE,RESERVED&photos=missing&view=table",
       productsWithoutPhotos: "/admin/products?status=PUBLISHED&photos=missing",
@@ -216,6 +234,9 @@ describe("Overview", () => {
     // Staff without the "view revenue" toggle: refused, and nothing computed.
     const refused = await revenueCards(actorOf(staff), NOW);
     expect(refused).toEqual({ ok: false, error: "You don't have permission to see revenue." });
+    // The Sales figures behind the cards are only reachable through a permission check.
+    expect(await revenueFigures(actorOf(staff), { from: "2026-11-01", to: "2026-12-01", group: "day" })).toEqual(refused);
+    expect(Object.keys(await import("@/modules/reports/sales"))).not.toContain("salesFigures");
 
     const r = await revenueCards(actorOf(owner), NOW);
     if (!r.ok) throw new Error(r.error);

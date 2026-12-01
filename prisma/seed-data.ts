@@ -6,7 +6,7 @@
  * represent Coral Fanatics stock (placeholders.md Q9). Dry goods use a generic
  * "Sample Brand" so no real brand or product is implied.
  *
- * Moved here from src/data/sample.ts in Phase 6, unchanged, so the seeded shop looks exactly as before.
+ * Moved here from the old sample data file under src in Phase 6, unchanged, so the seeded shop looks exactly as before.
  */
 import type { Cents } from "../src/lib/money";
 

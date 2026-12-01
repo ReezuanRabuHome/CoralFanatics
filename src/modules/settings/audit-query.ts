@@ -27,7 +27,12 @@ export type AuditQuery = {
   sort?: Sort<AuditSortKey>;
 };
 
-const isUserId = (v: string) => /^[a-z0-9]{20,40}$/i.test(v); // database ids are cuid2
+/**
+ * A user id: the app creates users with Prisma's cuid2 (24 lower-case letters and digits); Better Auth's own generator,
+ * if it ever made one, uses 32 letters and digits in both cases. Any id-like token is accepted (it only ever reaches a
+ * bound query parameter), so the Who filter never drops a real user.
+ */
+const isUserId = (v: string) => /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const isActor = (v: string) => (ACTOR_TYPES as readonly string[]).includes(v) || isUserId(v);
 const isAction = (v: string) => /^[a-z][a-z0-9_.]{0,59}$/i.test(v);
 const isEntity = (v: string) => /^[a-z][a-z0-9_.-]{0,39}$/i.test(v);

@@ -19,6 +19,7 @@ const NAV: (NavItem & { permission: Permission })[] = [
   { label: "Reports", href: "/admin/reports", icon: "reports", permission: "reports.view" },
   { label: "Users & roles", href: "/admin/users", icon: "users", permission: "users.manage" },
   { label: "Settings", href: "/admin/settings", icon: "settings", permission: "settings.manage" },
+  { label: "Audit log", href: "/admin/settings/audit", icon: "audit", permission: "audit.view" },
   { label: "System", href: "/admin/system", icon: "system", permission: "system.view" },
 ];
 

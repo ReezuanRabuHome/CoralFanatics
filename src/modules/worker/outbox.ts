@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { ORDER_NEW_OWNER_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
-import { ANONYMISED_NAME } from "@/modules/customers/anonymise";
+import { ANONYMISED_NAME, ANONYMISED_VALUE } from "@/modules/customers/anonymise";
 import { isOrderEmailTemplate, renderEmail } from "@/modules/email/templates";
 import { isValidRecipient, type EmailTransport } from "@/modules/email/transport";
 
@@ -84,7 +84,8 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
   for (const row of rows) {
     let payload = row.payload as OrderEmailPayload;
     const order = typeof payload?.number === "string" ? payload.number : "unknown order";
-    if (anonymised.has(order) && row.template === ORDER_NEW_OWNER_TEMPLATE) {
+    // The shop's copy goes on, stripped; a row Anonymise already cut to "anonymised" (or with no real address) is cancelled below.
+    if (anonymised.has(order) && row.template === ORDER_NEW_OWNER_TEMPLATE && row.to !== ANONYMISED_VALUE && isValidRecipient(row.to)) {
       payload = withoutCustomerDetails(payload);
       await prisma.emailOutbox.updateMany({ where: { id: row.id, status: "PENDING" }, data: { payload } });
     } else if (anonymised.has(order)) {

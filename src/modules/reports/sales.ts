@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
-import { run, type Result } from "@/modules/shared/service";
+import { requireCan, run, type Result } from "@/modules/shared/service";
 import { limitOf, num, paidOrdersSql, requireReports, sgDaySql, type ListOpts } from "./common";
 import { fallbackLabel, loadSections, SECTION_KEYS, type SectionKey } from "./sections";
 import { averageCents, bucketLabel, bucketOf, bucketsBetween, type DayRange, type Group } from "./range";
@@ -41,11 +41,21 @@ export const sumFigures = (rows: SalesFigures[]): SalesFigures =>
     rows.reduce((n, r) => n + r.refundsCents, 0),
   );
 
+export const NO_REVENUE = "You don't have permission to see revenue.";
+
 /**
- * The Sales report's numbers with no permission check: the caller has checked one (`reports.view` for Reports,
- * `dashboard.revenue` for the Overview's revenue cards), so both always show the same figures.
+ * The same figures as the Sales report, for the Overview's revenue cards: checked against `dashboard.revenue` (which
+ * follows the Owner's "View revenue" switch for Staff) instead of `reports.view`.
  */
-export async function salesFigures(q: DayRange & { group: Group }, opts: ListOpts = {}): Promise<SalesReport> {
+export function revenueFigures(actor: Actor, q: DayRange & { group: Group }): Promise<Result<SalesReport>> {
+  return run(async () => {
+    await requireCan(actor, "dashboard.revenue", NO_REVENUE);
+    return salesFigures(q);
+  });
+}
+
+/** The Sales report's numbers. Not exported: every caller goes through a wrapper that checks a permission first. */
+async function salesFigures(q: DayRange & { group: Group }, opts: ListOpts = {}): Promise<SalesReport> {
   const limit = limitOf(opts);
   // One row per Singapore day with paid orders; weeks and months are rolled up from days (range.ts).
   const days = await prisma.$queryRaw<{ day: string; orders: number; gross: bigint; refunds: bigint }[]>`

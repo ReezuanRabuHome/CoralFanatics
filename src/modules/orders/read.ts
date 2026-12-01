@@ -53,11 +53,14 @@ export function tabWhere(tab: OrderTab, now: Date): Prisma.OrderWhereInput {
   }
 }
 
+/** Placed more than `minutes` ago (the Overview counts its awaiting-payment line with the same rule). */
+export const placedBefore = (minutes: number, now: Date): Prisma.OrderWhereInput => ({ createdAt: { lt: new Date(now.getTime() - minutes * 60_000) } });
+
 const between = <T>(r: { from?: T; to?: T } | undefined) =>
   r ? { ...(r.from !== undefined ? { gte: r.from } : {}), ...(r.to !== undefined ? { lte: r.to } : {}) } : undefined;
 
 /** The column filters. Email is only searched for those who may see it. */
-function filterWhere(q: OrderQuery, viewFull: boolean): Prisma.OrderWhereInput[] {
+function filterWhere(q: OrderQuery, viewFull: boolean, now: Date): Prisma.OrderWhereInput[] {
   const and: Prisma.OrderWhereInput[] = [];
   const text = q.q?.trim();
   if (text) {
@@ -76,6 +79,7 @@ function filterWhere(q: OrderQuery, viewFull: boolean): Prisma.OrderWhereInput[]
       }),
     });
   if (q.total) and.push({ totalCents: between(q.total) });
+  if (q.waiting) and.push(placedBefore(q.waiting, now));
   return and;
 }
 
@@ -134,7 +138,7 @@ export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date; 
     const may = await allows(actor);
     const viewFull = may("customers.viewFull");
     const now = opts.now ?? new Date();
-    const filters = filterWhere(query, viewFull);
+    const filters = filterWhere(query, viewFull, now);
     const [found, ...counts] = await Promise.all([
       prisma.order.findMany({
         where: { AND: [tabWhere(query.tab, now), ...filters] },

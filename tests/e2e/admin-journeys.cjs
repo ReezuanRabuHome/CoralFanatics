@@ -188,7 +188,8 @@ async function signIn(page, email, { code } = {}) {
   await check("Staff can't open Settings", async () => {
     const nav = staffPage.getByRole("navigation", { name: "Admin" });
     await staffPage.goto(BASE + "/admin");
-    for (const name of ["Settings", "System"]) expect((await nav.getByRole("link", { name, exact: true }).count()) === 0, `${name} link shown to staff`);
+    for (const name of ["Settings", "Audit log", "System"])
+      expect((await nav.getByRole("link", { name, exact: true }).count()) === 0, `${name} link shown to staff`);
     for (const path of ["/admin/reports", "/admin/settings", "/admin/settings/audit", "/admin/system"]) {
       const res = await staffPage.goto(BASE + path);
       expect(res.status() === 404, `${path} returned ${res.status()}`);
@@ -378,7 +379,10 @@ async function signIn(page, email, { code } = {}) {
     await signIn(p, "owner@e2e.test", { code: secrets["owner@e2e.test"] });
     await p.waitForURL(BASE + "/admin");
     await p.goto(BASE + "/admin/settings");
-    await p.getByRole("link", { name: /Audit log/ }).click();
+    await p
+      .locator("main")
+      .getByRole("link", { name: /Audit log/ })
+      .click();
     await p.waitForURL(/\/admin\/settings\/audit$/);
     await p.getByRole("heading", { level: 1, name: "Audit log" }).waitFor();
     await p.goto(BASE + "/admin/settings/audit?action=settings.staff_permissions_changed");
@@ -404,7 +408,14 @@ async function signIn(page, email, { code } = {}) {
     expect(/Healthy: answered in \d+ ms/.test(text), "no database health line");
     expect(text.includes("Not recorded"), "the worker's last run isn't shown as not recorded");
     expect(text.includes("Phase 7"), "backups don't say Phase 7");
-    expect((await p.goto(BASE + "/admin/settings/audit")).status() === 200, "the Developer can't open the audit log");
+    // The Developer reaches the audit log from System (and its menu item), not by typing the address.
+    await p
+      .locator("main")
+      .getByRole("link", { name: /Audit log/ })
+      .tap();
+    await p.waitForURL(/\/admin\/settings\/audit$/);
+    await p.getByRole("heading", { level: 1, name: "Audit log" }).waitFor();
+    expect((await p.locator("main").getByRole("link", { name: "Settings" }).count()) === 0, "the Developer is offered a way back to Settings");
     expect((await p.goto(BASE + "/admin/settings")).status() === 404, "the Developer can open Settings");
     const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow <= 0, `${overflow}px wider than the screen`);

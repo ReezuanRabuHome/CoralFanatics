@@ -15,6 +15,7 @@ import {
   MoreHorizontal,
   Package,
   Receipt,
+  ScrollText,
   Server,
   Settings,
   Tag,
@@ -42,16 +43,20 @@ const ICONS = {
   reports: BarChart3,
   users: UserCog,
   settings: Settings,
+  audit: ScrollText,
   system: Server,
 };
 
-function useIsActive() {
+/** The menu item for this page: the one whose address matches it most closely (Audit log, not Settings, on /admin/settings/audit). */
+function useIsActive(items: NavItem[]) {
   const path = usePathname();
-  return (href: string) => (href === "/admin" ? path === "/admin" : path === href || path.startsWith(href + "/"));
+  const matches = (href: string) => (href === "/admin" ? path === "/admin" : path === href || path.startsWith(href + "/"));
+  const best = items.filter((n) => matches(n.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  return (href: string) => href === best;
 }
 
 export function AdminNav({ items }: { items: NavItem[] }) {
-  const isActive = useIsActive();
+  const isActive = useIsActive(items);
   return (
     <nav className="flex-1 space-y-0.5 overflow-y-auto p-3" aria-label="Admin">
       {items.map((n) => {
@@ -86,7 +91,7 @@ const TAB_COUNT = 3;
 const tabClass = (on: boolean) => cn("flex h-16 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium", on ? "text-fg" : "text-fg-2");
 
 export function MobileTabs({ items }: { items: NavItem[] }) {
-  const isActive = useIsActive();
+  const isActive = useIsActive(items);
   const [open, setOpen] = useState(false);
   // Marks the menu as interactive, so journeys don't tap More before React has taken over.
   const ready = useSyncExternalStore(

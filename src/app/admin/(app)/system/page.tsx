@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { requirePermission } from "@/modules/auth/session";
@@ -149,6 +150,16 @@ export default async function SystemPage() {
           <p className="py-3 text-fg-2">{NOT_REACHABLE}</p>
         )}
       </Section>
+
+      <Card className="mt-6">
+        <Link href="/admin/settings/audit" className="flex min-h-11 items-center gap-4 px-5 py-4 hover:bg-surface-3/50">
+          <div className="flex-1">
+            <p className="font-semibold">Audit log</p>
+            <p className="text-[13px] text-fg-2">Every change made in the admin: who, what and when.</p>
+          </div>
+          <ChevronRight className="size-4 text-fg-3" aria-hidden />
+        </Link>
+      </Card>
     </div>
   );
 }

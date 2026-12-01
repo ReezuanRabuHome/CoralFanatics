@@ -5,13 +5,13 @@ import { prisma } from "@/lib/db";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { withDeadlockRetry } from "@/lib/db-retry";
-import { ORDER_NEW_OWNER_TEMPLATE } from "@/modules/checkout/order-email";
+import { ORDER_NEW_OWNER_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
 import { shopAddresses } from "@/modules/settings/notifications";
 import type { FulfilmentMethod, FulfilmentStatus, OrderStatus, PaymentStatus } from "@/modules/orders/fulfilment";
 import { allows } from "@/modules/orders/common";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { escapeLike } from "@/modules/storefront/search-terms";
-import { ANONYMISED_NOTE } from "@/modules/worker/outbox";
+import { ANONYMISED_NOTE, withoutCustomerDetails } from "@/modules/worker/outbox";
 import { ANONYMISED_VALUE, customerChanges, orderChanges, scrubHitPayPayload } from "./anonymise";
 import type { CustomerQuery } from "./query";
 
@@ -374,6 +374,8 @@ export type AnonymiseCounts = {
   emailsCancelled: number;
   emailsInFlight: number;
   emailsScrubbed: number;
+  /** The shop's own pending emails about their orders: kept going to the shop, with the customer's details taken out. */
+  shopEmailsStripped: number;
   paymentEvents: number;
 };
 
@@ -384,8 +386,10 @@ export type AnonymiseCounts = {
  *   deleted, `anonymisedAt` set;
  * - their orders: contact and delivery details and the customer note cleared, the order link's token hash and the
  *   request hash (made from the email and address) removed. Money, items, statuses, history and staff notes stay;
- * - emails: pending ones are cancelled (one the worker has already claimed stays pending, noted "may have been
- *   sent"), every one is cut down to its order number and its address to "anonymised";
+ * - emails: the shop's own pending emails ("new order", "needs a look") keep going to the shop with the customer's
+ *   details taken out (`withoutCustomerDetails`); every other pending one is cancelled (one the worker has already
+ *   claimed stays pending, noted "may have been sent"), and every other row is cut down to its order number and its
+ *   address to "anonymised";
  * - HitPay events: the buyer's details replaced by "anonymised" (amounts, statuses, ids and `dedupeKey` stay);
  * - one audit row with the counts and none of the old values.
  * Shopping again with the same email later makes a new customer (checkout finds customers by email).
@@ -416,6 +420,15 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
         await tx.order.updateMany({ where: { customerId: c!.id }, data: orderChanges(c!.id) });
 
         const shop = await shopAddresses(tx);
+        // The shop's own pending emails (in flight or not) still go to the shop: only the customer's details come out.
+        // The rest of this block leaves them alone.
+        const shopPending = await tx.$queryRaw<{ id: string; payload: OrderEmailPayload }[]>`
+          SELECT id, payload FROM "EmailOutbox"
+          WHERE status = 'PENDING' AND template = ${ORDER_NEW_OWNER_TEMPLATE} AND payload->>'number' = ANY(${numbers}::text[])
+          ORDER BY id FOR UPDATE`;
+        for (const row of shopPending)
+          await tx.emailOutbox.update({ where: { id: row.id }, data: { payload: withoutCustomerDetails(row.payload) as Prisma.InputJsonValue } });
+        const notShopPending = Prisma.sql`NOT (status = 'PENDING' AND template = ${ORDER_NEW_OWNER_TEMPLATE} AND payload->>'number' = ANY(${numbers}::text[]))`;
         const cut = Prisma.sql`CASE WHEN payload->'number' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('number', payload->'number') END`;
         // Sent, failed (and already cancelled) rows: kept as a record that an email went, with nothing personal in it.
         const emailsScrubbed = await tx.$executeRaw`
@@ -427,11 +440,11 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
         const at = new Date();
         const emailsInFlight = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET "to" = ${ANONYMISED_VALUE}, payload = ${cut}, "lastError" = ${MAYBE_SENT_NOTE}
-          WHERE status = 'PENDING' AND "sendAfter" > ${at} AND ${emailRowsWhere(numbers, c!.email, shop)}`;
+          WHERE status = 'PENDING' AND "sendAfter" > ${at} AND ${emailRowsWhere(numbers, c!.email, shop)} AND ${notShopPending}`;
         // The other pending rows never go out (the worker would skip them anyway; this closes the gap before it looks).
         const emailsCancelled = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET status = 'CANCELLED', "to" = ${ANONYMISED_VALUE}, payload = ${cut}, "lastError" = ${ANONYMISED_NOTE}
-          WHERE status = 'PENDING' AND "sendAfter" <= ${at} AND ${emailRowsWhere(numbers, c!.email, shop)}`;
+          WHERE status = 'PENDING' AND "sendAfter" <= ${at} AND ${emailRowsWhere(numbers, c!.email, shop)} AND ${notShopPending}`;
 
         const eventIds = await paymentEventIds(tx, orderIds, numbers);
         if (eventIds.length) await tx.$queryRaw`SELECT id FROM "PaymentEvent" WHERE id = ANY(${eventIds}::text[]) ORDER BY id FOR UPDATE`;
@@ -448,6 +461,7 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
           emailsCancelled,
           emailsInFlight,
           emailsScrubbed,
+          shopEmailsStripped: shopPending.length,
           paymentEvents: events.length,
         };
         await writeAudit(

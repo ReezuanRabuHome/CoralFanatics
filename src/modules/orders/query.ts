@@ -63,6 +63,8 @@ export type OrderQuery = {
   /** Singapore days the collection or delivery is scheduled for. */
   scheduled?: Range<Date>;
   total?: Range<number>;
+  /** Placed more than this many minutes ago (the Overview's "awaiting payment for over 10 minutes" link). */
+  waiting?: number;
   sort?: Sort<OrderSortKey>;
 };
 
@@ -70,6 +72,13 @@ const isTab = (v: string): v is OrderTab => (ORDER_TABS as readonly string[]).in
 const isPayment = (v: string) => (PAYMENT_STATUSES as readonly string[]).includes(v);
 const isFulfilment = (v: string) => (FULFILMENT_STATUSES as readonly string[]).includes(v);
 const isMethod = (v: string) => (METHODS as readonly string[]).includes(v);
+
+/** Whole minutes, 1 to 1,440 (a day), or nothing. */
+function parseWaiting(v: string | undefined): number | undefined {
+  if (!v || !/^\d{1,4}$/.test(v)) return undefined;
+  const n = Number(v);
+  return n >= 1 && n <= 1440 ? n : undefined;
+}
 
 export function parseOrderQuery(sp: SearchParams): OrderQuery {
   const tab = first(sp.tab);
@@ -82,6 +91,7 @@ export function parseOrderQuery(sp: SearchParams): OrderQuery {
     placed: parseDayRange(first(sp.placed)),
     scheduled: parseDayRange(first(sp.scheduled)),
     total: parseMoneyRange(first(sp.total)),
+    waiting: parseWaiting(first(sp.waiting)),
     sort: parseSort(first(sp.sort), first(sp.dir), ORDER_SORTS),
   };
   for (const k of Object.keys(out) as (keyof OrderQuery)[]) if (out[k] === undefined) delete out[k];
@@ -100,6 +110,7 @@ export function orderQueryToParams(q: Partial<OrderQuery>): URLSearchParams {
   set("placed", formatRange(q.placed, "day"));
   set("scheduled", formatRange(q.scheduled, "day"));
   set("total", formatRange(q.total, "money"));
+  if (q.waiting) p.set("waiting", String(q.waiting));
   if (q.sort) {
     p.set("sort", q.sort.key);
     p.set("dir", q.sort.dir);
@@ -124,6 +135,7 @@ export function describeOrderFilters(q: Partial<OrderQuery>): { param: string; t
   if (q.placed) out.push({ param: "placed", text: `Placed: ${rangeText(q.placed, day)}` });
   if (q.scheduled) out.push({ param: "scheduled", text: `Scheduled: ${rangeText(q.scheduled, day)}` });
   if (q.total) out.push({ param: "total", text: `Total: ${rangeText(q.total, money)}` });
+  if (q.waiting) out.push({ param: "waiting", text: `Placed over ${q.waiting} ${q.waiting === 1 ? "minute" : "minutes"} ago` });
   return out;
 }
 

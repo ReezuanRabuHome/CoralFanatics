@@ -8,7 +8,7 @@ import { FilterPanel } from "@/components/admin/table/FilterPanel";
 import { sortOptions, type TableColumn, type TableState } from "@/components/admin/table/types";
 import { Card } from "@/components/ui/card";
 import type { Prisma } from "@/generated/prisma/client";
-import { requirePermission } from "@/modules/auth/session";
+import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { AUDIT_EXPORT_LIMIT, AUDIT_PAGE_SIZE, auditExportTooBig, listAuditLog, type AuditRow } from "@/modules/settings/audit-log";
 import { auditQueryToParams, DEFAULT_SORT_LABEL, describeAuditFilters, parseAuditQuery, type AuditQuery } from "@/modules/settings/audit-query";
 import { placedAtLong } from "../../orders/format";
@@ -58,6 +58,7 @@ function Changes({ r }: { r: AuditRow }) {
 
 export default async function AuditLogPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const actor = await requirePermission("audit.view");
+  const settingsLink = await isActorAllowed(actor, "settings.manage");
   const sp = await searchParams;
   const query = parseAuditQuery(sp);
   const pageText = typeof sp.page === "string" ? sp.page : "";
@@ -92,9 +93,12 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="mx-auto max-w-[1280px]">
-      <Link href="/admin/settings" className="inline-flex min-h-11 items-center gap-1.5 text-fg-2 hover:text-fg">
-        <ArrowLeft className="size-4" aria-hidden /> Settings
-      </Link>
+      {/* The Developer can open the log but not Settings: the way back is only shown to those who can follow it. */}
+      {settingsLink && (
+        <Link href="/admin/settings" className="inline-flex min-h-11 items-center gap-1.5 text-fg-2 hover:text-fg">
+          <ArrowLeft className="size-4" aria-hidden /> Settings
+        </Link>
+      )}
       <h1 className="font-heading text-[30px] leading-tight font-medium">Audit log</h1>
       <p className="mt-1 text-fg-2">Every change made in the admin, and by the system and HitPay. Rows are never changed or removed.</p>
 

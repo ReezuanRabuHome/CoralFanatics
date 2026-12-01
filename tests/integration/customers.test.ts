@@ -675,6 +675,60 @@ describe("fix round 1", () => {
     expect((await db.auditLog.findFirstOrThrow({ where: { action: "customer.anonymised" } })).after).toMatchObject({ emailsInFlight: 1 });
   });
 
+  test("the shop's own emails are stripped at anonymise and still go to the shop, even one already claimed", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    // The webhook queued the shop's new-order email; give it a deliverable shop address and put it in flight (leased).
+    const [queued] = await db.emailOutbox.findMany({ where: { template: "order-new-owner", payload: { path: ["number"], equals: p.number } } });
+    const lease = new Date(Date.now() + 10 * 60_000);
+    const leased = await db.emailOutbox.update({ where: { id: queued!.id }, data: { to: "orders@shop.example", sendAfter: lease } });
+    // A second shop email that is simply due, and a customer email that is due.
+    const due = await db.emailOutbox.create({ data: { to: "olive@shop.example", template: "order-new-owner", payload: leased.payload as object } });
+    const customerMail = await db.emailOutbox.create({ data: { to: ANA.email, template: "order-cancelled", payload: { number: p.number } } });
+
+    ok(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email }));
+
+    for (const [row, to] of [
+      [leased, "orders@shop.example"],
+      [due, "olive@shop.example"],
+    ] as const) {
+      const after = await db.emailOutbox.findUniqueOrThrow({ where: { id: row.id } });
+      // Kept going to the shop, not cancelled or cut down; only the customer's details are gone.
+      expect(after).toMatchObject({ status: "PENDING", to, lastError: null, template: "order-new-owner" });
+      const text = JSON.stringify(after.payload);
+      for (const personal of [ANA.name, ANA.email, ANA_PHONE]) expect(text, personal).not.toContain(personal);
+      expect(after.payload).toMatchObject({ number: p.number, customer: { name: ANONYMISED_NAME, email: "", phone: null }, totalCents: p.totalCents });
+    }
+    expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: customerMail.id } })).toMatchObject({
+      status: "CANCELLED",
+      to: "anonymised",
+      payload: { number: p.number },
+      lastError: "Customer anonymised; not sent",
+    });
+    expect((await db.auditLog.findFirstOrThrow({ where: { action: "customer.anonymised" } })).after).toMatchObject({ shopEmailsStripped: 2 });
+
+    // The worker sends both shop emails (the leased one once its lease ends), without the customer's details.
+    const sent: { id: string; to: string; text: string; html: string }[] = [];
+    const run = await sendDueEmails(new Date(lease.getTime() + 1000), { send: async (m) => void sent.push(m) });
+    expect(run).toMatchObject({ sent: 2, failed: 0 });
+    expect(sent.map((m) => m.to).sort()).toEqual(["olive@shop.example", "orders@shop.example"]);
+    for (const m of sent) for (const personal of [ANA.name, ANA.email, ANA_PHONE, "8123"]) expect(m.text + m.html, personal).not.toContain(personal);
+    expect((await db.emailOutbox.findUniqueOrThrow({ where: { id: leased.id } })).status).toBe("SENT");
+  });
+
+  test("an old shop email already cut to 'anonymised' is cancelled by the worker, never marked failed", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    ok(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email }));
+    // A row cut by the anonymise of before this change: address "anonymised", payload the number only, maybe sent.
+    const old = await db.emailOutbox.create({
+      data: { to: "anonymised", template: "order-new-owner", payload: { number: p.number }, lastError: "Customer anonymised; may have been sent" },
+    });
+    const run = await sendDueEmails(new Date(Date.now() + 1000), { send: async () => {} });
+    expect(run.failed).toBe(0);
+    expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({ status: "CANCELLED", to: "anonymised" });
+  });
+
   test("anonymise is refused while an order needs review", async () => {
     const p = await paidOrder(ANA, [salt(1)]);
     await finish(p.number);

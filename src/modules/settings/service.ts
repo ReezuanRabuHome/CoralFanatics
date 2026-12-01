@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { env } from "@/env";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { writeAudit } from "@/modules/audit/audit";
 import { DEFAULT_STAFF_TOGGLES, type StaffToggles } from "@/modules/auth/permissions";
@@ -22,6 +23,12 @@ export const NO_SETTINGS = "Only the Owner can change settings.";
 export const STAFF_KEY = "staffPermissions";
 const requireSettings = (actor: Actor) => requireCan(actor, "settings.manage", NO_SETTINGS);
 
+/**
+ * Saves of one setting take turns: a transaction-scoped advisory lock on a fixed key per setting, taken before the
+ * "before" is read. A row lock can't do this for the first save, when the row doesn't exist yet.
+ */
+const lockSetting = (tx: Prisma.TransactionClient, key: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`setting:${key}`}))`;
+
 // ── Staff permissions ──
 
 const togglesSchema = z.object({ viewRevenue: z.boolean(), publish: z.boolean(), changePrices: z.boolean() }, "Choose on or off for each switch.");
@@ -38,8 +45,7 @@ export function updateStaffPermissions(actor: Actor, input: unknown): Promise<Re
     await requireSettings(actor);
     const toggles = parse(togglesSchema, input);
     return prisma.$transaction(async (tx) => {
-      // The row lock keeps two saves from both recording the same "before".
-      await tx.$queryRaw`SELECT key FROM "Setting" WHERE key = ${STAFF_KEY} FOR UPDATE`;
+      await lockSetting(tx, STAFF_KEY);
       const row = await tx.setting.findUnique({ where: { key: STAFF_KEY } });
       const before: StaffToggles = { ...DEFAULT_STAFF_TOGGLES, ...((row?.value as Partial<StaffToggles> | null) ?? {}) };
       const same = (Object.keys(toggles) as (keyof StaffToggles)[]).every((k) => before[k] === toggles[k]);
@@ -93,7 +99,7 @@ export function updateNotifications(actor: Actor, input: unknown): Promise<Resul
     await requireSettings(actor);
     const recipients = checkRecipients(parse(recipientsSchema, input).recipients);
     return prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT key FROM "Setting" WHERE key = ${NOTIFICATIONS_KEY} FOR UPDATE`;
+      await lockSetting(tx, NOTIFICATIONS_KEY);
       const before = await savedRecipients(tx);
       if (JSON.stringify(before) === JSON.stringify(recipients)) return { recipients };
       await tx.setting.upsert({
