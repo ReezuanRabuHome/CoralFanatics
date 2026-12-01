@@ -17,12 +17,20 @@ const FAKE = vi.hoisted(() => {
   return { port, apiKey: process.env.HITPAY_API_KEY, salt: process.env.HITPAY_WEBHOOK_SALT };
 });
 
+// The server actions run outside Next here: the signed-in actor is given by the test, and revalidation is a no-op.
+const ACTION = vi.hoisted(() => ({ actor: null as unknown }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("@/modules/auth/session", async (real) => ({ ...(await real<object>()), requireActor: async () => ACTION.actor }));
+
 import { GET as exportRoute } from "@/app/api/customers/[id]/export/route";
+import { store } from "@/config/placeholders";
+import { anonymiseCustomerAction } from "@/modules/customers/actions";
+import { ANONYMISED_NAME, anonymisedEmail, scrubHitPayPayload } from "@/modules/customers/anonymise";
 import { checkoutDates } from "@/modules/checkout/rules";
-import { orderFromAccessCookie, placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
-import { handleHitPayWebhook } from "@/modules/payments/webhook";
+import { orderFromAccessCookie, placeOrder, releaseOrder, type PlaceOrderInput } from "@/modules/checkout/service";
+import { handleHitPayWebhook, processPaymentEvent } from "@/modules/payments/webhook";
 import { addOrderNote, advanceOrder, cancelOrder, recordRefund } from "@/modules/orders/service";
-import { anonymiseCustomer, getCustomer, listCustomers, OPEN_ORDERS_REFUSAL } from "@/modules/customers/service";
+import { anonymiseCustomer, getCustomer, listCustomers, OPEN_ORDERS_REFUSAL, updateCustomerNotes } from "@/modules/customers/service";
 import { exportCustomerData, exportCustomers } from "@/modules/customers/export";
 import type { CustomerQuery } from "@/modules/customers/query";
 import { sendDueEmails } from "@/modules/worker/outbox";
@@ -129,33 +137,41 @@ async function place(
 }
 type Placed = Awaited<ReturnType<typeof place>>;
 
-/** HitPay's signed "completed" event, with the buyer's name, email and phone as HitPay sends them. */
-async function pay(p: Placed, who: Who) {
-  const body = {
+/** HitPay's body for an event, with the buyer's name, email and phone as HitPay sends them ("completed" carries the payment). */
+function hitPayBody(p: Placed, who: Who, status = "completed") {
+  return {
     id: p.requestId,
     name: who.name,
     email: who.email,
     phone: who.phone,
     amount: p.amount,
     currency: "SGD",
-    status: "completed",
+    status,
     reference_number: p.number,
-    payments: [
-      {
-        id: `pay_${randomUUID().slice(0, 8)}`,
-        status: "succeeded",
-        buyer_name: who.name,
-        buyer_email: who.email,
-        buyer_phone: who.phone,
-        amount: p.amount,
-        currency: "SGD",
-        payment_type: "paynow_online",
-        fees: "0.65",
-      },
-    ],
+    ...(status === "completed"
+      ? {
+          payments: [
+            {
+              id: `pay_${randomUUID().slice(0, 8)}`,
+              status: "succeeded",
+              buyer_name: who.name,
+              buyer_email: who.email,
+              buyer_phone: who.phone,
+              amount: p.amount,
+              currency: "SGD",
+              payment_type: "paynow_online",
+              fees: "0.65",
+            },
+          ],
+        }
+      : {}),
   };
-  const raw = Buffer.from(JSON.stringify(body), "utf8");
-  const headers = new Headers({ "hitpay-signature": createHmac("sha256", FAKE.salt).update(raw).digest("hex"), "hitpay-event-type": "completed" });
+}
+
+/** HitPay's signed event (completed by default), delivered to the real webhook. */
+async function pay(p: Placed, who: Who, status = "completed") {
+  const raw = Buffer.from(JSON.stringify(hitPayBody(p, who, status)), "utf8");
+  const headers = new Headers({ "hitpay-signature": createHmac("sha256", FAKE.salt).update(raw).digest("hex"), "hitpay-event-type": status });
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   expect((await handleHitPayWebhook(raw, headers)).status).toBe(200);
@@ -528,5 +544,226 @@ describe("the PDPA tools", () => {
     expect(await db.paymentEvent.findMany({ where: { payment: { order: { number: b.number } } } })).toEqual(bensBefore);
     const audit = await db.auditLog.findFirstOrThrow({ where: { action: "customer.anonymised" } });
     expect(audit.after).toMatchObject({ paymentEvents: before.length });
+  });
+});
+
+describe("fix round 1", () => {
+  test("a HitPay event for an anonymised customer's order is stored scrubbed", async () => {
+    // Ana's only order ran out unpaid; then she is anonymised.
+    const p = await place(ANA, [salt(1)]);
+    await releaseOrder(p.number, "Hold expired", { type: "SYSTEM" });
+    ok(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email }));
+
+    // HitPay then reports the request expired, and later a payment that came in after all.
+    await pay(p, ANA, "expired");
+    await pay(p, ANA, "completed");
+    const events = await db.paymentEvent.findMany({ where: { dedupeKey: { startsWith: `${p.requestId}:` } }, orderBy: { receivedAt: "asc" } });
+    expect(events.map((e) => e.eventType)).toEqual(["expired", "completed"]);
+    for (const e of events) {
+      const body = e.payload as Record<string, unknown> & { payments?: Record<string, unknown>[] };
+      expect(body).toMatchObject({
+        id: p.requestId,
+        name: "anonymised",
+        email: "anonymised",
+        phone: "anonymised",
+        amount: p.amount,
+        reference_number: p.number,
+      });
+      for (const pay of body.payments ?? [])
+        expect(pay).toMatchObject({ buyer_name: "anonymised", buyer_email: "anonymised", amount: p.amount, status: "succeeded" });
+      expect(JSON.stringify(body)).not.toContain(ANA.email);
+      expect(e.processedAt).not.toBeNull();
+    }
+    // The late payment is still handled: paid, flagged for the Owner.
+    const o = await db.order.findUniqueOrThrow({ where: { number: p.number }, include: { payments: true } });
+    expect(o).toMatchObject({ paymentStatus: "PAID", needsReview: true, contactName: ANONYMISED_NAME });
+    expect(o.reviewReason).toMatch(/Paid after the hold expired/);
+
+    // A scrubbed stored copy can still be processed on its own (as a retry without the original bytes would be).
+    const repeat = scrubHitPayPayload(hitPayBody(p, ANA, "completed")) as { payments: { id: string }[] };
+    const stored = await db.paymentEvent.create({
+      data: { dedupeKey: `${p.requestId}:completed:${repeat.payments[0]!.id}`, eventType: "completed", signatureValid: true, payload: repeat },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    expect(await processPaymentEvent(stored.id)).toMatchObject({ processed: true });
+    warn.mockRestore();
+    info.mockRestore();
+  });
+
+  test("a checkout racing an anonymise gets a fresh customer record", async () => {
+    const first = await place(ANA, [salt(1)]);
+    ok(await cancelOrder(owner(), { number: first.number, reason: "Customer asked" }));
+    const id = first.customerId;
+    // Anonymise holds the customer row (as anonymiseCustomer does) while a checkout with the same email starts.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let holding!: () => void;
+    const held = new Promise<void>((r) => (holding = r));
+    const anonymise = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${id} FOR UPDATE`;
+        await tx.customer.update({ where: { id }, data: { name: ANONYMISED_NAME, email: anonymisedEmail(id), phone: null, anonymisedAt: new Date() } });
+        holding();
+        await gate;
+      },
+      { timeout: 20_000 },
+    );
+    await held;
+    const placing = place(ANA, [salt(1)]);
+    await new Promise((r) => setTimeout(r, 750));
+    release();
+    await anonymise;
+    const again = await placing;
+    expect(again.customerId).not.toBe(id);
+    expect(await db.customer.findUniqueOrThrow({ where: { id: again.customerId } })).toMatchObject({ email: ANA.email, anonymisedAt: null });
+    expect(await db.order.count({ where: { customerId: id } })).toBe(1);
+  });
+
+  test("a customer with the shop's own email only matches their own email rows", async () => {
+    const b = await paidOrder(BEN, [salt(1)]);
+    const shopRows = await db.emailOutbox.findMany({ where: { to: store.email } });
+    expect(shopRows.length).toBeGreaterThan(0);
+    // Someone's record uses the shop's notification address (an Owner's test order, say).
+    const shop = await db.customer.create({ data: { email: store.email.toLowerCase(), name: "Shop Test" } });
+    await db.order.create({
+      data: {
+        number: "CF-30001",
+        customerId: shop.id,
+        contactEmail: shop.email,
+        contactName: "Shop Test",
+        fulfilmentMethod: "COLLECTION",
+        subtotalCents: 100,
+        totalCents: 100,
+        status: "CANCELLED",
+        paymentStatus: "EXPIRED",
+      },
+    });
+    const own = await db.emailOutbox.create({
+      data: { to: store.email, template: "order-cancelled", payload: { number: "CF-30001", customer: { name: "Shop Test" } } },
+    });
+
+    const data = JSON.parse(ok(await exportCustomerData(owner(), shop.id)).json);
+    expect(data.emails.map((e: { id: string }) => e.id)).toEqual([own.id]);
+    const text = JSON.stringify(data);
+    for (const other of [b.number, "Ben Goh", BEN.email]) expect(text).not.toContain(other);
+
+    ok(await anonymiseCustomer(owner(), { id: shop.id, email: store.email }));
+    expect(await db.emailOutbox.findMany({ where: { id: { in: shopRows.map((r) => r.id) } } })).toEqual(shopRows);
+    expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: own.id } })).toMatchObject({ to: "anonymised", payload: { number: "CF-30001" } });
+  });
+
+  test("an email the worker had already claimed is marked as maybe sent", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    // The worker has claimed this one (its lease pushed sendAfter ten minutes ahead) and may be sending it now.
+    const leased = await db.emailOutbox.create({
+      data: { to: ANA.email, template: "order-cancelled", payload: { number: p.number }, sendAfter: new Date(Date.now() + 10 * 60_000) },
+    });
+    const due = await db.emailOutbox.create({ data: { to: ANA.email, template: "order-cancelled", payload: { number: p.number } } });
+    ok(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email }));
+    expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: leased.id } })).toMatchObject({
+      status: "PENDING",
+      to: "anonymised",
+      payload: { number: p.number },
+      lastError: "Customer anonymised; may have been sent",
+    });
+    expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: due.id } })).toMatchObject({
+      status: "CANCELLED",
+      lastError: "Customer anonymised; not sent",
+    });
+    expect((await db.auditLog.findFirstOrThrow({ where: { action: "customer.anonymised" } })).after).toMatchObject({ emailsInFlight: 1 });
+  });
+
+  test("anonymise is refused while an order needs review", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    await db.order.update({ where: { number: p.number }, data: { needsReview: true, reviewReason: "Paid twice; one payment needs a refund" } });
+    expect(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email })).toEqual({ ok: false, error: OPEN_ORDERS_REFUSAL });
+  });
+
+  test("events found only by request id or order number are scrubbed too", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    const b = await paidOrder(BEN, [salt(1)]);
+    const byId = await db.paymentEvent.create({
+      data: {
+        dedupeKey: `${p.requestId}:failed:-`,
+        eventType: "failed",
+        signatureValid: true,
+        payload: { id: p.requestId, status: "failed", name: "Ana Lim", amount: p.amount },
+      },
+    });
+    const byRef = await db.paymentEvent.create({
+      data: {
+        dedupeKey: "req_unknown:completed:-",
+        eventType: "completed",
+        signatureValid: true,
+        payload: { id: "req_unknown", reference_number: p.number, email: ANA.email, amount: p.amount },
+      },
+    });
+    const bens = await db.paymentEvent.create({
+      data: {
+        dedupeKey: "req_ben:failed:-",
+        eventType: "failed",
+        signatureValid: true,
+        payload: { id: "req_ben", reference_number: b.number, email: BEN.email },
+      },
+    });
+    ok(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email }));
+    expect((await db.paymentEvent.findUniqueOrThrow({ where: { id: byId.id } })).payload).toEqual({
+      id: p.requestId,
+      status: "failed",
+      name: "anonymised",
+      amount: p.amount,
+    });
+    expect((await db.paymentEvent.findUniqueOrThrow({ where: { id: byRef.id } })).payload).toEqual({
+      id: "req_unknown",
+      reference_number: p.number,
+      email: "anonymised",
+      amount: p.amount,
+    });
+    expect((await db.paymentEvent.findUniqueOrThrow({ where: { id: bens.id } })).payload).toEqual(bens.payload);
+  });
+
+  test("notes can't be edited once a customer is anonymised", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    ok(await updateCustomerNotes(owner(), { id: p.customerId, notes: "Regular" }));
+    ok(await anonymiseCustomer(owner(), { id: p.customerId, email: ANA.email }));
+    expect(await updateCustomerNotes(owner(), { id: p.customerId, notes: "Back again" })).toEqual({ ok: false, error: "This customer is already anonymised." });
+    expect(await db.customer.findUniqueOrThrow({ where: { id: p.customerId } })).toMatchObject({ notes: null });
+  });
+
+  test("the anonymise action returns only ok", async () => {
+    const p = await paidOrder(ANA, [salt(1)]);
+    await finish(p.number);
+    ACTION.actor = staff();
+    expect(await anonymiseCustomerAction({ id: p.customerId, email: ANA.email })).toEqual({ ok: false, error: "Only the Owner can use the PDPA tools." });
+    ACTION.actor = owner();
+    expect(await anonymiseCustomerAction({ id: p.customerId, email: ANA.email })).toEqual({ ok: true });
+  });
+
+  test("total spent needs dashboard.revenue", async () => {
+    await paidOrder(ANA, [salt(2)]);
+    await paidOrder(BEN, [salt(1)]);
+    const staffRows = ok(await listCustomers(staff(), {})).customers;
+    expect(staffRows.map((c) => c.spentCents)).toEqual([null, null]);
+    expect(staffRows.map((c) => c.orders).sort()).toEqual([1, 1]);
+    // Sorting or filtering by it is ignored for them (it would reveal the order).
+    const bySpent = ok(await listCustomers(staff(), { sort: { key: "spent", dir: "desc" }, spent: { from: 5_000 } })).customers;
+    expect(bySpent.map((c) => c.id)).toEqual(staffRows.map((c) => c.id));
+    const detail = ok(await getCustomer(staff(), staffRows[0]!.id)).customer;
+    expect(detail.spentCents).toBeNull();
+    expect(detail.orders).toHaveLength(1);
+    expect(ok(await listCustomers(owner(), { sort: { key: "spent", dir: "desc" } })).customers.map((c) => c.spentCents)).toEqual([9_000, 4_500]);
+
+    // The Owner lets Staff see revenue: they see it here too.
+    await db.setting.upsert({
+      where: { key: "staffPermissions" },
+      update: { value: { viewRevenue: true } },
+      create: { key: "staffPermissions", value: { viewRevenue: true } },
+    });
+    expect(ok(await listCustomers(staff(), { sort: { key: "spent", dir: "desc" } })).customers.map((c) => c.spentCents)).toEqual([9_000, 4_500]);
   });
 });

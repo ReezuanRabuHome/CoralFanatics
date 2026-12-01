@@ -1,10 +1,12 @@
 import "server-only";
 import { z } from "zod";
+import { store } from "@/config/placeholders";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
-import { withDeadlockRetry } from "@/modules/checkout/service";
+import { withDeadlockRetry } from "@/lib/db-retry";
+import { ORDER_NEW_OWNER_TEMPLATE } from "@/modules/checkout/order-email";
 import type { FulfilmentMethod, FulfilmentStatus, OrderStatus, PaymentStatus } from "@/modules/orders/fulfilment";
 import { allows } from "@/modules/orders/common";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
@@ -23,6 +25,8 @@ import type { CustomerQuery } from "./query";
  * - Totals (spec Decision 6): only orders whose payment status is PAID, PARTIALLY_REFUNDED or REFUNDED count. Total
  *   spent is what their Payment rows took (COMPLETED or REFUNDED) less what was refunded: the same "paid" figure as
  *   the orders service's refund rules. The last order is the newest order of any status.
+ * - Total spent is revenue: it needs `dashboard.revenue` (Staff only when the Owner turns on their "view revenue"
+ *   toggle). Without it the figure isn't sent, and the list can't be sorted or filtered by it.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -34,6 +38,8 @@ export const NO_NOTES = "Only the Owner and the Developer can edit customer note
 export const OPEN_ORDERS_REFUSAL = "Wait until open orders are finished or cancelled.";
 export const TYPE_EMAIL = "Type the customer's email exactly as it is shown.";
 export const ALREADY_ANONYMISED = "This customer is already anonymised.";
+/** On an email the worker had already claimed when the customer was anonymised: it may be on its way. */
+export const MAYBE_SENT_NOTE = "Customer anonymised; may have been sent";
 
 /** The payment statuses whose orders count towards a customer's orders and total spent. */
 const COUNTED = Prisma.sql`'PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'`;
@@ -64,8 +70,8 @@ export type CustomerRow = {
   phone: string | null;
   /** Paid orders (PAID, PARTIALLY_REFUNDED, REFUNDED). */
   orders: number;
-  /** Paid less refunded, in cents. */
-  spentCents: number;
+  /** Paid less refunded, in cents. Null for those who may not see revenue. */
+  spentCents: number | null;
   /** The newest order, of any status. */
   lastOrderAt: Date | null;
   /** Null for those who may not see it. */
@@ -119,7 +125,7 @@ function selectCustomers(where: Prisma.Sql[], order: Prisma.Sql, page: { skip?: 
 const ilike = (column: Prisma.Sql, text: string) => Prisma.sql`${column} ILIKE ${`%${escapeLike(text)}%`} ESCAPE '\\'`;
 
 /** The column filters. Email and consent are only filtered on for those who may see them. */
-function filterSql(q: CustomerQuery, viewFull: boolean): Prisma.Sql[] {
+function filterSql(q: CustomerQuery, viewFull: boolean, revenue: boolean): Prisma.Sql[] {
   const and: Prisma.Sql[] = [];
   const text = q.q?.trim();
   if (text) {
@@ -136,14 +142,14 @@ function filterSql(q: CustomerQuery, viewFull: boolean): Prisma.Sql[] {
     if (r?.to !== undefined) and.push(Prisma.sql`${column} <= ${r.to}`);
   };
   range(Prisma.sql`orders`, q.orders);
-  range(Prisma.sql`spent`, q.spent);
+  if (revenue) range(Prisma.sql`spent`, q.spent);
   range(Prisma.sql`"lastOrderAt"`, q.last);
   return and;
 }
 
-function orderSql(q: CustomerQuery): Prisma.Sql {
+function orderSql(q: CustomerQuery, revenue: boolean): Prisma.Sql {
   const then = Prisma.sql`lower(name) ASC, id ASC`;
-  if (!q.sort) return Prisma.sql`"lastOrderAt" DESC NULLS LAST, ${then}`;
+  if (!q.sort || (q.sort.key === "spent" && !revenue)) return Prisma.sql`"lastOrderAt" DESC NULLS LAST, ${then}`;
   const dir = Prisma.raw(q.sort.dir === "desc" ? "DESC" : "ASC");
   switch (q.sort.key) {
     case "name":
@@ -157,13 +163,13 @@ function orderSql(q: CustomerQuery): Prisma.Sql {
   }
 }
 
-const toRow = (r: StatsRow, viewFull: boolean): CustomerRow => ({
+const toRow = (r: StatsRow, viewFull: boolean, revenue: boolean): CustomerRow => ({
   id: r.id,
   name: r.name,
   email: viewFull ? r.email : null,
   phone: r.phone,
   orders: r.orders,
-  spentCents: Number(r.spent),
+  spentCents: revenue ? Number(r.spent) : null,
   lastOrderAt: r.lastOrderAt,
   marketingConsent: viewFull ? r.consent : null,
   anonymised: !!r.anonymisedAt,
@@ -173,12 +179,16 @@ const toRow = (r: StatsRow, viewFull: boolean): CustomerRow => ({
 export function listCustomers(actor: Actor, query: CustomerQuery, opts: { skip?: number; take?: number } = {}): Promise<Result<CustomerList>> {
   return run(async () => {
     await requireCan(actor, "customers.view", NO_VIEW);
-    const viewFull = (await allows(actor))("customers.viewFull");
-    const rows = await selectCustomers(filterSql(query, viewFull), orderSql(query), opts);
+    const may = await allows(actor);
+    const viewFull = may("customers.viewFull");
+    const revenue = may("dashboard.revenue");
+    const where = filterSql(query, viewFull, revenue);
+    const order = orderSql(query, revenue);
+    const rows = await selectCustomers(where, order, opts);
     let total = rows[0]?.total ?? 0;
     // A page past the end has no rows to carry the count.
-    if (!rows.length && opts.skip) total = (await selectCustomers(filterSql(query, viewFull), orderSql(query), { take: 1 }))[0]?.total ?? 0;
-    return { customers: rows.map((r) => toRow(r, viewFull)), total };
+    if (!rows.length && opts.skip) total = (await selectCustomers(where, order, { take: 1 }))[0]?.total ?? 0;
+    return { customers: rows.map((r) => toRow(r, viewFull, revenue)), total };
   });
 }
 
@@ -270,7 +280,7 @@ export function getCustomer(actor: Actor, id: string) {
         createdAt: c.createdAt,
         addresses,
         orderCount: stats?.orders ?? 0,
-        spentCents: Number(stats?.spent ?? 0),
+        spentCents: may("dashboard.revenue") ? Number(stats?.spent ?? 0) : null,
         lastOrderAt: stats?.lastOrderAt ?? null,
         openOrders,
         orders: c.orders.map((o) => ({
@@ -325,9 +335,14 @@ export function updateCustomerNotes(actor: Actor, input: unknown): Promise<Resul
 
 // ── What is held about a customer (the PDPA export and Anonymise both read these) ──
 
-/** Their orders' email rows (by order number in the payload) and any row sent to their address. */
+/**
+ * Their orders' email rows (by order number in the payload), and customer emails sent to their address. The shop's
+ * own notifications are found by order number only: matched by address, a record that uses the shop's notification
+ * address would take in every other customer's order emails.
+ */
 export const emailRowsWhere = (numbers: string[], email: string) =>
-  Prisma.sql`(payload->>'number' = ANY(${numbers}::text[]) OR lower("to") = ${email.toLowerCase()})`;
+  Prisma.sql`(payload->>'number' = ANY(${numbers}::text[])
+    OR (lower("to") = ${email.toLowerCase()} AND template <> ${ORDER_NEW_OWNER_TEMPLATE} AND lower("to") <> ${store.email.toLowerCase()}))`;
 
 /**
  * Ids of the HitPay events for their orders: linked to one of their payments, or naming one of their payment
@@ -352,7 +367,14 @@ const anonymiseSchema = z.object({
   email: z.string({ error: TYPE_EMAIL }).max(320, TYPE_EMAIL),
 });
 
-export type AnonymiseCounts = { orders: number; addresses: number; emailsCancelled: number; emailsScrubbed: number; paymentEvents: number };
+export type AnonymiseCounts = {
+  orders: number;
+  addresses: number;
+  emailsCancelled: number;
+  emailsInFlight: number;
+  emailsScrubbed: number;
+  paymentEvents: number;
+};
 
 /**
  * Anonymise (spec Decision 7), Owner only, after typing the customer's current email. Refused while they have an
@@ -361,7 +383,8 @@ export type AnonymiseCounts = { orders: number; addresses: number; emailsCancell
  *   deleted, `anonymisedAt` set;
  * - their orders: contact and delivery details and the customer note cleared, the order link's token hash and the
  *   request hash (made from the email and address) removed. Money, items, statuses, history and staff notes stay;
- * - emails: pending ones are cancelled, every one is cut down to its order number and its address to "anonymised";
+ * - emails: pending ones are cancelled (one the worker has already claimed stays pending, noted "may have been
+ *   sent"), every one is cut down to its order number and its address to "anonymised";
  * - HitPay events: the buyer's details replaced by "anonymised" (amounts, statuses, ids and `dedupeKey` stay);
  * - one audit row with the counts and none of the old values.
  * Shopping again with the same email later makes a new customer (checkout finds customers by email).
@@ -372,7 +395,10 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
     const d = parse(anonymiseSchema, input);
     return withDeadlockRetry(() =>
       prisma.$transaction(async (tx) => {
-        // Customer first, then their orders: the same order checkout takes them in (upsert, then insert).
+        // Customer first, then their orders: the same order checkout takes them in (upsert, then insert). Their
+        // PaymentEvent rows come last, after the orders. The webhook takes the opposite order (event, then order), so an
+        // event for one of these orders arriving now can deadlock with this: PostgreSQL aborts one side,
+        // withDeadlockRetry runs it again (here and in the webhook) and, failing that, HitPay retries the 500.
         const [c] = await tx.$queryRaw<{ id: string; email: string; anonymisedAt: Date | null }[]>`
           SELECT id, email, "anonymisedAt" FROM "Customer" WHERE id = ${d.id} FOR UPDATE`;
         if (!c) refuse(NOT_FOUND);
@@ -393,10 +419,17 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
         const emailsScrubbed = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET "to" = ${ANONYMISED_VALUE}, payload = ${cut}
           WHERE status <> 'PENDING' AND ${emailRowsWhere(numbers, c!.email)}`;
-        // Pending rows never go out (the worker would skip them anyway; this closes the gap before it looks).
+        // A pending row the worker has claimed (its lease put sendAfter ahead) may be being sent from the worker's own
+        // copy right now: it stays pending, so the worker's "sent" lands if it goes, and the worker cancels it itself
+        // when it comes due again (its customer is anonymised). The record never says "not sent" for one that went.
+        const at = new Date();
+        const emailsInFlight = await tx.$executeRaw`
+          UPDATE "EmailOutbox" SET "to" = ${ANONYMISED_VALUE}, payload = ${cut}, "lastError" = ${MAYBE_SENT_NOTE}
+          WHERE status = 'PENDING' AND "sendAfter" > ${at} AND ${emailRowsWhere(numbers, c!.email)}`;
+        // The other pending rows never go out (the worker would skip them anyway; this closes the gap before it looks).
         const emailsCancelled = await tx.$executeRaw`
           UPDATE "EmailOutbox" SET status = 'CANCELLED', "to" = ${ANONYMISED_VALUE}, payload = ${cut}, "lastError" = ${ANONYMISED_NOTE}
-          WHERE status = 'PENDING' AND ${emailRowsWhere(numbers, c!.email)}`;
+          WHERE status = 'PENDING' AND "sendAfter" <= ${at} AND ${emailRowsWhere(numbers, c!.email)}`;
 
         const eventIds = await paymentEventIds(tx, orderIds, numbers);
         if (eventIds.length) await tx.$queryRaw`SELECT id FROM "PaymentEvent" WHERE id = ANY(${eventIds}::text[]) ORDER BY id FOR UPDATE`;
@@ -407,7 +440,14 @@ export function anonymiseCustomer(actor: Actor, input: unknown): Promise<Result<
             await tx.paymentEvent.update({ where: { id: e.id }, data: { payload: payload as Prisma.InputJsonValue } });
         }
 
-        const counts: AnonymiseCounts = { orders: orders.length, addresses: addresses.count, emailsCancelled, emailsScrubbed, paymentEvents: events.length };
+        const counts: AnonymiseCounts = {
+          orders: orders.length,
+          addresses: addresses.count,
+          emailsCancelled,
+          emailsInFlight,
+          emailsScrubbed,
+          paymentEvents: events.length,
+        };
         await writeAudit(
           { actorUserId: actor.id, actorType: "USER", action: "customer.anonymised", entityType: "customer", entityId: c!.id, after: counts },
           tx,

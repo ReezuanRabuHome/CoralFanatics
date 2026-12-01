@@ -25,14 +25,14 @@ import { placedAt } from "../orders/format";
 
 export const metadata: Metadata = { title: "Customers" };
 
-/** The columns this viewer may see: email and marketing consent need customers.viewFull. */
-function columnsFor(viewFull: boolean): TableColumn[] {
+/** The columns this viewer may see: email and marketing consent need customers.viewFull, total spent dashboard.revenue. */
+function columnsFor(viewFull: boolean, revenue: boolean): TableColumn[] {
   return [
     { key: "name", label: "Name", sort: "name" },
     ...(viewFull ? [{ key: "email", label: "Email" }] : []),
     { key: "phone", label: "Phone" },
     { key: "orders", label: "Orders", sort: "orders", filter: { kind: "range", param: "orders", unit: "int" } },
-    { key: "spent", label: "Total spent", sort: "spent", filter: { kind: "range", param: "spent", unit: "money" } },
+    ...(revenue ? [{ key: "spent", label: "Total spent", sort: "spent", filter: { kind: "range", param: "spent", unit: "money" } } satisfies TableColumn] : []),
     { key: "last", label: "Last order", sort: "last", filter: { kind: "range", param: "last", unit: "day" } },
     ...(viewFull
       ? [
@@ -69,11 +69,19 @@ function NameLink({ c, className }: { c: CustomerRow; className?: string }) {
 
 export default async function CustomersList({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const actor = await requirePermission("customers.view");
-  const [viewFull, mayExport] = await Promise.all([isActorAllowed(actor, "customers.viewFull"), isActorAllowed(actor, "customers.export")]);
+  const [viewFull, mayExport, revenue] = await Promise.all([
+    isActorAllowed(actor, "customers.viewFull"),
+    isActorAllowed(actor, "customers.export"),
+    isActorAllowed(actor, "dashboard.revenue"),
+  ]);
   const sp = await searchParams;
   const query = parseCustomerQuery(sp);
   // Staff can't filter on what they can't see (the service ignores it too).
   if (!viewFull) delete query.consent;
+  if (!revenue) {
+    delete query.spent;
+    if (query.sort?.key === "spent") delete query.sort;
+  }
   const pageText = typeof sp.page === "string" ? sp.page : "";
   const page = /^\d{1,6}$/.test(pageText) && Number(pageText) > 0 ? Number(pageText) : 1;
   const r = await listCustomers(actor, query, { skip: (page - 1) * CUSTOMERS_PAGE_SIZE, take: CUSTOMERS_PAGE_SIZE });
@@ -82,7 +90,7 @@ export default async function CustomersList({ searchParams }: { searchParams: Pr
   const from = r.total === 0 ? 0 : (page - 1) * CUSTOMERS_PAGE_SIZE + 1;
   const to = Math.min(r.total, page * CUSTOMERS_PAGE_SIZE);
 
-  const columns = columnsFor(viewFull);
+  const columns = columnsFor(viewFull, revenue);
   const state: TableState = { values: Object.fromEntries(customerQueryToParams(query)), sort: query.sort };
   const chips = describeCustomerFilters(query).map((c) => ({ ...c, label: c.text.split(":")[0]! }));
   const hidden = [...customerQueryToParams({ ...query, q: undefined })];
@@ -91,7 +99,7 @@ export default async function CustomersList({ searchParams }: { searchParams: Pr
     <div className="mx-auto max-w-[1280px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">Customers</h1>
       <p className="mt-1 text-fg-2">
-        One record per email address used at checkout. Orders and total spent count paid orders, less refunds.
+        One record per email address used at checkout. {revenue ? "Orders and total spent count paid orders, less refunds." : "Orders counts paid orders."}
         {!viewFull && " Staff see each customer's name and phone."}
       </p>
 
@@ -148,7 +156,7 @@ export default async function CustomersList({ searchParams }: { searchParams: Pr
               <li key={c.id} data-customer-id={c.id} className="rounded-[10px] border border-line bg-surface-2 px-3 py-2">
                 <div className="flex items-baseline justify-between gap-2">
                   <NameLink c={c} className="-my-1 min-w-0 truncate" />
-                  <span className="tabular shrink-0 font-semibold">{formatPrice(c.spentCents)}</span>
+                  {c.spentCents !== null && <span className="tabular shrink-0 font-semibold">{formatPrice(c.spentCents)}</span>}
                 </div>
                 {c.email && <p className="truncate text-[13px] text-fg-2">{c.email}</p>}
                 {c.phone && <p className="text-[13px] text-fg-2">{c.phone}</p>}
@@ -185,7 +193,7 @@ export default async function CustomersList({ searchParams }: { searchParams: Pr
                     {viewFull && <td className="px-3 py-1 break-all text-fg-2">{c.email}</td>}
                     <td className="px-3 py-1 whitespace-nowrap">{c.phone}</td>
                     <td className="tabular px-3 py-1 text-right">{c.orders}</td>
-                    <td className="tabular px-3 py-1 text-right">{formatPrice(c.spentCents)}</td>
+                    {c.spentCents !== null && <td className="tabular px-3 py-1 text-right">{formatPrice(c.spentCents)}</td>}
                     <td className="px-3 py-1 whitespace-nowrap text-fg-2">{c.lastOrderAt ? placedAt(c.lastOrderAt) : "None"}</td>
                     {viewFull && <td className="px-3 py-1">{consentText(c)}</td>}
                   </tr>

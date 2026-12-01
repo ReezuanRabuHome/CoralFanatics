@@ -62,6 +62,12 @@ describe("the anonymise field list", () => {
       ],
       nothing: null,
       blank_email: "",
+      // Money, ids and flags whose names look personal stay.
+      billing_amount: "45.00",
+      customer_id: "cus_123",
+      send_email: true,
+      customer: { name: "Ana Lim", email: "ana@example.com" },
+      buyer: "buyer_42",
     };
     expect(scrubHitPayPayload(payload)).toEqual({
       ...payload,
@@ -69,6 +75,7 @@ describe("the anonymise field list", () => {
       email: "anonymised",
       phone: "anonymised",
       address: "anonymised",
+      customer: "anonymised",
       payments: [{ ...payload.payments[0], buyer_name: "anonymised", buyer_email: "anonymised" }],
     });
   });

@@ -3,7 +3,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { writeWorkbook, type SheetColumn, type SheetValue } from "@/lib/xlsx";
 import { writeAudit } from "@/modules/audit/audit";
-import type { Actor } from "@/modules/auth/session";
+import { isActorAllowed, type Actor } from "@/modules/auth/session";
 import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import { describeCustomerFilters, describeCustomerSort, type CustomerQuery } from "./query";
@@ -49,17 +49,20 @@ export function exportCustomers(
     const listed = await listCustomers(actor, query, { take: limit + 1 });
     if (!listed.ok) throw new Error(listed.error);
     if (listed.customers.length > limit) refuse(exportTooBig(limit));
+    // Total spent is revenue: the sheet carries it only for those who may see revenue (the list leaves it null otherwise).
+    const revenue = await isActorAllowed(actor, "dashboard.revenue");
+    const columns = COLUMNS.filter((c) => revenue || c.key !== "spent");
     const rows: Record<string, SheetValue>[] = listed.customers.map((c) => ({
       name: c.name,
       email: c.email,
       phone: c.phone,
       orders: c.orders,
-      spent: c.spentCents,
+      spent: revenue ? c.spentCents : null,
       last: c.lastOrderAt,
       consent: c.marketingConsent === null ? null : c.marketingConsent ? "Yes" : "No",
     }));
     const now = opts.now ?? new Date();
-    const file = await writeWorkbook({ name: "Customers", columns: COLUMNS, rows }, [
+    const file = await writeWorkbook({ name: "Customers", columns, rows }, [
       ["Exported by", `${actor.name} (${actor.email})`],
       ["Exported at", sgTime(now)],
       [

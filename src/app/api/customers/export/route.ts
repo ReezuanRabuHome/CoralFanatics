@@ -8,7 +8,7 @@ import { firstParams } from "@/modules/shared/table-query";
  * Owner only (`customers.export`). Not allowed looks like missing (404). A result over the limit is refused in plain words.
  */
 export async function GET(req: Request) {
-  const notFound = () => new Response("Not found", { status: 404 });
+  const notFound = () => new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   const actor = await apiActor(req);
   if (!actor || !(await isActorAllowed(actor, "customers.export"))) return notFound();
   const r = await exportCustomers(actor, parseCustomerQuery(firstParams(new URL(req.url).searchParams)));

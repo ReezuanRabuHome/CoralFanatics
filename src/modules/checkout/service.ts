@@ -5,6 +5,7 @@ import { policies } from "@/config/placeholders";
 import { env } from "@/env";
 import { Prisma, type ActorType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { withDeadlockRetry } from "@/lib/db-retry";
 import { paymentPageEndsAt } from "@/lib/hold";
 import { createPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
 import { parse, Refusal, refuse } from "@/modules/shared/service";
@@ -341,24 +342,6 @@ export const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
-/** PostgreSQL found a deadlock (40P01) and aborted this transaction. */
-function isDeadlock(e: unknown): boolean {
-  if (!(e instanceof Error)) return false;
-  const code = (e as { code?: string }).code;
-  const meta = JSON.stringify((e as { meta?: unknown }).meta ?? {});
-  return code === "P2034" || code === "40P01" || meta.includes("40P01") || /deadlock detected/i.test(e.message);
-}
-
-/** Runs a transaction, and once more if PostgreSQL aborted it for a deadlock (ADR 0006). The payment webhook uses it too. */
-export async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (e) {
-    if (!isDeadlock(e)) throw e;
-    return fn();
-  }
-}
-
 const isKeyClash = (e: unknown) =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002" && JSON.stringify(e.meta ?? {}).includes("idempotencyKey");
 
@@ -394,7 +377,13 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   // 2. Order number, customer, order.
   const [seq] = await tx.$queryRaw<{ n: number }[]>`UPDATE "OrderSequence" SET "nextValue" = "nextValue" + 1 WHERE id = 1 RETURNING "nextValue" - 1 AS n`;
   const number = `CF-${seq!.n}`;
-  const customer = await tx.customer.upsert({ where: { email: d.email }, update: {}, create: { email: d.email, name: d.name, phone: d.phone } });
+  const upsertCustomer = () => tx.customer.upsert({ where: { email: d.email }, update: {}, create: { email: d.email, name: d.name, phone: d.phone } });
+  let customer = await upsertCustomer();
+  // An anonymise of this customer may have committed since the upsert found the row (PDPA, Phase 6): the share lock
+  // waits for it and then sees it. The shopper then gets a fresh record by email, never the anonymised one; the lock
+  // also keeps a later anonymise waiting until this order exists, so it sees the order as open.
+  const [held] = await tx.$queryRaw<{ anonymisedAt: Date | null }[]>`SELECT "anonymisedAt" FROM "Customer" WHERE id = ${customer.id} FOR SHARE`;
+  if (held?.anonymisedAt) customer = await upsertCustomer();
   const delivery = d.method === "DELIVERY" && d.address;
   const order = await tx.order.create({
     data: {

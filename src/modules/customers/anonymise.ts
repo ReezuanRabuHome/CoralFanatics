@@ -72,16 +72,53 @@ export const KEPT_ORDER_FIELDS = [
   "updatedAt",
 ] as const;
 
-/** Keys HitPay uses for the buyer's details (name, email, phone, address), at any depth: buyer_email, customer, billing_address… */
-const PERSONAL_KEY = /^(name|email|phone|mobile|address|buyer|customer|billing|shipping|recipient)(_[a-z_]*)?$|_(name|email|phone|mobile|address)$/i;
-/** Delivery flags HitPay sends next to them ("email_status": "sent"): not personal. */
-const FLAG_KEY = /_(status|sent)$/i;
+/**
+ * Keys that hold a buyer's details in HitPay's payment request and payment objects, at any depth. An explicit list,
+ * so money, ids, statuses and flags (`amount`, `billing_amount`, `customer_id`, `send_email`, `email_status`) are never
+ * caught by a pattern.
+ */
+const PERSONAL_KEYS = new Set([
+  "name",
+  "first_name",
+  "last_name",
+  "full_name",
+  "email",
+  "phone",
+  "phone_number",
+  "mobile",
+  "address",
+  "buyer_name",
+  "buyer_email",
+  "buyer_phone",
+  "buyer_phone_number",
+  "buyer_address",
+  "customer_name",
+  "customer_email",
+  "customer_phone",
+  "customer_address",
+  "billing_name",
+  "billing_email",
+  "billing_phone",
+  "billing_address",
+  "shipping_name",
+  "shipping_phone",
+  "shipping_address",
+  "recipient_name",
+  "recipient_email",
+  "recipient_phone",
+  "contact_name",
+  "contact_email",
+  "contact_phone",
+]);
+/** Keys that may hold a whole object of a person's details: replaced when they do (an id string under them is kept). */
+const PERSON_OBJECT_KEYS = new Set(["customer", "buyer", "billing", "shipping", "recipient", "contact"]);
+
+const isPersonal = (k: string, x: unknown) =>
+  x !== null && x !== "" && (PERSONAL_KEYS.has(k.toLowerCase()) || (PERSON_OBJECT_KEYS.has(k.toLowerCase()) && typeof x === "object"));
 
 /** A HitPay payload with the buyer's details replaced by "anonymised"; amounts, statuses, ids and the reference stay. */
 export function scrubHitPayPayload(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(scrubHitPayPayload);
   if (typeof v !== "object" || v === null) return v;
-  return Object.fromEntries(
-    Object.entries(v).map(([k, x]) => [k, PERSONAL_KEY.test(k) && !FLAG_KEY.test(k) && x !== null && x !== "" ? ANONYMISED_VALUE : scrubHitPayPayload(x)]),
-  );
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, isPersonal(k, x) ? ANONYMISED_VALUE : scrubHitPayPayload(x)]));
 }

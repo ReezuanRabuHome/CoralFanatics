@@ -60,12 +60,14 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
             {c.orderCount}
           </dd>
         </div>
-        <div>
-          <dt className="text-xs text-fg-2">Total spent</dt>
-          <dd className="tabular mt-1 font-semibold" data-testid="customer-spent">
-            {formatPrice(c.spentCents)}
-          </dd>
-        </div>
+        {c.spentCents !== null && (
+          <div>
+            <dt className="text-xs text-fg-2">Total spent</dt>
+            <dd className="tabular mt-1 font-semibold" data-testid="customer-spent">
+              {formatPrice(c.spentCents)}
+            </dd>
+          </div>
+        )}
         <div>
           <dt className="text-xs text-fg-2">Last order</dt>
           <dd className="mt-1 font-semibold">{c.lastOrderAt ? placedAtLong(c.lastOrderAt) : "None"}</dd>

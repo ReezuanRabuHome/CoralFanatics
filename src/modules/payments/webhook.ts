@@ -4,7 +4,9 @@ import { env } from "@/env";
 import type { OrderStatus, PaymentStatus, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { ORDER_CONFIRMATION_TEMPLATE, ORDER_NEW_OWNER_TEMPLATE, ORDER_PAID_LATE_TEMPLATE } from "@/modules/checkout/order-email";
-import { ascending, withDeadlockRetry } from "@/modules/checkout/service";
+import { withDeadlockRetry } from "@/lib/db-retry";
+import { ascending } from "@/modules/checkout/service";
+import { scrubHitPayPayload } from "@/modules/customers/anonymise";
 import { emailPayload } from "@/modules/orders/email";
 import { isPaidStatus } from "@/modules/orders/fulfilment";
 import { fromHitPayAmount } from "./money";
@@ -33,6 +35,10 @@ import { dedupeKey, invalidKey, junkPayload, readHitPayEvent, storedPayload, unr
  * size or species is still sold.
  *
  * Logs carry the order number, the event status and error names only: never the body, an email or the salt.
+ *
+ * An event for an order whose customer was anonymised (PDPA, Phase 6) is kept with the buyer's name, email, phone and
+ * address replaced by "anonymised": when it is stored, and again under the order lock while it is processed (so an
+ * anonymise that lands in between is covered). Amounts, statuses, ids and the reference stay, so it still processes.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -104,7 +110,10 @@ export async function handleHitPayWebhook(raw: Buffer, headers: Headers, opts: {
     // If the database can't hold the body as JSON for some reason we didn't foresee, keep its size instead: the event
     // is processed from the verified bytes, so a stored copy it can't hold must never make the event fail forever.
     const row = (payload: object) => ({ dedupeKey: key, eventType, signatureValid: true, payload });
-    await prisma.paymentEvent.createMany({ data: [row(storedPayload(raw, WEBHOOK_MAX_BYTES))], skipDuplicates: true }).catch((err) => {
+    // Never let this check stop the event being stored: processing scrubs again under the order lock.
+    const scrub = await forAnonymisedCustomer(prisma, e).catch(() => false);
+    const body = storedPayload(raw, WEBHOOK_MAX_BYTES);
+    await prisma.paymentEvent.createMany({ data: [row(scrub ? (scrubHitPayPayload(body) as object) : body)], skipDuplicates: true }).catch((err) => {
       console.error(`[webhook] ${refForLog(e.reference)}: storing the ${e.status} event's body failed (${errorName(err)}); keeping its size instead`);
       return prisma.paymentEvent.createMany({ data: [row({ unparsed: true, bytes: raw.length })], skipDuplicates: true });
     });
@@ -202,9 +211,12 @@ export async function processPaymentEvent(eventId: string, verified?: HitPayEven
       if (!e) throw new WebhookInvariantError("the stored event can't be read; waiting for HitPay's retry");
       if (dedupeKey(e) !== ev.dedupeKey) throw new WebhookInvariantError("the event doesn't match its stored row");
       const out: Outcome = await apply(tx, e);
+      // The order (locked by apply when it exists) belongs to an anonymised customer: keep no buyer details.
+      const scrub = await forAnonymisedCustomer(tx, e);
       await tx.paymentEvent.update({
         where: { id: eventId },
         data: {
+          ...(scrub ? { payload: scrubHitPayPayload(ev.payload) as Prisma.InputJsonValue } : {}),
           processedAt: new Date(),
           note: out.note ?? null,
           processingError: out.error ?? null,
@@ -221,6 +233,16 @@ export async function processPaymentEvent(eventId: string, verified?: HitPayEven
   else if (result.review) console.warn(`[webhook] ${who}: ${result.status} event: flagged for review: ${result.review}`);
   else console.info(`[webhook] ${who}: ${result.status} event: ${result.note}`);
   return { processed: true, note: result.note ?? null, error: result.error ?? null };
+}
+
+/** Whether the event's order (by its reference, or by its payment request) belongs to an anonymised customer. */
+async function forAnonymisedCustomer(db: Tx | typeof prisma, e: HitPayEvent): Promise<boolean> {
+  const rows = await db.$queryRaw<{ found: number }[]>`
+    SELECT 1 AS found FROM "Order" o JOIN "Customer" c ON c.id = o."customerId"
+    WHERE c."anonymisedAt" IS NOT NULL
+      AND (o.number = ${e.reference ?? ""} OR o.id IN (SELECT "orderId" FROM "Payment" WHERE "providerPaymentRequestId" = ${e.requestId}))
+    LIMIT 1`;
+  return rows.length > 0;
 }
 
 function apply(tx: Tx, e: HitPayEvent): Promise<Outcome> {
