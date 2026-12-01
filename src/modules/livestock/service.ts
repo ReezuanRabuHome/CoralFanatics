@@ -463,7 +463,7 @@ async function coralTree(): Promise<CoralTree> {
  * sold coral. Done in the database with bound parameters so the filter, the tab counts and the rows all agree.
  */
 async function coralIdsByDays(days: NonNullable<ListQuery["days"]>): Promise<string[]> {
-  const n = Prisma.sql`floor(extract(epoch from (CASE WHEN "status" = 'SOLD' THEN "soldAt" ELSE now() END - "publishedAt")) / 86400)`;
+  const n = Prisma.sql`floor(extract(epoch from (CASE WHEN "status" = 'SOLD' THEN "soldAt" ELSE (now() AT TIME ZONE 'UTC') END - "publishedAt")) / 86400)`;
   const rows = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
     SELECT "id" FROM "Specimen"
     WHERE "status" <> 'DRAFT' AND "publishedAt" IS NOT NULL

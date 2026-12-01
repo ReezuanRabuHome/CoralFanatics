@@ -25,8 +25,9 @@ export type HoldMode = "pay" | "confirming" | "received" | "failed";
  * steps down once a minute instead. The corals flip to Reserved, and back to Available when the hold runs out.
  *
  * As a dialog (the checkout page) it is modal: focus moves in and stays, Escape closes it (`onClose`; the hold stays,
- * and checkout shows it again), the page behind doesn't scroll. Only the Cancel button releases the hold. `inline`
- * (the return page) shows the same panel in the page.
+ * and checkout shows it again), the page behind doesn't scroll, and everything outside the dialog is `inert` while it
+ * is open (screen readers and keyboards can't wander behind it), and no longer inert once it closes. Only the Cancel
+ * button releases the hold. `inline` (the return page) shows the same panel in the page.
  */
 export function HoldPanel({
   number,
@@ -65,6 +66,7 @@ export function HoldPanel({
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const startAgain = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLSpanElement>(null);
   const warnBar = useRef<HTMLSpanElement>(null);
@@ -128,6 +130,23 @@ export function HoldPanel({
     return () => {
       window.removeEventListener("keydown", onKey);
       document.documentElement.style.overflow = overflow;
+    };
+  }, [inline]);
+
+  // The page behind the modal is inert while it is open: every sibling of the overlay and of each of its ancestors up
+  // to <body> (header, checkout form, footer). Only what this dialog made inert is restored when it closes.
+  useEffect(() => {
+    if (inline || !overlay.current) return;
+    const made: HTMLElement[] = [];
+    for (let node: HTMLElement | null = overlay.current; node?.parentElement && node !== document.body; node = node.parentElement) {
+      for (const sibling of Array.from(node.parentElement.children)) {
+        if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert || /^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(sibling.tagName)) continue;
+        sibling.inert = true;
+        made.push(sibling);
+      }
+    }
+    return () => {
+      for (const el of made) el.inert = false;
     };
   }, [inline]);
 
@@ -263,5 +282,9 @@ export function HoldPanel({
   );
 
   if (inline) return panel;
-  return <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6">{panel}</div>;
+  return (
+    <div ref={overlay} className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6">
+      {panel}
+    </div>
+  );
 }

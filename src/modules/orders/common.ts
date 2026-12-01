@@ -27,15 +27,20 @@ export async function allows(actor: Actor): Promise<(p: Permission) => boolean> 
 
 // ── Money ──
 
+/** A money payment. `amountCents` is what HitPay took: `takenCents` when the webhook recorded it, else the amount asked for. */
 export type PaymentRow = { id: string; amountCents: number; refundedCents: number; status: string };
 
-/** Payments that took money (COMPLETED, or REFUNDED once given back in full), oldest first. */
+/** What a Payment row took: what HitPay reported (`takenCents`) when known, else what it asked for. */
+export const takenOf = (p: { amountCents: number; takenCents: number | null }) => p.takenCents ?? p.amountCents;
+
+/** Payments that took money (COMPLETED, or REFUNDED once given back in full), oldest first, at what each took. */
 export async function moneyPayments(tx: Tx | typeof prisma, orderId: string): Promise<PaymentRow[]> {
-  return tx.payment.findMany({
+  const rows = await tx.payment.findMany({
     where: { orderId, status: { in: ["COMPLETED", "REFUNDED"] } },
     orderBy: [{ paidAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
-    select: { id: true, amountCents: true, refundedCents: true, status: true },
+    select: { id: true, amountCents: true, takenCents: true, refundedCents: true, status: true },
   });
+  return rows.map(({ takenCents, ...p }) => ({ ...p, amountCents: takenOf({ amountCents: p.amountCents, takenCents }) }));
 }
 
 export const paidOf = (ps: PaymentRow[]) => ps.reduce((n, p) => n + p.amountCents, 0);

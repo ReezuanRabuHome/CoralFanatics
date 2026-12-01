@@ -2,11 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { Role } from "@/modules/auth/permissions";
 import {
+  addReviewReason,
   canAdvance,
   canCancel,
   CUSTOMER_EMAIL_STEPS,
   FULFILMENT_STATUSES,
+  hasReviewReason,
   isPaidStatus,
+  LEFT_THE_SHOP,
   nextFulfilment,
   PAYMENT_STATUSES,
   previousFulfilment,
@@ -134,5 +137,24 @@ describe("the Advance button", () => {
         .matchAll(/^\s+([A-Z_]+):/gm) ?? []),
     ].map((m) => m[1]);
     expect(keys).toEqual([...CUSTOMER_EMAIL_STEPS]);
+  });
+});
+
+describe("review reasons", () => {
+  test("a reason is added at the end, once, and never hides an earlier one", () => {
+    expect(addReviewReason(null, "A")).toBe("A");
+    expect(addReviewReason("A", "B")).toBe("A; B");
+    expect(addReviewReason("A; B", "A")).toBe("A; B");
+    expect(addReviewReason("A; B; C", "B")).toBe("A; B; C");
+    expect(addReviewReason("A; B", "C")).toBe("A; B; C");
+    // A reason that merely starts like another is still added.
+    expect(addReviewReason("Refund needed later", "Refund needed")).toBe("Refund needed later; Refund needed");
+    expect(hasReviewReason("A; B", "B")).toBe(true);
+    expect(hasReviewReason("A; Bee", "B")).toBe(false);
+    expect(hasReviewReason(null, "B")).toBe(false);
+  });
+
+  test("the steps at which items have left the shop", () => {
+    expect(LEFT_THE_SHOP).toEqual(["OUT_FOR_DELIVERY", "COLLECTED", "DELIVERED"]);
   });
 });

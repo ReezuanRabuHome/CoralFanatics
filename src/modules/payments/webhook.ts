@@ -7,7 +7,7 @@ import { withDeadlockRetry } from "@/lib/db-retry";
 import { ascending } from "@/modules/checkout/service";
 import { scrubHitPayPayload } from "@/modules/customers/anonymise";
 import { emailPayload } from "@/modules/orders/email";
-import { isPaidStatus } from "@/modules/orders/fulfilment";
+import { addReviewReason, isPaidStatus } from "@/modules/orders/fulfilment";
 import { notificationRecipients } from "@/modules/settings/notifications";
 import { fromHitPayAmount } from "./money";
 import { verifySignature } from "./signature";
@@ -52,6 +52,10 @@ export const REVIEW = {
   mismatch: "The payment doesn't match this order's payment request",
   paidTwice: "Paid twice; one payment needs a refund",
   closed: "A payment arrived for an order that was already closed",
+  /** Staff cancelled the order (Phase 6) and a payment came anyway: never re-confirmed, the money goes back. */
+  lateCancelled: "Paid after the order was cancelled; refund needed",
+  /** The customer was anonymised (PDPA) before a late payment: no contact details to fulfil it with. */
+  lateAnonymised: "Paid after the hold expired; customer anonymised, refund needed",
 } as const;
 
 export type WebhookResult = { status: 200 | 400 | 401 | 500 };
@@ -259,16 +263,24 @@ function apply(tx: Tx, e: HitPayEvent): Promise<Outcome> {
   }
 }
 
-type LockedOrder = { id: string; number: string; status: OrderStatus; paymentStatus: PaymentStatus; totalCents: number; reviewReason: string | null };
+type LockedOrder = {
+  id: string;
+  number: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  fulfilmentStatus: string;
+  totalCents: number;
+  reviewReason: string | null;
+};
 
 /** 1. The Order row, FOR UPDATE: whoever holds it decides (releaseOrder takes it first too). */
 async function lockOrder(tx: Tx, by: { number: string } | { id: string }): Promise<LockedOrder | null> {
   const rows =
     "number" in by
       ? await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents", "reviewReason" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "reviewReason" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
       : await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents", "reviewReason" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "reviewReason" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
   return rows[0] ?? null;
 }
 
@@ -289,9 +301,7 @@ async function findOrder(tx: Tx, e: HitPayEvent): Promise<{ order: LockedOrder |
  * later flag can never hide an earlier one ("refund needed", say). Reads and updates `o` (its row is locked).
  */
 function withReason(o: LockedOrder, reason: string): string {
-  const now = o.reviewReason;
-  const has = !!now && (now === reason || now.startsWith(`${reason}; `) || now.endsWith(`; ${reason}`) || now.includes(`; ${reason}; `));
-  o.reviewReason = !now ? reason : has ? now : `${now}; ${reason}`;
+  o.reviewReason = addReviewReason(o.reviewReason, reason);
   return o.reviewReason;
 }
 
@@ -339,12 +349,26 @@ async function tellOwner(tx: Tx, o: LockedOrder, reason: string, e: HitPayEvent,
   await tx.emailOutbox.createMany({ data: (await notificationRecipients(tx)).map((to) => ({ to, template: ORDER_NEW_OWNER_TEMPLATE, payload: owner })) });
 }
 
-/** Records HitPay's payment on our Payment row (once: a COMPLETED or REFUNDED row is left as it is). */
+/**
+ * What HitPay took in SGD cents, for Payment.takenCents: the payment's own amount when the event carries one, else the
+ * request's. Null when it can't be read, or isn't in SGD (then the row's requested amount stands).
+ */
+function takenCentsOf(e: HitPayEvent): number | null {
+  const hasPayment = e.paymentId !== null || e.paymentAmount !== null || e.paymentCurrency !== null;
+  const currency = hasPayment ? e.paymentCurrency : e.currency;
+  return currency?.toUpperCase() === "SGD" ? paidCentsOf(e) : null;
+}
+
+/**
+ * Records HitPay's payment on our Payment row (once: a COMPLETED or REFUNDED row is left as it is), with what HitPay
+ * actually took (`takenCents`): on an amount mismatch that differs from the amount the row asked for, and refunds,
+ * customer totals and reports use it.
+ */
 async function recordPayment(tx: Tx, paymentId: string, e: HitPayEvent, now: Date): Promise<void> {
   // A refunded row stays refunded with its own payment id: the Owner's refund (Phase 6) is never undone here.
   await tx.payment.updateMany({
     where: { id: paymentId, status: { notIn: ["COMPLETED", "REFUNDED"] } },
-    data: { status: "COMPLETED", paidAt: now, providerPaymentId: e.paymentId, method: e.paymentType },
+    data: { status: "COMPLETED", paidAt: now, providerPaymentId: e.paymentId, method: e.paymentType, takenCents: takenCentsOf(e) },
   });
 }
 
@@ -418,32 +442,21 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
     }
     case "EXPIRED":
     case "CANCELLED": {
-      // Late payment: the hold was released. Take everything again if every item is still free, or nothing.
+      // Late payment: the hold was released.
+      // - Staff cancelled it (its fulfilment is Cancelled; a shopper's own cancel or a failed start leaves it
+      //   Unfulfilled): the customer was told it's cancelled, so it is never re-confirmed. The money goes back.
+      //   (An anonymised customer gets no email: there is no address left to send it to.)
+      const anonymised = await customerAnonymised(tx, o);
+      if (o.status === "CANCELLED" && o.fulfilmentStatus === "CANCELLED")
+        return refundNeeded(tx, o, paymentId, e, now, REVIEW.lateCancelled, anonymised ? null : "cancelled");
+      // - The customer was anonymised: there is nobody to fulfil it for. The money goes back.
+      if (anonymised) return refundNeeded(tx, o, paymentId, e, now, REVIEW.lateAnonymised, null);
+      // - Otherwise take everything again if every item is still free, or nothing.
       if (await sell(tx, o, "free", now)) {
         await confirm(tx, o, paymentId, e, now, REVIEW.lateFree);
         return { ...base, note: "late payment, items still free", review: REVIEW.lateFree };
       }
-      const moved = await tx.order.updateMany({
-        where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
-        data: { paymentStatus: "PAID", needsReview: true, reviewReason: withReason(o, REVIEW.lateGone) },
-      });
-      if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
-      await recordPayment(tx, paymentId, e, now);
-      await tx.orderStatusHistory.create({
-        data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "PAID", actorType: "WEBHOOK", note: REVIEW.lateGone },
-      });
-      await tx.auditLog.create({
-        data: { actorType: "WEBHOOK", action: "order.paid_late", entityType: "order", entityId: o.id, after: { number: o.number, reason: REVIEW.lateGone } },
-      });
-      // The owner is told to refund it, and the shopper that it will be refunded (the confirmation page promises this email).
-      await tellOwner(tx, o, REVIEW.lateGone, e, now);
-      if (!(await alreadyQueued(tx, ORDER_PAID_LATE_TEMPLATE, o.number, null))) {
-        const payload = await emailPayload(tx, o.id, now);
-        await tx.emailOutbox.create({
-          data: { to: payload.customer.email, template: ORDER_PAID_LATE_TEMPLATE, payload: { ...payload, reviewReason: null, paidCents: paidCentsOf(e) } },
-        });
-      }
-      return { ...base, note: "late payment, refund needed", review: REVIEW.lateGone };
+      return refundNeeded(tx, o, paymentId, e, now, REVIEW.lateGone, "gone");
     }
     default: {
       // CONFIRMED or COMPLETED but not PAID (refunded, say): record the money and let the owner decide.
@@ -452,6 +465,54 @@ async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
       return { ...base, note: "order already closed", review: REVIEW.closed };
     }
   }
+}
+
+/** Whether the order's customer was anonymised (PDPA). The order row is locked; anonymise locks it too. */
+async function customerAnonymised(tx: Tx, o: LockedOrder): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ found: number }[]>`
+    SELECT 1 AS found FROM "Order" o JOIN "Customer" c ON c.id = o."customerId" WHERE o.id = ${o.id} AND c."anonymisedAt" IS NOT NULL`;
+  return rows.length > 0;
+}
+
+/**
+ * A late payment on a closed order that can't (or mustn't) be fulfilled: the order stays closed, its payment status
+ * becomes PAID and it is flagged with `reason`, so the Owner refunds it. Nothing is sold. The owner is told; the
+ * customer is told it will be refunded (`customerEmail` picks the wording; null sends none).
+ */
+async function refundNeeded(
+  tx: Tx,
+  o: LockedOrder,
+  paymentId: string,
+  e: HitPayEvent,
+  now: Date,
+  reason: string,
+  customerEmail: "gone" | "cancelled" | null,
+): Promise<Outcome> {
+  const moved = await tx.order.updateMany({
+    where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
+    data: { paymentStatus: "PAID", needsReview: true, reviewReason: withReason(o, reason) },
+  });
+  if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
+  await recordPayment(tx, paymentId, e, now);
+  await tx.orderStatusHistory.create({
+    data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "PAID", actorType: "WEBHOOK", note: reason },
+  });
+  await tx.auditLog.create({
+    data: { actorType: "WEBHOOK", action: "order.paid_late", entityType: "order", entityId: o.id, after: { number: o.number, reason } },
+  });
+  // The owner is told to refund it, and the shopper that it will be refunded (the confirmation page promises this email).
+  await tellOwner(tx, o, reason, e, now);
+  if (customerEmail && !(await alreadyQueued(tx, ORDER_PAID_LATE_TEMPLATE, o.number, null))) {
+    const payload = await emailPayload(tx, o.id, now);
+    await tx.emailOutbox.create({
+      data: {
+        to: payload.customer.email,
+        template: ORDER_PAID_LATE_TEMPLATE,
+        payload: { ...payload, reviewReason: null, paidCents: paidCentsOf(e), ...(customerEmail === "cancelled" ? { lateBecause: "cancelled" } : {}) },
+      },
+    });
+  }
+  return { paymentId, number: o.number, note: "late payment, refund needed", review: reason };
 }
 
 /**
@@ -528,12 +589,12 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
         if (used.count !== 1) throw broke("a stock reservation");
       }
       after = await tx.$queryRaw<{ onHand: number }[]>`
-        UPDATE "InventoryItem" SET "onHand" = "onHand" - ${qty}, "reserved" = "reserved" - ${qty}, "updatedAt" = now()
+        UPDATE "InventoryItem" SET "onHand" = "onHand" - ${qty}, "reserved" = "reserved" - ${qty}, "updatedAt" = (now() AT TIME ZONE 'UTC')
         WHERE id = ${id} AND "reserved" >= ${qty} AND "onHand" >= ${qty}
         RETURNING "onHand"`;
     } else {
       after = await tx.$queryRaw<{ onHand: number }[]>`
-        UPDATE "InventoryItem" SET "onHand" = "onHand" - ${qty}, "updatedAt" = now()
+        UPDATE "InventoryItem" SET "onHand" = "onHand" - ${qty}, "updatedAt" = (now() AT TIME ZONE 'UTC')
         WHERE id = ${id} AND "onHand" - "reserved" >= ${qty}
         RETURNING "onHand"`;
       if (after.length === 1)

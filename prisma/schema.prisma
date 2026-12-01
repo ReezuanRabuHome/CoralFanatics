@@ -658,6 +658,9 @@ model Payment {
   expiresAt                DateTime?
   paidAt                   DateTime?
   refundedCents            Int                 @default(0)
+  /// What HitPay actually took, in SGD cents, as its webhook reported it on completion. Null on rows recorded before
+  /// it existed, or when HitPay's amount couldn't be read in SGD: then `amountCents` (what was asked for) stands.
+  takenCents               Int?
   events                   PaymentEvent[]
   createdAt                DateTime            @default(now())
   updatedAt                DateTime            @updatedAt

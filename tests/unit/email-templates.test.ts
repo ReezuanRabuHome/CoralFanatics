@@ -169,14 +169,41 @@ describe("email templates", () => {
   });
 
   test("cancelled: a paid order is told it will be refunded, an unpaid one that nothing was charged", () => {
-    const paid = renderEmail("order-cancelled", payload({ paidCents: 22_500 }));
+    const paid = renderEmail("order-cancelled", payload({ paidCents: 22_500, refundableCents: 22_500 }));
     expect(paid.subject).toBe("Your order CF-10043 has been cancelled");
     expect(paid.text).toContain("We have cancelled your order CF-10043.");
     expect(paid.text).toContain("We'll refund the S$225.00 you paid");
     expect(paid.text).toContain(store.phone);
-    const unpaid = renderEmail("order-cancelled", payload({ paidCents: 0 }));
+    // Queued before refundableCents existed: nothing refunded yet.
+    expect(renderEmail("order-cancelled", payload({ paidCents: 22_500 })).text).toContain("We'll refund the S$225.00 you paid");
+    const unpaid = renderEmail("order-cancelled", payload({ paidCents: 0, refundableCents: 0 }));
     expect(unpaid.text).toContain("It wasn't paid, so nothing was charged.");
-    expect(unpaid.text).not.toContain("refund");
+    expect(unpaid.text).not.toMatch(/refund/i);
+  });
+
+  test("cancelled: says what was refunded already and what is still to come", () => {
+    // Refunded in full before the cancel (Needs review, "Refunded in HitPay"): no promise of more money.
+    const all = renderEmail("order-cancelled", payload({ paidCents: 22_500, refundableCents: 0 }));
+    // (The HTML copy escapes the apostrophe.)
+    for (const part of [all.text, all.html.replaceAll("&#39;", "'")]) {
+      expect(part).toContain("We've refunded S$225.00.");
+      expect(part).not.toContain("We'll refund");
+    }
+    // A partial refund first: what was refunded, and the rest.
+    const part = renderEmail("order-cancelled", payload({ paidCents: 22_500, refundableCents: 12_500 }));
+    for (const text of [part.text, part.html.replaceAll("&#39;", "'")]) {
+      expect(text).toContain("We've refunded S$100.00.");
+      expect(text).toContain("We'll refund the remaining S$125.00.");
+      expect(text).not.toContain("S$225.00 you paid");
+    }
+  });
+
+  test("paid late: a cancelled order says so instead of items having sold", () => {
+    const sold = renderEmail("order-paid-late", payload({ paidCents: 22_500 }));
+    expect(sold.text).toContain("after its hold had ended, and by then some of its items had sold. We'll refund your payment.");
+    const cancelled = renderEmail("order-paid-late", payload({ paidCents: 22_500, lateBecause: "cancelled" }));
+    expect(cancelled.text).toContain("We received your payment of S$225.00 for order CF-10043 after the order had been cancelled. We'll refund your payment.");
+    expect(cancelled.text).not.toContain("items had sold");
   });
 
   test("an unknown template is refused", () => {

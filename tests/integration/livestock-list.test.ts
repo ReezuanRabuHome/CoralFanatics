@@ -227,6 +227,15 @@ describe("days listed", () => {
     expect(days).toEqual([...days].sort((a, b) => a - b));
     expect(sorted.corals.find((c) => c.code === "CF-SPS-0142")!.daysListed).toBe(6);
   });
+
+  test("the days filter counts a coral still on sale to now, whatever the database's time zone", async () => {
+    // Published 3 days less 4 hours ago: 2 whole days. (Read against a database in Singapore time, a count that mixed
+    // zones would add 8 hours and say 3.)
+    const day = 86_400_000;
+    await db.specimen.update({ where: { code: "CF-SPS-0142" }, data: { status: "AVAILABLE", publishedAt: new Date(Date.now() - 3 * day + 4 * 3_600_000) } });
+    expect(await codes({ days: { from: 2, to: 2 } })).toContain("CF-SPS-0142");
+    expect(await codes({ days: { from: 3, to: 3 } })).not.toContain("CF-SPS-0142");
+  });
 });
 
 describe("list queries", () => {

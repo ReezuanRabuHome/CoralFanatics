@@ -109,7 +109,7 @@ function selectCustomers(where: Prisma.Sql[], order: Prisma.Sql, page: { skip?: 
         FROM "Order" GROUP BY "customerId"
       ) o ON o."customerId" = c.id
       LEFT JOIN (
-        SELECT ord."customerId", sum(pay."amountCents" - pay."refundedCents") AS spent
+        SELECT ord."customerId", sum(COALESCE(pay."takenCents", pay."amountCents") - pay."refundedCents") AS spent
         FROM "Payment" pay JOIN "Order" ord ON ord.id = pay."orderId"
         WHERE pay.status IN ('COMPLETED', 'REFUNDED') AND ord."paymentStatus" IN (${COUNTED})
         GROUP BY ord."customerId"

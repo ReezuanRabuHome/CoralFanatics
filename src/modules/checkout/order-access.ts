@@ -391,12 +391,25 @@ export async function cancelOrder(number: string, cookie: string | null | undefi
     const now = await prisma.order.findUnique({ where: { id: access.id }, select: { status: true, paymentStatus: true } });
     return now && isPaid(now) ? alreadyPaid : { ok: true };
   }
-  // The hold was released: the open HitPay page is closed, so the shopper can't pay for an order they cancelled (best
-  // effort). Open requests, and the latest one if it failed (Try again closes the ones it replaces, so earlier ones are done).
-  const open = o.payments.filter((p, i) => p.status === "CREATED" || p.status === "PENDING" || (i === 0 && p.status === "FAILED"));
-  for (const p of open) await closeAtHitPay(access.number, p.providerPaymentRequestId);
+  await closeOpenRequests(access.number, o.payments);
   return { ok: true };
 }
+
+/**
+ * After an unpaid order's hold was really released (releaseOrder said `released`), closes its HitPay pages so nobody
+ * can pay for an order that was cancelled (best effort: a failure is logged without secrets and never blocks). `payments`
+ * are the order's Payment rows as read before the release, newest first: the open requests, and the latest one if it
+ * failed (Try again closes the ones it replaces, so earlier ones are done). Used by the shopper's cancel here and by
+ * staff cancelling from the admin (Phase 6).
+ */
+export async function closeOpenRequests(number: string, payments: { status: string; providerPaymentRequestId: string }[]): Promise<void> {
+  const open = payments.filter((p, i) => p.status === "CREATED" || p.status === "PENDING" || (i === 0 && p.status === "FAILED"));
+  for (const p of open) await closeAtHitPay(number, p.providerPaymentRequestId);
+}
+
+/** The order's Payment rows newest first, as closeOpenRequests wants them (read before the release). */
+export const paymentsForClosing = (orderNumber: string) =>
+  prisma.payment.findMany({ where: { order: { number: orderNumber } }, ...latestPayment, take: undefined });
 
 // ── The confirmation ──
 

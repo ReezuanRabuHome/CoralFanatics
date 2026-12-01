@@ -3,7 +3,7 @@ import { formatPrice } from "@/lib/money";
 import { writeWorkbook, type Sheet, type SheetColumn, type SheetValue } from "@/lib/xlsx";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
-import { PAYMENT_LABEL } from "@/modules/orders/fulfilment";
+import { ORDER_LABEL, PAYMENT_LABEL } from "@/modules/orders/fulfilment";
 import { refuse, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import { requireReports } from "./common";
@@ -25,7 +25,14 @@ export const cappedNote = (snapshot = false, limit = ROW_LIMIT) =>
     ? `Only the ${limit.toLocaleString("en-SG")} highest-value sizes are listed. The totals count every size.`
     : `Only the first ${limit.toLocaleString("en-SG")} rows are listed. The totals cover the whole range; narrow it to see the rest.`;
 export const LIVESTOCK_SCOPE = "Unique livestock: corals, fish and invertebrates with their own ID.";
-export const SECOND_PAYMENT_NOTE = "A second payment for the same order is listed with that order, even if it was paid on a later day.";
+export const PAYMENTS_SCOPE_NOTE =
+  "Each payment is listed on the day HitPay took it, including money taken on an order that never became paid (its order status shows this). So the total can differ from the Sales gross.";
+/** The Sales report's note on refunds: dated by the order's first payment, not by when they were recorded. */
+export const REFUND_PERIOD_NOTE =
+  "Refunds count in the day, week or month of the order's first payment, so a period you have already closed can change when a refund is recorded later.";
+/** Sales by section: what the rows add up to. */
+export const SECTIONS_NOTE =
+  "Item lines of the paid orders the shop supplied, by section, then delivery fees. Paid orders it didn't supply (cancelled after payment, or paid too late) are one line. The total equals the Sales gross; less refunds, the Sales net.";
 /** "S$2.07", or "S$2.07 (fees known for 4 of 7 payments)" when HitPay's records don't give every fee. */
 export const feeTotalText = (t: { feeCents: number; feesKnown: number; payments: number }) =>
   formatPrice(t.feeCents) + (t.feesKnown < t.payments ? ` (fees known for ${t.feesKnown} of ${t.payments} payments)` : "");
@@ -57,6 +64,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
       capped(r.capped);
       about.push(["Grouped by", GROUP_LABEL[q.group]]);
       about.push(["Counts", "Paid orders, each in the Singapore day, week (from Monday) or month of its first payment. Gross includes delivery."]);
+      about.push(["Refunds", REFUND_PERIOD_NOTE]);
       return {
         rows: r.rows.length,
         about,
@@ -78,7 +86,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
     }
     case "sections": {
       const r = unwrap(await salesBySection(actor, q));
-      about.push(["Counts", "Item lines of paid orders in the range, by section, then delivery fees. The total equals the Sales gross."]);
+      about.push(["Counts", SECTIONS_NOTE]);
       return {
         rows: r.rows.length,
         about,
@@ -88,7 +96,9 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
             columns: [col("Section", "section", "text", 36), col("Quantity", "quantity", "int", 10), col("Amount", "amount", "money", 14)],
             rows: [
               ...r.rows.map((x) => ({ section: x.label, quantity: x.quantity, amount: x.amountCents })),
-              { section: "Total", quantity: null, amount: r.totalCents },
+              { section: "Total (gross)", quantity: null, amount: r.totalCents },
+              { section: "Refunds", quantity: null, amount: -r.refundsCents },
+              { section: "Net", quantity: null, amount: r.netCents },
             ],
           },
         ],
@@ -193,8 +203,8 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
     case "payments": {
       const r = unwrap(await paymentsReconciliation(actor, q));
       capped(r.capped);
-      about.push(["Counts", "Each payment that took money, for the paid orders of the range. Fees are HitPay's, where its record gives one."]);
-      about.push(["Second payments", SECOND_PAYMENT_NOTE]);
+      about.push(["Counts", "Each payment that took money in the range, whatever its order's status. Fees are HitPay's, where its record gives one."]);
+      about.push(["Which payments", PAYMENTS_SCOPE_NOTE]);
       about.push(["Fee total", feeTotalText(r.total)]);
       return {
         rows: r.rows.length,
@@ -212,6 +222,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
               col("Fee", "fee", "money", 10),
               col("Refunded", "refunded", "money", 12),
               col("Payment status", "status", "text", 18),
+              col("Order status", "orderStatus", "text", 16),
             ],
             rows: [
               ...r.rows.map((x) => ({
@@ -224,6 +235,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
                 fee: x.feeCents,
                 refunded: x.refundedCents,
                 status: PAYMENT_LABEL[x.paymentStatus],
+                orderStatus: ORDER_LABEL[x.orderStatus],
               })),
               {
                 number: "Total",
@@ -235,6 +247,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
                 fee: r.total.feeCents,
                 refunded: r.total.refundedCents,
                 status: null,
+                orderStatus: null,
               },
             ],
           },

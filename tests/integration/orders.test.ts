@@ -29,6 +29,10 @@ import { getOrder, listOrders } from "@/modules/orders/read";
 import { exportOrders } from "@/modules/orders/export";
 import { getCoral } from "@/modules/livestock/service";
 import type { OrderQuery } from "@/modules/orders/query";
+import { anonymiseCustomer } from "@/modules/customers/service";
+import { needsAttention } from "@/modules/overview/service";
+import { renderEmail } from "@/modules/email/templates";
+import type { OrderEmailPayload } from "@/modules/checkout/order-email";
 
 const CHANGED = "This order changed. Refresh and try again.";
 
@@ -121,7 +125,7 @@ async function place(lines: PlaceOrderInput["lines"] = [coral(), salt(2)], metho
 type Placed = Awaited<ReturnType<typeof place>>;
 
 /** HitPay's signed "completed" event. `amount` overrides what was paid; `noPayment` sends no payments array (as some repeats do). */
-async function pay(p: Placed, opts: { amount?: string; noPayment?: boolean } = {}) {
+async function pay(p: Pick<Placed, "requestId" | "number" | "amount">, opts: { amount?: string; noPayment?: boolean } = {}) {
   const amount = opts.amount ?? p.amount;
   const body = {
     id: p.requestId,
@@ -333,6 +337,8 @@ describe("cancelling and refunds", () => {
       ].sort(),
     );
 
+    // The stock row's time is now, in the app's own UTC convention, whatever the database's time zone.
+    expect(Math.abs((await saltRow()).updatedAt.getTime() - Date.now())).toBeLessThan(5 * 60_000);
     const o = await orderOf(p.number);
     // Cancelling never changes the payment: the Owner records the refund separately.
     expect(o).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED", paymentStatus: "PAID" });
@@ -354,7 +360,7 @@ describe("cancelling and refunds", () => {
         [f.corals[1]!.code, "coral.lost_on_cancel"],
       ].sort(),
     );
-    expect((await emails("order-cancelled"))[0]!.payload).toMatchObject({ number: p.number, paidCents: p.totalCents });
+    expect((await emails("order-cancelled"))[0]!.payload).toMatchObject({ number: p.number, paidCents: p.totalCents, refundableCents: p.totalCents });
     expect(await advanceOrder(staff(), { number: p.number, to: "READY_FOR_COLLECTION", emailCustomer: true })).toEqual({
       ok: false,
       error: "This order is closed.",
@@ -403,8 +409,14 @@ describe("cancelling and refunds", () => {
       expect.objectContaining({ amountCents: 1_000, reference: "HP-1", note: "Damaged frag" }),
       expect.objectContaining({ amountCents: total - 1_000, reference: "HP-2" }),
     ]);
-    // Unpaid orders have nothing to refund.
+    // An order still awaiting payment has nothing to refund here: that goes through Needs review.
     const u = await place([coral(1)]);
+    expect(await recordRefund(owner(), { number: u.number, amountCents: 100, reference: "", note: "" })).toEqual({
+      ok: false,
+      error: "This order hasn't been paid yet. Use Needs review once the payment is sorted out.",
+    });
+    // A closed order that never took money has nothing to refund.
+    ok(await cancelOrder(staff(), { number: u.number, reason: "Shopper phoned" }));
     expect(await recordRefund(owner(), { number: u.number, amountCents: 100, reference: "", note: "" })).toEqual({
       ok: false,
       error: "Nothing paid on this order is left to refund.",
@@ -482,11 +494,12 @@ describe("cancelling: the harder cases", () => {
     ok(await resolveReview(owner(), { number: p.number, outcome: "refunded", note: "Refunded the odd payment", reference: "HP-77" }));
     const o = await orderOf(p.number);
     expect(o).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED", paymentStatus: "REFUNDED", needsReview: false });
-    expect(o.payments.map((x) => [x.status, x.refundedCents])).toEqual([["REFUNDED", p.totalCents]]);
+    // What HitPay took (S$1.00) is what goes back, not the order total it asked for.
+    expect(o.payments.map((x) => [x.status, x.refundedCents])).toEqual([["REFUNDED", 100]]);
     expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE", reservedOrderId: null });
     expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 0 });
     expect((await audits("order.review_resolved")).map((a) => a.after)).toEqual([expect.objectContaining({ outcome: "refunded" })]);
-    expect((await audits("order.refund_recorded")).map((a) => a.after)).toEqual([expect.objectContaining({ amountCents: p.totalCents, reference: "HP-77" })]);
+    expect((await audits("order.refund_recorded")).map((a) => a.after)).toEqual([expect.objectContaining({ amountCents: 100, reference: "HP-77" })]);
     expect((await audits("order.cancelled")).map((a) => a.actorUserId)).toEqual([f.owner.id]);
   });
 
@@ -501,8 +514,13 @@ describe("cancelling: the harder cases", () => {
       });
     expect(ok(await getOrder(staff(), p.number)).order.can.cancel).toBe(false);
     expect(ok(await getOrder(owner(), p.number)).order.can.cancel).toBe(true);
-    expect(ok(await cancelOrder(owner(), { number: p.number, reason: "Refunding in HitPay", notReturnable: [] })).refundableCents).toBe(p.totalCents);
-    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED" });
+    // What HitPay took (S$1.00) is left to refund, and the order stays in Needs review until it is recorded.
+    expect(ok(await cancelOrder(owner(), { number: p.number, reason: "Refunding in HitPay", notReturnable: [] })).refundableCents).toBe(100);
+    expect(await orderOf(p.number)).toMatchObject({
+      status: "CANCELLED",
+      needsReview: true,
+      reviewReason: "Paid amount doesn't match the order total; Cancelled after payment: refund to record",
+    });
   });
 
   test("a coral changed since the sale is left alone and listed as notSoldToThisOrder", async () => {
@@ -908,5 +926,292 @@ describe("the outbox", () => {
       expect(row.to).toBe("anonymised");
       expect(Object.keys(row.payload as object)).toEqual(["number"]);
     }
+  });
+});
+
+// ── Phase 6 final review fixes ──
+
+const REFUND_OWED = "Cancelled after payment: refund to record";
+const PAID_TWICE = "Paid twice; one payment needs a refund";
+const SAY_WHAT_COMES_BACK = "This order has left the shop. Refresh the page and choose which items come back before closing it.";
+
+/** A second HitPay payment request for an order (a Try again, say), as the shop records it: open, for the order total. */
+async function secondRequest(p: Placed, id = `req_second_${randomUUID().slice(0, 8)}`) {
+  await db.payment.create({ data: { orderId: p.orderId, providerPaymentRequestId: id, amountCents: p.totalCents, currency: "SGD", status: "PENDING" } });
+  return { ...p, requestId: id };
+}
+
+/** The customer's cancelled email for an order, rendered as the worker would. */
+async function cancelledText(number: string) {
+  const row = (await emails("order-cancelled")).find((m) => (m.payload as { number: string }).number === number)!;
+  return renderEmail("order-cancelled", row.payload as unknown as OrderEmailPayload).text;
+}
+
+const fakeRequests = async () => ((await (await fetch(server.url + "/test/requests")).json()) as { requests: { method: string; path: string }[] }).requests;
+
+describe("Refunded in HitPay on a sold order (I1)", () => {
+  test("refunded on a completed order never puts a handed-over coral back on sale", async () => {
+    const p = await paidOrder([coral(0), salt(2)]);
+    for (const to of ["PREPARING", "READY_FOR_COLLECTION", "COLLECTED"] as const)
+      ok(await advanceOrder(staff(), { number: p.number, to, emailCustomer: false }));
+    // A second charge arrives after the customer collected the order: flagged "paid twice".
+    await pay(p);
+    expect(await orderOf(p.number)).toMatchObject({ status: "COMPLETED", fulfilmentStatus: "COLLECTED", needsReview: true, reviewReason: PAID_TWICE });
+    const onHand = (await saltRow()).onHand;
+
+    // Without saying what comes back (an old screen, or a hand-made request), nothing is refunded and nothing moves.
+    expect(await resolveReview(owner(), { number: p.number, outcome: "refunded", note: "Refunded all" })).toEqual({ ok: false, error: SAY_WHAT_COMES_BACK });
+    // A screen that showed an earlier step is told the order changed.
+    expect(
+      await resolveReview(owner(), {
+        number: p.number,
+        outcome: "refunded",
+        note: "Refunded all",
+        notReturnable: [],
+        keepOffShelf: [],
+        fulfilmentStatus: "PREPARING",
+      }),
+    ).toEqual({ ok: false, error: CHANGED });
+    expect(await coralRow(0)).toMatchObject({ status: "SOLD" });
+    expect(await audits("order.refund_recorded")).toHaveLength(0);
+
+    // The review panel's choices, pre-ticked as handed over: the coral is lost, the salt stays off the shelf.
+    ok(
+      await resolveReview(owner(), {
+        number: p.number,
+        outcome: "refunded",
+        note: "Disputed after collection; refunded in HitPay",
+        reference: "HP-55",
+        notReturnable: [f.corals[0]!.code],
+        keepOffShelf: [f.salt],
+        fulfilmentStatus: "COLLECTED",
+      }),
+    );
+    expect(await coralRow(0)).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "LOST", soldOrderItemId: null });
+    expect((await saltRow()).onHand).toBe(onHand);
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED", paymentStatus: "REFUNDED", needsReview: false });
+    // Everything paid was refunded first, so the customer is told it was refunded, and no refund is left owed.
+    expect(await cancelledText(p.number)).toContain(`We've refunded ${fmt(p.totalCents)}.`);
+    expect(await cancelledText(p.number)).not.toContain("We'll refund");
+    expect(o.reviewReason).not.toContain(REFUND_OWED);
+
+    // On its way counts as left the shop too.
+    const d = await paidOrder([coral(1)], "DELIVERY");
+    for (const to of ["PREPARING", "OUT_FOR_DELIVERY"] as const) ok(await advanceOrder(staff(), { number: d.number, to, emailCustomer: false }));
+    await db.order.update({ where: { id: d.orderId }, data: { needsReview: true, reviewReason: PAID_TWICE } });
+    expect(await resolveReview(owner(), { number: d.number, outcome: "refunded", note: "x" })).toEqual({ ok: false, error: SAY_WHAT_COMES_BACK });
+    // The van came back with it: the Owner unticks it, and it goes back on sale.
+    ok(
+      await resolveReview(owner(), {
+        number: d.number,
+        outcome: "refunded",
+        note: "Came back",
+        notReturnable: [],
+        keepOffShelf: [],
+        fulfilmentStatus: "OUT_FOR_DELIVERY",
+      }),
+    );
+    expect(await coralRow(1)).toMatchObject({ status: "AVAILABLE" });
+  });
+
+  test("refunded the extra payment refunds only the duplicate and keeps the order", async () => {
+    const p = await paidOrder([coral(0), salt(2)]);
+    // The shopper paid again on a second payment request.
+    await pay(await secondRequest(p));
+    expect(await orderOf(p.number)).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID", needsReview: true, reviewReason: PAID_TWICE });
+    const detail = ok(await getOrder(owner(), p.number)).order;
+    expect(detail).toMatchObject({ paidCents: 2 * p.totalCents, refundableCents: 2 * p.totalCents, extraCents: p.totalCents });
+    const onHand = (await saltRow()).onHand;
+
+    ok(
+      await resolveReview(owner(), {
+        number: p.number,
+        outcome: "refundedExtra",
+        note: "Refunded the second charge",
+        reference: "HP-2X",
+        fulfilmentStatus: "UNFULFILLED",
+      }),
+    );
+    const o = await orderOf(p.number);
+    // The order and its stock are untouched; only the second payment is refunded.
+    expect(o).toMatchObject({ status: "CONFIRMED", fulfilmentStatus: "UNFULFILLED", paymentStatus: "PARTIALLY_REFUNDED", needsReview: false });
+    const byCreated = [...o.payments].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    expect(byCreated.map((x) => [x.status, x.refundedCents])).toEqual([
+      ["COMPLETED", 0],
+      ["REFUNDED", p.totalCents],
+    ]);
+    expect(await coralRow(0)).toMatchObject({ status: "SOLD", soldChannel: "ONLINE" });
+    expect((await saltRow()).onHand).toBe(onHand);
+    expect(await db.inventoryMovement.count({ where: { orderId: p.orderId, type: { in: ["RETURN", "REVERSAL", "LIVESTOCK_LOSS"] } } })).toBe(0);
+    expect(await emails("order-cancelled")).toHaveLength(0);
+    expect((await audits("order.refund_recorded")).map((a) => a.after)).toEqual([expect.objectContaining({ amountCents: p.totalCents, reference: "HP-2X" })]);
+    expect((await audits("order.review_resolved")).map((a) => (a.after as { outcome: string }).outcome)).toEqual(["refundedExtra"]);
+    expect(o.history.at(-1)!.note).toContain("Review resolved: refunded the extra payment.");
+    expect(ok(await getOrder(owner(), p.number)).order).toMatchObject({ refundableCents: p.totalCents, extraCents: 0 });
+    // It can be prepared now.
+    ok(await advanceOrder(staff(), { number: p.number, to: "PREPARING", emailCustomer: true }));
+
+    // Flagged again with nothing extra left: refused, nothing recorded.
+    await db.order.update({ where: { id: p.orderId }, data: { needsReview: true } });
+    expect(await resolveReview(owner(), { number: p.number, outcome: "refundedExtra", note: "again" })).toEqual({
+      ok: false,
+      error: "Nothing was paid over the order total, or it has been refunded already.",
+    });
+    expect(await audits("order.refund_recorded")).toHaveLength(1);
+    // Only for an order that was supplied: a late payment whose items had gone is refunded in full instead.
+    const late = await place([coral(1)]);
+    await releaseOrder(late.number, "Hold expired", { type: "SYSTEM" });
+    await db.specimen.update({ where: { id: f.corals[1]!.id }, data: { status: "SOLD", soldChannel: "IN_STORE", soldAt: new Date() } });
+    await pay(late);
+    expect(await resolveReview(owner(), { number: late.number, outcome: "refundedExtra", note: "x" })).toEqual({
+      ok: false,
+      error: "This order wasn't supplied, so everything paid goes back. Use Refunded in HitPay.",
+    });
+  });
+});
+
+describe("refund owed after a paid cancel (I2, I3)", () => {
+  test("a paid cancel with money left is flagged until the refund is recorded, and the email says what is still to come", async () => {
+    const p = await paidOrder([coral(0), salt(2)]);
+    ok(await recordRefund(owner(), { number: p.number, amountCents: 1_000, reference: "HP-1", note: "Damaged bag" }));
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Customer changed their mind", notReturnable: [] }));
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "CANCELLED", paymentStatus: "PARTIALLY_REFUNDED", needsReview: true, reviewReason: REFUND_OWED });
+    expect((await audits("order.cancelled"))[0]!.after).toMatchObject({ refundOwedCents: p.totalCents - 1_000 });
+    // The email: what was refunded, and the rest still to come.
+    expect((await emails("order-cancelled"))[0]!.payload).toMatchObject({ paidCents: p.totalCents, refundableCents: p.totalCents - 1_000 });
+    const text = await cancelledText(p.number);
+    expect(text).toContain(`We've refunded ${fmt(1_000)}. We'll refund the remaining ${fmt(p.totalCents - 1_000)}.`);
+
+    // It shows in Needs review and on the Overview.
+    expect(ok(await listOrders(owner(), { tab: "review" })).orders.map((x) => x.number)).toEqual([p.number]);
+    expect(ok(await needsAttention(owner())).needsReview).toBe(1);
+    // Anonymise waits for the refund.
+    expect(await anonymiseCustomer(owner(), { id: o.customerId, email: "shopper@example.com" })).toEqual({
+      ok: false,
+      error: "Wait until open orders are finished or cancelled.",
+    });
+
+    // "Refunded in HitPay" on the cancelled order refunds what is left, clears the flag and touches no stock.
+    const stock = await saltRow();
+    const moves = await db.inventoryMovement.count();
+    const coralNow = await coralRow(0);
+    ok(await resolveReview(owner(), { number: p.number, outcome: "refunded", note: "Refunded the rest", reference: "HP-2" }));
+    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED", paymentStatus: "REFUNDED", needsReview: false });
+    expect(await saltRow()).toMatchObject({ onHand: stock.onHand, reserved: stock.reserved });
+    expect(await coralRow(0)).toMatchObject({ status: coralNow.status });
+    expect(await db.inventoryMovement.count()).toBe(moves);
+    expect((await audits("order.refund_recorded")).at(-1)!.after).toMatchObject({ amountCents: p.totalCents - 1_000, reference: "HP-2" });
+    expect(ok(await needsAttention(owner())).needsReview).toBe(0);
+    ok(await anonymiseCustomer(owner(), { id: o.customerId, email: "shopper@example.com" }));
+  });
+
+  test("recording the last of an owed refund clears the flag; a cancel with nothing left to refund isn't flagged", async () => {
+    const p = await paidOrder([salt(1)]);
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Out of stock after all", notReturnable: [] }));
+    expect(await orderOf(p.number)).toMatchObject({ needsReview: true, reviewReason: REFUND_OWED });
+    expect(await cancelledText(p.number)).toContain(`We'll refund the ${fmt(p.totalCents)} you paid.`);
+    ok(await recordRefund(owner(), { number: p.number, amountCents: 500, reference: "", note: "" }));
+    expect(await orderOf(p.number)).toMatchObject({ needsReview: true }); // some still owed
+    ok(await recordRefund(owner(), { number: p.number, amountCents: p.totalCents - 500, reference: "", note: "" }));
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ paymentStatus: "REFUNDED", needsReview: false });
+    expect(o.history.at(-1)!.note).toContain("Review resolved: refunded in HitPay. Refund recorded.");
+
+    // Refunded in full first, then cancelled: nothing owed, no flag, and the email says it was refunded.
+    const q = await paidOrder([salt(1)]);
+    ok(await recordRefund(owner(), { number: q.number, amountCents: q.totalCents, reference: "", note: "" }));
+    ok(await cancelOrder(owner(), { number: q.number, reason: "Refunded first", notReturnable: [] }));
+    expect(await orderOf(q.number)).toMatchObject({ status: "CANCELLED", needsReview: false });
+    expect(await cancelledText(q.number)).toContain(`We've refunded ${fmt(q.totalCents)}.`);
+    // An unpaid cancel says nothing about refunds.
+    const u = await place([salt(1)]);
+    ok(await cancelOrder(staff(), { number: u.number, reason: "Shopper phoned" }));
+    expect(await cancelledText(u.number)).toContain("It wasn't paid, so nothing was charged.");
+    expect(await cancelledText(u.number)).not.toMatch(/refund/i);
+    expect(await orderOf(u.number)).toMatchObject({ needsReview: false });
+  });
+});
+
+describe("payments that took money while the order awaits payment (M3, M2)", () => {
+  test("a manual refund is refused while the order awaits payment, and a correct payment later still sells it", async () => {
+    const p = await place([coral(0), salt(1)]);
+    await pay(p, { amount: "1.00" });
+    expect(await orderOf(p.number)).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true });
+    // HitPay's own amount is kept beside the amount asked for.
+    expect((await orderOf(p.number)).payments[0]).toMatchObject({ status: "COMPLETED", amountCents: p.totalCents, takenCents: 100 });
+    expect(await recordRefund(owner(), { number: p.number, amountCents: 100, reference: "", note: "" })).toEqual({
+      ok: false,
+      error: "This order hasn't been paid yet. Use Needs review once the payment is sorted out.",
+    });
+    expect(ok(await getOrder(owner(), p.number)).order).toMatchObject({ paidCents: 100, refundableCents: 100, can: { refund: false } });
+
+    // The right amount on a second request: the order is sold, not taken for a repeat.
+    await pay(await secondRequest(p));
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID", needsReview: true, reviewReason: "Paid amount doesn't match the order total" });
+    expect(await coralRow(0)).toMatchObject({ status: "SOLD", soldChannel: "ONLINE" });
+    expect(ok(await getOrder(owner(), p.number)).order).toMatchObject({ paidCents: p.totalCents + 100, extraCents: 100 });
+
+    // Refunding the extra gives back the S$1.00 payment, not part of the right one.
+    ok(await resolveReview(owner(), { number: p.number, outcome: "refundedExtra", note: "Refunded the S$1 payment" }));
+    const after = await orderOf(p.number);
+    expect(after.payments.map((x) => [x.takenCents, x.status, x.refundedCents]).sort()).toEqual(
+      [
+        [100, "REFUNDED", 100],
+        [p.totalCents, "COMPLETED", 0],
+      ].sort(),
+    );
+    expect(after).toMatchObject({ status: "CONFIRMED", paymentStatus: "PARTIALLY_REFUNDED", needsReview: false });
+  });
+});
+
+describe("staff cancelling an unpaid order (M4)", () => {
+  test("its HitPay page is closed, and a payment that still arrives is refund needed, never a sale", async () => {
+    const p = await place([coral(0), salt(1)]);
+    ok(await cancelOrder(staff(), { number: p.number, reason: "Shopper phoned to cancel" }));
+    // The release happened, then the open request was closed at (the fake) HitPay.
+    expect((await fakeRequests()).filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([`/v1/payment-requests/${p.requestId}`]);
+    expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE" });
+
+    // A payment that was already under way still arrives.
+    await pay(p);
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({
+      status: "CANCELLED",
+      fulfilmentStatus: "CANCELLED",
+      paymentStatus: "PAID",
+      needsReview: true,
+      reviewReason: "Paid after the order was cancelled; refund needed",
+    });
+    // Never re-confirmed: nothing sold, no confirmation; the customer is told it will be refunded.
+    expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE" });
+    expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 0 });
+    expect(await emails(ORDER_CONFIRMATION_TEMPLATE)).toHaveLength(0);
+    const late = await emails("order-paid-late");
+    expect(late).toHaveLength(1);
+    expect(late[0]!.payload).toMatchObject({ lateBecause: "cancelled" });
+    // Refunded in HitPay settles it, with no stock change.
+    ok(await resolveReview(owner(), { number: p.number, outcome: "refunded", note: "Refunded" }));
+    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED", paymentStatus: "REFUNDED", needsReview: false });
+  });
+
+  test("closing the HitPay page is best effort: a failure is logged without secrets and never blocks the cancel", async () => {
+    const p = await place([coral(0)]);
+    await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "down" }), headers: { "content-type": "application/json" } });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      ok(await cancelOrder(staff(), { number: p.number, reason: "Shopper phoned" }));
+    } finally {
+      await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "ok" }), headers: { "content-type": "application/json" } });
+    }
+    const logged = JSON.stringify(error.mock.calls);
+    error.mockRestore();
+    expect(logged).toContain(`${p.number}: closing the HitPay request failed`);
+    expect(logged).not.toContain(FAKE.apiKey);
+    expect(logged).not.toContain("shopper@example.com");
+    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED" });
+    expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE" });
   });
 });

@@ -78,6 +78,21 @@ export function canCancel({ paymentStatus, role, ...flags }: { paymentStatus: Pa
   return can({ id: "-", role, status: "ACTIVE", grantedPermissions: [] }, cancelPermission(paymentStatus, flags));
 }
 
+/**
+ * An order's review reasons with `reason` added at the end: distinct reasons joined with "; ", none repeated, so a later
+ * flag can never hide an earlier one ("refund needed", say). The webhook and the orders service both flag through here.
+ */
+export function addReviewReason(now: string | null, reason: string): string {
+  const has = !!now && (now === reason || now.startsWith(`${reason}; `) || now.endsWith(`; ${reason}`) || now.includes(`; ${reason}; `));
+  return !now ? reason : has ? now : `${now}; ${reason}`;
+}
+
+/** Whether the order's review reasons include `reason` (one of the distinct "; "-joined reasons). */
+export const hasReviewReason = (now: string | null, reason: string): boolean => !!now && now.split("; ").includes(reason);
+
+/** The fulfilment steps at which the items have left the shop (on their way or handed over). */
+export const LEFT_THE_SHOP: readonly FulfilmentStatus[] = ["OUT_FOR_DELIVERY", "COLLECTED", "DELIVERED"];
+
 export const FULFILMENT_LABEL: Record<FulfilmentStatus, string> = {
   UNFULFILLED: "Unfulfilled",
   PREPARING: "Preparing",
@@ -96,6 +111,14 @@ export const PAYMENT_LABEL: Record<PaymentStatus, string> = {
   EXPIRED: "Expired",
   REFUNDED: "Refunded",
   PARTIALLY_REFUNDED: "Partially refunded",
+};
+
+export const ORDER_LABEL: Record<OrderStatus, string> = {
+  PENDING_PAYMENT: "Awaiting payment",
+  CONFIRMED: "Confirmed",
+  COMPLETED: "Completed",
+  CANCELLED: "Cancelled",
+  EXPIRED: "Expired",
 };
 
 export const METHOD_LABEL: Record<FulfilmentMethod, string> = { COLLECTION: "Collection", DELIVERY: "Delivery" };

@@ -3,14 +3,20 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { run, type Result } from "@/modules/shared/service";
-import { limitOf, MONEY_PAYMENTS, num, PAID_AT, paidOrdersSql, requireReports, type ListOpts } from "./common";
-import type { DayRange } from "./range";
+import type { OrderStatus, PaymentStatus } from "@/modules/orders/fulfilment";
+import { limitOf, MONEY_PAYMENTS, num, PAID_AT, requireReports, TAKEN, type ListOpts } from "./common";
+import { rangeInstants, type DayRange } from "./range";
 
 /**
- * Payments reconciliation (Deliverable 6 §8), for matching against HitPay's payouts: the paid orders of the range (the
- * same set as Sales), one row per payment that took money, oldest first. An order is in the range by its first payment, so
- * a second payment for it is listed with it even when that one was paid on a later day. Each row has HitPay's payment request id and payment
- * id, the method, HitPay's fee and what was refunded. Order numbers only, never customer names.
+ * Payments reconciliation (Deliverable 6 §8), for matching against HitPay's payouts: every payment that took money
+ * (COMPLETED, or REFUNDED once given back) and was confirmed inside the range, one row each, oldest first, whatever its
+ * order's status: money HitPay took on an order that never became paid (an amount that didn't match, then the hold
+ * expired) is in HitPay's payout too, so it is listed, with the order's status beside it. The amount is what HitPay
+ * took (`takenCents` when the webhook recorded it). Each row has HitPay's payment request id and payment id, the
+ * method, HitPay's fee and what was refunded. Order numbers only, never customer names.
+ *
+ * Sales counts paid orders by their first payment, so its gross can differ from this total: a second payment on a
+ * later day is listed on its own day here, and money on an order that isn't paid is listed here only.
  *
  * The fee isn't a column: it is read from HitPay's own record of the payment, the `fees` of the matching payment in a
  * correctly signed event stored for it (the latest), when it is a plain amount. Otherwise it is left blank.
@@ -25,7 +31,9 @@ export type ReconciliationRow = {
   method: string | null;
   feeCents: number | null;
   refundedCents: number;
-  paymentStatus: "PAID" | "PARTIALLY_REFUNDED" | "REFUNDED";
+  /** The order's payment status, and its status (Expired, say, for money taken on an order that never became paid). */
+  paymentStatus: PaymentStatus;
+  orderStatus: OrderStatus;
 };
 export type ReconciliationReport = {
   rows: ReconciliationRow[];
@@ -34,13 +42,13 @@ export type ReconciliationReport = {
   capped: boolean;
 };
 
-/** Every money payment of the range's paid orders, with the fee read from the stored HitPay event. */
+/** Every money payment confirmed inside the range, with the fee read from the stored HitPay event. */
 function paymentsSql(range: DayRange): Prisma.Sql {
+  const { from, to } = rangeInstants(range);
   return Prisma.sql`
-    WITH paid AS (${paidOrdersSql(range)}),
-    rows AS (
-      SELECT o.number, o."paymentStatus"::text AS "paymentStatus", ${PAID_AT} AS "paidAt",
-        pay."amountCents", pay."providerPaymentRequestId" AS "requestId", pay."providerPaymentId" AS "paymentId",
+    WITH rows AS (
+      SELECT o.number, o."paymentStatus"::text AS "paymentStatus", o."status"::text AS "orderStatus", ${PAID_AT} AS "paidAt",
+        ${TAKEN} AS "amountCents", pay."providerPaymentRequestId" AS "requestId", pay."providerPaymentId" AS "paymentId",
         pay.method, pay."refundedCents",
         (SELECT x->>'fees'
           FROM "PaymentEvent" e
@@ -48,9 +56,9 @@ function paymentsSql(range: DayRange): Prisma.Sql {
           WHERE e."paymentId" = pay.id AND e."signatureValid" AND x->>'id' = pay."providerPaymentId"
           ORDER BY e."receivedAt" DESC, e.id DESC
           LIMIT 1) AS "feeText"
-      FROM paid
-      JOIN "Order" o ON o.id = paid.id
-      JOIN "Payment" pay ON pay."orderId" = o.id AND pay.status IN (${MONEY_PAYMENTS})
+      FROM "Payment" pay
+      JOIN "Order" o ON o.id = pay."orderId"
+      WHERE pay.status IN (${MONEY_PAYMENTS}) AND ${PAID_AT} BETWEEN ${from} AND ${to}
     ),
     fees AS (
       SELECT rows.*, CASE WHEN "feeText" ~ '^[0-9]{1,7}([.][0-9]{1,2})?$' THEN round("feeText"::numeric * 100)::int END AS "feeCents"
@@ -65,7 +73,7 @@ export function paymentsReconciliation(actor: Actor, q: DayRange, opts: ListOpts
     const [rows, [t]] = await Promise.all([
       prisma.$queryRaw<ReconciliationRow[]>`
         ${paymentsSql(q)}
-        SELECT number, "paidAt", "amountCents", "requestId", "paymentId", method, "feeCents", "refundedCents", "paymentStatus"
+        SELECT number, "paidAt", "amountCents", "requestId", "paymentId", method, "feeCents", "refundedCents", "paymentStatus", "orderStatus"
         FROM fees ORDER BY "paidAt", number, "requestId"
         LIMIT ${limit + 1}`,
       prisma.$queryRaw<{ payments: number; amount: bigint | null; fee: bigint | null; feesKnown: number; refunded: bigint | null }[]>`

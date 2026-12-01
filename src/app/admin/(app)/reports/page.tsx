@@ -4,8 +4,8 @@ import { Download } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
-import { PAYMENT_LABEL } from "@/modules/orders/fulfilment";
-import { cappedNote, CHANNEL_LABEL, LIVESTOCK_SCOPE, noCostNote, SECOND_PAYMENT_NOTE } from "@/modules/reports/export";
+import { ORDER_LABEL, PAYMENT_LABEL } from "@/modules/orders/fulfilment";
+import { cappedNote, CHANNEL_LABEL, LIVESTOCK_SCOPE, noCostNote, PAYMENTS_SCOPE_NOTE, REFUND_PERIOD_NOTE, SECTIONS_NOTE } from "@/modules/reports/export";
 import { livestockReport } from "@/modules/reports/livestock";
 import {
   addDays,
@@ -34,7 +34,7 @@ export const metadata: Metadata = { title: "Reports" };
 /** What each tab shows, under the page title. */
 const SUBTITLE: Record<ReportQuery["report"], string> = {
   sales: "Paid orders by Singapore day, week or month. Money in S$.",
-  sections: "What the paid orders bought, by shop section, with delivery fees. Money in S$.",
+  sections: "What the paid orders bought, by shop section, with delivery fees and refunds. Money in S$.",
   livestock: LIVESTOCK_SCOPE,
   valuation: "Stock on hand now, valued at cost. Money in S$.",
   payments: "Each payment HitPay took, for matching HitPay's payouts. Money in S$.",
@@ -175,6 +175,7 @@ async function Sales({ actor, q }: { actor: Actor; q: ReportQuery }) {
         Each paid order counts once, in the day, week or month of its first payment. Gross includes delivery; net is gross less refunds.
         {q.group === "week" && " Weeks run Monday to Sunday; the first and last weeks count only the days inside the range."}
       </p>
+      <p className="mt-1 text-fg-2">{REFUND_PERIOD_NOTE}</p>
       <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Group by">
         {GROUPS.map((g) => (
           <Link key={g} href={href({ ...q, group: g })} aria-current={g === q.group ? "true" : undefined} className={pill(g === q.group)}>
@@ -216,14 +217,16 @@ async function Sections({ actor, q }: { actor: Actor; q: ReportQuery }) {
   const r = ok(await salesBySection(actor, q));
   return (
     <>
-      <p className="mt-1 text-fg-2">
-        Item lines of the paid orders in the range, by shop section, then delivery fees. The total equals the Sales gross for the same range.
-      </p>
+      <p className="mt-1 text-fg-2">{SECTIONS_NOTE}</p>
       <ReportTable
         caption="Sales by section"
         columns={[{ label: "Section" }, { label: "Quantity", numeric: true }, { label: "Amount", numeric: true }]}
         rows={r.rows.map((x) => ({ key: x.key, id: x.key, cells: [x.label, x.quantity ?? null, formatPrice(x.amountCents)] }))}
-        foot={["Total", null, formatPrice(r.totalCents)]}
+        foot={["Total (gross)", null, formatPrice(r.totalCents)]}
+        after={[
+          { key: "refunds", cells: ["Refunds", null, formatPrice(-r.refundsCents)] },
+          { key: "net", cells: ["Net", null, formatPrice(r.netCents)] },
+        ]}
       />
     </>
   );
@@ -351,12 +354,12 @@ async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
   return (
     <>
       <p className="mt-1 text-fg-2">
-        Each payment HitPay took for the paid orders of the range, for matching against HitPay&apos;s payouts. Fees come from HitPay&apos;s own record of the
-        payment, where it gives one.
+        Each payment HitPay took in the range, for matching against HitPay&apos;s payouts. Fees come from HitPay&apos;s own record of the payment, where it
+        gives one.
       </p>
-      <p className="mt-1 text-fg-2">{SECOND_PAYMENT_NOTE}</p>
+      <p className="mt-1 text-fg-2">{PAYMENTS_SCOPE_NOTE}</p>
       {r.rows.length === 0 ? (
-        <p className="mt-4 text-fg-2">No paid orders in this range.</p>
+        <p className="mt-4 text-fg-2">No payments in this range.</p>
       ) : (
         <ReportTable
           caption="Payments"
@@ -371,6 +374,7 @@ async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
             { label: "Fee", numeric: true },
             { label: "Refunded", numeric: true },
             { label: "Payment status" },
+            { label: "Order status" },
           ]}
           rows={r.rows.map((x) => ({
             key: x.requestId,
@@ -387,6 +391,7 @@ async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
               money(x.feeCents),
               formatPrice(x.refundedCents),
               PAYMENT_LABEL[x.paymentStatus],
+              ORDER_LABEL[x.orderStatus],
             ],
           }))}
           foot={[
@@ -405,6 +410,7 @@ async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
               )}
             </>,
             formatPrice(t.refundedCents),
+            null,
             null,
           ]}
         />

@@ -424,7 +424,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   const sizes = priced.items.flatMap((i) => (i.kind === "variant" ? [i] : [])).sort((a, b) => ascending(a.inventoryItemId, b.inventoryItemId));
   for (const s of sizes) {
     const held = await tx.$queryRaw<{ id: string }[]>`
-      UPDATE "InventoryItem" SET "reserved" = "reserved" + ${s.qty}, "updatedAt" = now()
+      UPDATE "InventoryItem" SET "reserved" = "reserved" + ${s.qty}, "updatedAt" = (now() AT TIME ZONE 'UTC')
       WHERE id = ${s.inventoryItemId} AND "onHand" - "reserved" >= ${s.qty}
       RETURNING id`;
     if (held.length) continue;
@@ -437,7 +437,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   const corals = priced.items.flatMap((i) => (i.kind === "specimen" ? [i] : [])).sort((a, b) => ascending(a.specimenId, b.specimenId));
   for (const c of corals) {
     const held = await tx.$queryRaw<{ priceCents: number }[]>`
-      UPDATE "Specimen" SET "status" = 'RESERVED', "reservedOrderId" = ${order.id}, "reservedUntil" = ${holdEndsAt}::timestamp, "updatedAt" = now()
+      UPDATE "Specimen" SET "status" = 'RESERVED', "reservedOrderId" = ${order.id}, "reservedUntil" = ${holdEndsAt}::timestamp, "updatedAt" = (now() AT TIME ZONE 'UTC')
       WHERE id = ${c.specimenId} AND "status" = 'AVAILABLE' AND "productId" = ${c.productId}
       RETURNING "priceCents"`;
     if (!held.length) gone.set(c.key, justBought(c.code));
@@ -713,7 +713,7 @@ export async function releaseOrder(
         const flipped = await tx.stockReservation.updateMany({ where: { id: h.id, status: "ACTIVE" }, data: { status: "RELEASED", resolvedAt: now } });
         if (!flipped.count) continue;
         const back = await tx.$executeRaw`
-          UPDATE "InventoryItem" SET "reserved" = "reserved" - ${h.quantity}, "updatedAt" = now()
+          UPDATE "InventoryItem" SET "reserved" = "reserved" - ${h.quantity}, "updatedAt" = (now() AT TIME ZONE 'UTC')
           WHERE id = ${h.inventoryItemId} AND "reserved" >= ${h.quantity}`;
         if (back !== 1) throw new Error(`Stock reservation ${h.id} is more than the stock row holds`);
       }
@@ -722,7 +722,7 @@ export async function releaseOrder(
       const lines = await tx.orderItem.findMany({ where: { orderId: o.id, specimenId: { not: null } }, select: { specimenId: true } });
       for (const specimenId of lines.map((l) => l.specimenId!).sort(ascending)) {
         const back = await tx.$queryRaw<{ id: string }[]>`
-          UPDATE "Specimen" SET "status" = 'AVAILABLE', "reservedOrderId" = NULL, "reservedUntil" = NULL, "updatedAt" = now()
+          UPDATE "Specimen" SET "status" = 'AVAILABLE', "reservedOrderId" = NULL, "reservedUntil" = NULL, "updatedAt" = (now() AT TIME ZONE 'UTC')
           WHERE id = ${specimenId} AND "reservedOrderId" = ${o.id} AND "status" = 'RESERVED'
           RETURNING id`;
         if (back.length)

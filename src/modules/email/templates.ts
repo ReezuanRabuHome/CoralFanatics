@@ -185,7 +185,9 @@ function paidLate(p: OrderEmailPayload): RenderedEmail {
     {
       lines: [
         `Hi ${p.customer.name},`,
-        `We received your payment of ${formatPrice(paid)} for order ${p.number} after its hold had ended, and by then some of its items had sold. We'll refund your payment.`,
+        p.lateBecause === "cancelled"
+          ? `We received your payment of ${formatPrice(paid)} for order ${p.number} after the order had been cancelled. We'll refund your payment.`
+          : `We received your payment of ${formatPrice(paid)} for order ${p.number} after its hold had ended, and by then some of its items had sold. We'll refund your payment.`,
       ],
     },
     {
@@ -228,9 +230,23 @@ function outForDelivery(p: OrderEmailPayload): RenderedEmail {
   return { subject: title, html, text };
 }
 
-function cancelled(p: OrderEmailPayload): RenderedEmail {
+/**
+ * What the cancelled email says about money: what was refunded already, what is still to come, or that nothing was
+ * charged. An email queued before `refundableCents` existed reads as nothing refunded yet.
+ */
+function cancelledMoney(p: OrderEmailPayload): string {
   const paid = p.paidCents ?? 0;
-  const money = paid > 0 ? `We'll refund the ${formatPrice(paid)} you paid. Refunds go back to the way you paid.` : "It wasn't paid, so nothing was charged.";
+  if (paid <= 0) return "It wasn't paid, so nothing was charged.";
+  const owed = Math.min(paid, Math.max(0, p.refundableCents ?? paid));
+  const done = paid - owed;
+  const how = "Refunds go back to the way you paid.";
+  if (done === 0) return `We'll refund the ${formatPrice(paid)} you paid. ${how}`;
+  if (owed === 0) return `We've refunded ${formatPrice(done)}. ${how}`;
+  return `We've refunded ${formatPrice(done)}. We'll refund the remaining ${formatPrice(owed)}. ${how}`;
+}
+
+function cancelled(p: OrderEmailPayload): RenderedEmail {
+  const money = cancelledMoney(p);
   const blocks: Block[] = [{ lines: [`Hi ${p.customer.name},`, `We have cancelled your order ${p.number}. ${money}`] }, "items", contactBlock(p)];
   const title = `Your order ${p.number} has been cancelled`;
   const { html, text } = layout(title, p, blocks);

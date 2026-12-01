@@ -7,14 +7,17 @@ import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { ORDER_CANCELLED_TEMPLATE, OUT_FOR_DELIVERY_TEMPLATE, READY_FOR_COLLECTION_TEMPLATE } from "@/modules/checkout/order-email";
 import { withDeadlockRetry } from "@/lib/db-retry";
+import { closeOpenRequests, paymentsForClosing } from "@/modules/checkout/order-access";
 import { ascending, releaseOrder } from "@/modules/checkout/service";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { allows, moneyPayments, NOT_FOUND, orderNumber as number, paidOf, refundableOf, refundedOf } from "./common";
 import { queueCustomerEmail } from "./email";
 import {
+  addReviewReason,
   cancelPermission,
   FULFILMENT_STATUSES,
   isPaidStatus,
+  LEFT_THE_SHOP,
   isPlainUnpaid,
   previousFulfilment,
   type CancelFlags,
@@ -56,6 +59,13 @@ const CLOSED = "This order is already closed.";
 const NOT_IN_ORDER = "That item isn't in this order.";
 const NOTHING_TO_REFUND = "Nothing paid on this order is left to refund.";
 const CANT_FULFIL = "This order's items weren't sold to it, so it can't be fulfilled. Refund it instead.";
+const NOT_PAID_YET = "This order hasn't been paid yet. Use Needs review once the payment is sorted out.";
+const SAY_WHAT_COMES_BACK = "This order has left the shop. Refresh the page and choose which items come back before closing it.";
+const NO_EXTRA = "Nothing was paid over the order total, or it has been refunded already.";
+const EXTRA_NOT_SOLD = "This order wasn't supplied, so everything paid goes back. Use Refunded in HitPay.";
+
+/** The review reason a paid order gets when it is cancelled with money still to give back (until the refund is recorded). */
+export const REFUND_OWED = "Cancelled after payment: refund to record";
 
 const coralCode = z
   .string()
@@ -81,6 +91,7 @@ type LockedOrder = {
   reviewReason: string | null;
   customerId: string;
   contactEmail: string;
+  totalCents: number;
 };
 
 /** The Order row, FOR UPDATE: whoever holds it decides (releaseOrder and the webhook take it first too). */
@@ -88,7 +99,7 @@ async function lockOrder(tx: Tx, orderNumber: string): Promise<LockedOrder | nul
   const rows = await tx.$queryRaw<LockedOrder[]>`
     SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus",
       "fulfilmentStatus"::text AS "fulfilmentStatus", "fulfilmentMethod"::text AS "fulfilmentMethod",
-      "needsReview", "reviewReason", "customerId", "contactEmail"
+      "needsReview", "reviewReason", "customerId", "contactEmail", "totalCents"
     FROM "Order" WHERE number = ${orderNumber} FOR UPDATE`;
   return rows[0] ?? null;
 }
@@ -102,11 +113,22 @@ const audit = (tx: Tx, actor: Actor, action: string, o: { id: string }, before: 
 
 /**
  * Records a refund the Owner made in HitPay's dashboard (spec Decision 2): spread over the order's payments oldest
- * first, each up to what it took; a payment given back in full becomes REFUNDED. The order's payment status becomes
- * REFUNDED when everything paid has gone back, otherwise PARTIALLY_REFUNDED. Never touches stock. `o` is locked.
+ * first, each up to what it took; a payment given back in full becomes REFUNDED. For the extra payment of a "paid
+ * twice" (`extra`), the payment left with exactly that amount goes first (the odd one when an amount didn't match,
+ * the newest when two were the same), then the others newest first. The order's payment status becomes REFUNDED when
+ * everything paid has gone back, otherwise PARTIALLY_REFUNDED. Never touches stock. `o` is locked.
  */
-async function refundTx(tx: Tx, actor: Actor, o: LockedOrder, r: { amountCents: number; reference: string; note: string }): Promise<{ left: number }> {
-  const payments = await moneyPayments(tx, o.id);
+async function refundTx(
+  tx: Tx,
+  actor: Actor,
+  o: LockedOrder,
+  r: { amountCents: number; reference: string; note: string },
+  opts: { extra?: boolean } = {},
+): Promise<{ left: number }> {
+  const oldestFirst = await moneyPayments(tx, o.id);
+  const exact = (p: (typeof oldestFirst)[number]) => p.amountCents - p.refundedCents === r.amountCents;
+  const newestFirst = [...oldestFirst].reverse();
+  const payments = opts.extra ? [...newestFirst.filter(exact), ...newestFirst.filter((p) => !exact(p))] : oldestFirst;
   const left = refundableOf(payments);
   if (left <= 0) refuse(NOTHING_TO_REFUND);
   if (r.amountCents > left) refuse(`A refund can't be more than what was paid and not yet refunded (${formatPrice(left)}).`);
@@ -198,6 +220,16 @@ export function advanceOrder(actor: Actor, input: unknown): Promise<Result<{ ful
 
 // ── Cancel ──
 
+/** Coral IDs from the order that can't go back on sale (died, or already handed over): they go to Unavailable, Lost. */
+const notReturnableSchema = z.array(coralCode).max(100);
+/**
+ * Size (variant) ids of counted lines already handed over: they don't go back on the shelf (no onHand change), and
+ * the audit row lists them. The default is that everything sold comes back.
+ */
+const keepOffShelfSchema = z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, NOT_IN_ORDER)).max(100);
+/** The fulfilment step the screen showed. If the order has moved on since, the action is refused as changed. */
+const shownStepSchema = z.enum(FULFILMENT_STATUSES as [FulfilmentStatus, ...FulfilmentStatus[]]).optional();
+
 const cancelSchema = z.object({
   number,
   reason: z
@@ -205,18 +237,9 @@ const cancelSchema = z.object({
     .trim()
     .min(1, "Say why the order is cancelled.")
     .max(300, "Keep the reason under 300 characters."),
-  /** Coral IDs from the order that can't go back on sale (died, or already handed over): they go to Unavailable, Lost. */
-  notReturnable: z.array(coralCode).max(100).default([]),
-  /**
-   * Size (variant) ids of counted lines already handed over: they don't go back on the shelf (no onHand change), and
-   * the audit row lists them. The default is that everything sold comes back.
-   */
-  keepOffShelf: z
-    .array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, NOT_IN_ORDER))
-    .max(100)
-    .default([]),
-  /** The fulfilment step the screen showed. If the order has moved on since, the cancel is refused as changed. */
-  fulfilmentStatus: z.enum(FULFILMENT_STATUSES as [FulfilmentStatus, ...FulfilmentStatus[]]).optional(),
+  notReturnable: notReturnableSchema.default([]),
+  keepOffShelf: keepOffShelfSchema.default([]),
+  fulfilmentStatus: shownStepSchema,
 });
 
 /**
@@ -235,13 +258,38 @@ const cancelRefusal = (paymentStatus: PaymentStatus, flags: CancelFlags) =>
  * Cancelled, history, audit and the customer's email.
  */
 async function afterUnpaidCancel(tx: Tx, actor: Actor, o: LockedOrder, reason: string): Promise<void> {
-  changedUnless((await tx.order.updateMany({ where: { id: o.id, fulfilmentStatus: o.fulfilmentStatus }, data: { fulfilmentStatus: "CANCELLED" } })).count);
+  // An order awaiting payment can still have taken money (an amount that didn't match): that refund is tracked too.
+  const money = refundMoney(await moneyPayments(tx, o.id));
+  const owed = owedFlag(o, money);
+  changedUnless(
+    (await tx.order.updateMany({ where: { id: o.id, fulfilmentStatus: o.fulfilmentStatus }, data: { fulfilmentStatus: "CANCELLED", ...owed } })).count,
+  );
   await tx.orderStatusHistory.create({
     data: { orderId: o.id, field: "FULFILMENT", fromValue: o.fulfilmentStatus, toValue: "CANCELLED", ...user(actor), note: reason },
   });
-  const paidCents = paidOf(await moneyPayments(tx, o.id));
-  await audit(tx, actor, "order.cancelled", o, { status: "PENDING_PAYMENT", fulfilmentStatus: o.fulfilmentStatus }, { number: o.number, reason, paid: false });
-  await queueCustomerEmail(tx, o, ORDER_CANCELLED_TEMPLATE, { paidCents });
+  await audit(
+    tx,
+    actor,
+    "order.cancelled",
+    o,
+    { status: "PENDING_PAYMENT", fulfilmentStatus: o.fulfilmentStatus },
+    { number: o.number, reason, paid: false, ...(owed.needsReview ? { refundOwedCents: money.refundableCents } : {}) },
+  );
+  await queueCustomerEmail(tx, o, ORDER_CANCELLED_TEMPLATE, money);
+}
+
+/** What the cancelled email (and the refund-owed flag) need: everything paid, and what of it is still to refund. */
+const refundMoney = (payments: Awaited<ReturnType<typeof moneyPayments>>) => ({ paidCents: paidOf(payments), refundableCents: refundableOf(payments) });
+
+/**
+ * The review flag a cancelled order gets while money is still to go back (REFUND_OWED, merged with any reason it
+ * already has), so it stays in Needs review and on the Overview until the refund is recorded. Updates `o`.
+ */
+function owedFlag(o: LockedOrder, money: { refundableCents: number }): { needsReview?: true; reviewReason?: string } {
+  if (money.refundableCents <= 0) return {};
+  o.needsReview = true;
+  o.reviewReason = addReviewReason(o.reviewReason, REFUND_OWED);
+  return { needsReview: true, reviewReason: o.reviewReason };
 }
 
 /**
@@ -256,6 +304,8 @@ async function cancelUnpaid(
   opts: { expected?: FulfilmentStatus; also?: (tx: Tx, o: LockedOrder) => Promise<void> } = {},
 ): Promise<void> {
   const may = await allows(actor);
+  // Read before the release (which marks open payments EXPIRED), so the open HitPay pages can be closed after it.
+  const payments = await paymentsForClosing(orderNumber);
   const r = await releaseOrder(
     orderNumber,
     reason,
@@ -275,13 +325,17 @@ async function cancelUnpaid(
     },
   );
   if (!r.released) refuse(CHANGED);
+  // Only after the release really happened: close the order's open HitPay pages, so the customer can't pay for an order
+  // that is cancelled (best effort: logged, never blocking). A payment that still arrives is "refund needed" (webhook).
+  await closeOpenRequests(orderNumber, payments);
 }
 
 /**
  * Cancels a paid order (spec Decision 1), the order row already locked: corals go back to Available with the sale
  * cleared (REVERSAL), or to Unavailable, Lost when marked not returnable (LIVESTOCK_LOSS); counted stock comes back
  * (onHand += quantity, RETURN), except sizes listed in `keepOffShelf` (already handed over), which stay off the shelf.
- * The payment is left as it is: the Owner records the refund.
+ * The payment is left as it is: the Owner records the refund. While money is still to go back the order is flagged
+ * for review (REFUND_OWED), and the customer's email says what was refunded and what is still to come.
  */
 async function cancelPaidTx(
   tx: Tx,
@@ -336,7 +390,7 @@ async function cancelPaidTx(
   for (const id of [...stock.keys()].sort(ascending)) {
     const { qty, label } = stock.get(id)!;
     const after = await tx.$queryRaw<{ onHand: number }[]>`
-      UPDATE "InventoryItem" SET "onHand" = "onHand" + ${qty}, "updatedAt" = now() WHERE id = ${id} RETURNING "onHand"`;
+      UPDATE "InventoryItem" SET "onHand" = "onHand" + ${qty}, "updatedAt" = (now() AT TIME ZONE 'UTC') WHERE id = ${id} RETURNING "onHand"`;
     if (after.length !== 1) throw new Error(`${o.number}: a stock row is missing`);
     await tx.inventoryMovement.create({
       data: {
@@ -396,12 +450,14 @@ async function cancelPaidTx(
     (isLost ? lostCodes : returned).push(c.code);
   }
 
-  // 4. The order.
+  // 4. The order. With money still to give back it is flagged until the refund is recorded (REFUND_OWED).
+  const money = refundMoney(await moneyPayments(tx, o.id));
+  const owed = owedFlag(o, money);
   changedUnless(
     (
       await tx.order.updateMany({
         where: { id: o.id, status: o.status, fulfilmentStatus: o.fulfilmentStatus },
-        data: { status: "CANCELLED", fulfilmentStatus: "CANCELLED" },
+        data: { status: "CANCELLED", fulfilmentStatus: "CANCELLED", ...owed },
       })
     ).count,
   );
@@ -424,10 +480,10 @@ async function cancelPaidTx(
       stock: returnedStock,
       keptOffShelf: [...kept.values()],
       ...(untouched.length ? { notSoldToThisOrder: untouched } : {}),
+      ...(owed.needsReview ? { refundOwedCents: money.refundableCents } : {}),
     },
   );
-  const paidCents = paidOf(await moneyPayments(tx, o.id));
-  await queueCustomerEmail(tx, o, ORDER_CANCELLED_TEMPLATE, { paidCents });
+  await queueCustomerEmail(tx, o, ORDER_CANCELLED_TEMPLATE, money);
   o.status = "CANCELLED";
   o.fulfilmentStatus = "CANCELLED";
 }
@@ -481,7 +537,13 @@ const refundSchema = z.object({
   note: z.string().trim().max(500, "Keep the note under 500 characters.").default(""),
 });
 
-/** Records a refund made in HitPay's dashboard (spec Decision 2). Owner only; never changes stock. */
+/**
+ * Records a refund made in HitPay's dashboard (spec Decision 2). Owner only; never changes stock.
+ *
+ * Refused on an order still awaiting payment (one that took an amount that didn't match): its payment status belongs to
+ * the webhook and the expiry worker until it is settled, so that refund goes through Needs review ("Refunded in HitPay").
+ * On a cancelled order flagged only because its refund was owed (REFUND_OWED), recording the last of it clears the flag.
+ */
 export function recordRefund(actor: Actor, input: unknown): Promise<Result<{ paymentStatus: PaymentStatus; refundedCents: number; refundableCents: number }>> {
   return run(async () => {
     await requireCan(actor, "orders.refund", OWNER_REFUND);
@@ -489,7 +551,10 @@ export function recordRefund(actor: Actor, input: unknown): Promise<Result<{ pay
     return withDeadlockRetry(() =>
       prisma.$transaction(async (tx) => {
         const o = (await lockOrder(tx, d.number)) ?? refuse(NOT_FOUND);
+        if (o.status === "PENDING_PAYMENT") refuse(NOT_PAID_YET);
         const { left } = await refundTx(tx, actor, o, d);
+        if (left === 0 && o.status === "CANCELLED" && o.needsReview && o.reviewReason === REFUND_OWED)
+          await clearReview(tx, actor, o, "refunded", "Refund recorded.");
         return { paymentStatus: o.paymentStatus, refundedCents: refundedOf(await moneyPayments(tx, o.id)), refundableCents: left };
       }, TX),
     );
@@ -498,20 +563,35 @@ export function recordRefund(actor: Actor, input: unknown): Promise<Result<{ pay
 
 // ── Review ──
 
+type ReviewOutcome = "refunded" | "refundedExtra" | "fulfil";
+
 const reviewSchema = z.object({
   number,
-  outcome: z.enum(["refunded", "fulfil"], { error: "Choose what was decided." }),
+  outcome: z.enum(["refunded", "refundedExtra", "fulfil"], { error: "Choose what was decided." }),
   note: z
     .string({ error: "Add a note saying what was decided." })
     .trim()
     .min(1, "Add a note saying what was decided.")
     .max(500, "Keep the note under 500 characters."),
-  /** HitPay's refund reference, for "Refunded in HitPay". */
+  /** HitPay's refund reference, for "Refunded in HitPay" and "Refunded the extra payment". */
   reference: z.string().trim().max(100, "Keep the reference under 100 characters.").default(""),
+  /**
+   * "Refunded in HitPay" on a sold order: what doesn't come back, as for cancelOrder. Required (even empty) once the
+   * order has left the shop (out for delivery, collected or delivered), so its stock never goes back without a choice.
+   */
+  notReturnable: notReturnableSchema.optional(),
+  keepOffShelf: keepOffShelfSchema.optional(),
+  fulfilmentStatus: shownStepSchema,
 });
 
+const OUTCOME_WORDS: Record<ReviewOutcome, string> = {
+  fulfil: "fulfil anyway",
+  refunded: "refunded in HitPay",
+  refundedExtra: "refunded the extra payment",
+};
+
 /** Clears the review flag on the locked order (keeping the reason, for the record), with a history and an audit row. */
-async function clearReview(tx: Tx, actor: Actor, o: LockedOrder, outcome: "refunded" | "fulfil", note: string): Promise<void> {
+async function clearReview(tx: Tx, actor: Actor, o: LockedOrder, outcome: ReviewOutcome, note: string): Promise<void> {
   changedUnless((await tx.order.updateMany({ where: { id: o.id, needsReview: true }, data: { needsReview: false } })).count);
   const status = (await tx.order.findUniqueOrThrow({ where: { id: o.id }, select: { status: true } })).status;
   await tx.orderStatusHistory.create({
@@ -521,10 +601,11 @@ async function clearReview(tx: Tx, actor: Actor, o: LockedOrder, outcome: "refun
       fromValue: status,
       toValue: status,
       ...user(actor),
-      note: `Review resolved: ${outcome === "fulfil" ? "fulfil anyway" : "refunded in HitPay"}. ${note}`,
+      note: `Review resolved: ${OUTCOME_WORDS[outcome]}. ${note}`,
     },
   });
   await audit(tx, actor, "order.review_resolved", o, { reviewReason: o.reviewReason }, { number: o.number, outcome, note });
+  o.needsReview = false;
 }
 
 /**
@@ -532,7 +613,10 @@ async function clearReview(tx: Tx, actor: Actor, o: LockedOrder, outcome: "refun
  * - "fulfil": clears the flag with the note; only for an order whose items were sold to it (confirmed or completed).
  *   A late payment whose items had gone (paid, but expired) can only be refunded.
  * - "refunded": records the refund of everything still refundable, then cancels: a paid order returns its stock
- *   (paid-cancel rules), an order still awaiting payment has its hold released, a closed order stays closed.
+ *   (paid-cancel rules, with the same per-line choices as Cancel: `notReturnable`, `keepOffShelf`; required once the
+ *   order has left the shop), an order still awaiting payment has its hold released, a closed order stays closed.
+ * - "refundedExtra" ("paid twice"): records a refund of only what was paid over the order total and not yet refunded
+ *   (against the payment that took exactly that, when there is one), and clears the flag. The order and its stock stay as they are. Only on a sold order.
  */
 export function resolveReview(actor: Actor, input: unknown): Promise<Result> {
   return run(async () => {
@@ -540,6 +624,7 @@ export function resolveReview(actor: Actor, input: unknown): Promise<Result> {
     const d = parse(reviewSchema, input);
     const found = (await prisma.order.findUnique({ where: { number: d.number }, select: { status: true, needsReview: true } })) ?? refuse(NOT_FOUND);
     if (!found.needsReview) refuse(NO_REVIEW);
+    const keepChosen = d.notReturnable !== undefined && d.keepOffShelf !== undefined && d.fulfilmentStatus !== undefined;
 
     const refundAll = async (tx: Tx, o: LockedOrder) => {
       const left = refundableOf(await moneyPayments(tx, o.id));
@@ -547,7 +632,10 @@ export function resolveReview(actor: Actor, input: unknown): Promise<Result> {
     };
 
     if (d.outcome === "refunded" && found.status === "PENDING_PAYMENT") {
+      if (d.notReturnable?.length) refuse("Only corals from a paid order can be marked not returnable.");
+      if (d.keepOffShelf?.length) refuse("Only items from a paid order can be kept off the shelf.");
       await cancelUnpaid(actor, d.number, d.note, {
+        expected: d.fulfilmentStatus,
         also: async (tx, o) => {
           if (!o.needsReview) refuse(NO_REVIEW);
           await refundAll(tx, o);
@@ -562,17 +650,30 @@ export function resolveReview(actor: Actor, input: unknown): Promise<Result> {
       prisma.$transaction(async (tx) => {
         const o = (await lockOrder(tx, d.number)) ?? refuse(NOT_FOUND);
         if (!o.needsReview) refuse(NO_REVIEW);
+        if (d.fulfilmentStatus && o.fulfilmentStatus !== d.fulfilmentStatus) refuse(CHANGED);
         const sold = o.status === "CONFIRMED" || o.status === "COMPLETED";
         if (d.outcome === "fulfil") {
           if (!sold) refuse(CANT_FULFIL);
           await clearReview(tx, actor, o, "fulfil", d.note);
           return;
         }
+        if (d.outcome === "refundedExtra") {
+          if (!sold) refuse(EXTRA_NOT_SOLD);
+          // What was paid over the total and not yet refunded (paid − total, when nothing was refunded before).
+          const extra = refundableOf(await moneyPayments(tx, o.id)) - o.totalCents;
+          if (extra <= 0) refuse(NO_EXTRA);
+          await refundTx(tx, actor, o, { amountCents: extra, reference: d.reference, note: d.note }, { extra: true });
+          await clearReview(tx, actor, o, "refundedExtra", d.note);
+          return;
+        }
         if (o.status === "PENDING_PAYMENT") refuse(CHANGED);
+        // Stock never goes back on sale without a choice once the items have left the shop.
+        if (sold && LEFT_THE_SHOP.includes(o.fulfilmentStatus) && !keepChosen) refuse(SAY_WHAT_COMES_BACK);
+        if (!sold && (d.notReturnable?.length || d.keepOffShelf?.length)) refuse("Only items from a paid order that is still open can be kept back.");
         await refundAll(tx, o);
         if (sold) {
           if (!may(cancelPermission(o.paymentStatus, { needsReview: true }))) refuse(OWNER_CANCEL);
-          await cancelPaidTx(tx, actor, o, d.note);
+          await cancelPaidTx(tx, actor, o, d.note, { notReturnable: d.notReturnable ?? [], keepOffShelf: d.keepOffShelf ?? [] });
         }
         await clearReview(tx, actor, o, "refunded", d.note);
       }, TX),

@@ -32,11 +32,14 @@ export type OrderForActions = {
   needsReview: boolean;
   reviewReason: string | null;
   refundableCents: number;
+  /** What was paid over the order total and not yet refunded ("paid twice"), on a sold order; 0 otherwise. */
+  extraCents: number;
   items: { title: string; code: string | null; size: string | null; variantId: string | null; quantity: number }[];
   can: { advance: boolean; cancel: boolean; refund: boolean; resolveReview: boolean };
 };
 
-type Ask = { kind: "advance"; step: FulfilmentStatus } | { kind: "cancel" } | { kind: "refund" } | { kind: "review"; outcome: "fulfil" | "refunded" };
+type Outcome = "fulfil" | "refunded" | "refundedExtra";
+type Ask = { kind: "advance"; step: FulfilmentStatus } | { kind: "cancel" } | { kind: "refund" } | { kind: "review"; outcome: Outcome };
 /** A message after an action, sometimes with the next thing to do (record the refund, cancel the order). */
 type Done = { text: string; next?: "refund" | "cancel" };
 type Reply = { ok: true } | { ok: false; error: string };
@@ -76,15 +79,30 @@ function words(o: OrderForActions, ask: Ask, sold: boolean): { title: string; de
         back: "Back",
       };
     case "review":
-      return ask.outcome === "fulfil"
-        ? { title: "Fulfil anyway?", description: "The review flag is cleared and the order can be prepared.", submit: "Fulfil anyway", back: "Back" }
-        : {
-            title: "Refunded in HitPay?",
-            description: `Records a refund of everything not yet refunded (${formatPrice(o.refundableCents)}) and closes the order. Items sold to it go back on sale.`,
-            submit: "Record refund and close",
-            back: "Back",
-          };
+      if (ask.outcome === "fulfil")
+        return { title: "Fulfil anyway?", description: "The review flag is cleared and the order can be prepared.", submit: "Fulfil anyway", back: "Back" };
+      if (ask.outcome === "refundedExtra")
+        return {
+          title: "Refunded the extra payment?",
+          description: `Records a refund of ${formatPrice(o.extraCents)}, what was paid over the order total. The order and its stock stay as they are, and it can be prepared.`,
+          submit: "Record the extra refund",
+          back: "Back",
+        };
+      return {
+        title: "Refunded in HitPay?",
+        description: reviewRefundWords(o, sold),
+        submit: o.status === "CANCELLED" || o.status === "EXPIRED" ? "Record refund" : "Record refund and cancel",
+        back: "Back",
+      };
   }
+}
+
+/** What "Refunded in HitPay" does to this order, in plain words (the button's caption and the dialog's description). */
+function reviewRefundWords(o: OrderForActions, sold: boolean): string {
+  const amount = o.refundableCents > 0 ? `Records a refund of ${formatPrice(o.refundableCents)}` : "Nothing is left to refund, so this only clears the flag";
+  if (sold) return `${amount} and cancels the order. You choose which items come back on sale.`;
+  if (o.status === "PENDING_PAYMENT") return `${amount} and cancels the order. The items held for it go back on sale.`;
+  return `${amount}. The order stays closed and no stock changes.`;
 }
 
 export function OrderActions({ order: o }: { order: OrderForActions }) {
@@ -161,9 +179,29 @@ export function OrderActions({ order: o }: { order: OrderForActions }) {
         (r) => ({ text: `Refund of ${formatPrice(cents ?? 0)} recorded.`, next: r.refundableCents <= 0 && !closed && o.can.cancel ? "cancel" : undefined }),
       );
     }
+    const notReturnable = f.getAll("notReturnable").map(String);
+    const keepOffShelf = [...new Set(f.getAll("keepOffShelf").map(String))];
     return run(
-      () => resolveReviewAction({ number: o.number, outcome: ask.outcome, note: text("note"), reference: text("reference") }),
-      () => ({ text: ask.outcome === "fulfil" ? "Review resolved. The order can be prepared." : "Refund recorded and the order closed." }),
+      () =>
+        resolveReviewAction({
+          number: o.number,
+          outcome: ask.outcome,
+          note: text("note"),
+          reference: text("reference"),
+          // The step this screen showed; on a sold order, also what doesn't come back (the server insists once it left the shop).
+          fulfilmentStatus: o.fulfilmentStatus,
+          ...(ask.outcome === "refunded" && sold ? { notReturnable, keepOffShelf } : {}),
+        }),
+      () => ({
+        text:
+          ask.outcome === "fulfil"
+            ? "Review resolved. The order can be prepared."
+            : ask.outcome === "refundedExtra"
+              ? "Refund of the extra payment recorded. The order is unchanged."
+              : closed
+                ? "Refund recorded. The order stays closed."
+                : "Refund recorded and the order cancelled.",
+      }),
     );
   }
 
@@ -201,16 +239,35 @@ export function OrderActions({ order: o }: { order: OrderForActions }) {
           <h2 className="font-semibold">Needs review</h2>
           <p className="mt-1">{o.reviewReason ?? "This order needs a decision about its payment."}</p>
           {o.can.resolveReview ? (
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="outline" className="h-11" disabled={pending} onClick={() => open({ kind: "review", outcome: "refunded" })}>
-                Refunded in HitPay
-              </Button>
-              {sold && (
-                <Button variant="outline" className="h-11" disabled={pending} onClick={() => open({ kind: "review", outcome: "fulfil" })}>
-                  Fulfil anyway
-                </Button>
-              )}
-            </div>
+            <>
+              <p className="mt-3 text-[13px] text-fg-2">Choose what you did:</p>
+              <ul className="mt-2 space-y-3">
+                <li className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Button variant="outline" className="h-11" disabled={pending} onClick={() => open({ kind: "review", outcome: "refunded" })}>
+                    Refunded in HitPay
+                  </Button>
+                  <span className="text-[13px] text-fg-2">You refunded all of it. {reviewRefundWords(o, sold)}</span>
+                </li>
+                {o.extraCents > 0 && (
+                  <li className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Button variant="outline" className="h-11" disabled={pending} onClick={() => open({ kind: "review", outcome: "refundedExtra" })}>
+                      Refunded the extra payment
+                    </Button>
+                    <span className="text-[13px] text-fg-2">
+                      You refunded only what was paid over the total. Records a refund of {formatPrice(o.extraCents)} and keeps the order as it is.
+                    </span>
+                  </li>
+                )}
+                {sold && (
+                  <li className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Button variant="outline" className="h-11" disabled={pending} onClick={() => open({ kind: "review", outcome: "fulfil" })}>
+                      Fulfil anyway
+                    </Button>
+                    <span className="text-[13px] text-fg-2">You kept the money. Clears the flag so the order can be prepared.</span>
+                  </li>
+                )}
+              </ul>
+            </>
           ) : (
             <p className="mt-2 text-[13px] text-fg-2">It can&apos;t be prepared until the Owner resolves it.</p>
           )}
@@ -248,7 +305,7 @@ export function OrderActions({ order: o }: { order: OrderForActions }) {
                 </label>
               )}
 
-              {ask.kind === "cancel" && sold && (corals.length > 0 || counted.length > 0) && (
+              {(ask.kind === "cancel" || (ask.kind === "review" && ask.outcome === "refunded")) && sold && (corals.length > 0 || counted.length > 0) && (
                 <div className="space-y-3">
                   {corals.map((i) => (
                     <fieldset key={i.code} aria-label={`${i.title} ${i.code}`} className="rounded-[6px] border border-line p-3">
@@ -301,8 +358,7 @@ export function OrderActions({ order: o }: { order: OrderForActions }) {
                       className="tabular"
                     />
                     <p id="refund-max" className="mt-1.5 text-[13px] text-fg-2">
-                      Up to {formatPrice(o.refundableCents)}. That is what the order asked HitPay for; if the review says the amount didn&apos;t match, check
-                      what was actually paid in HitPay&apos;s dashboard.
+                      Up to {formatPrice(o.refundableCents)}: what HitPay took on this order and hasn&apos;t been refunded yet.
                     </p>
                   </div>
                   <div>
@@ -318,7 +374,7 @@ export function OrderActions({ order: o }: { order: OrderForActions }) {
 
               {ask.kind === "review" && (
                 <>
-                  {ask.outcome === "refunded" && (
+                  {ask.outcome !== "fulfil" && (
                     <div>
                       <Label htmlFor="review-reference">HitPay reference</Label>
                       <Input id="review-reference" name="reference" maxLength={100} placeholder="Optional" />

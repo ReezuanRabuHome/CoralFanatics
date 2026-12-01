@@ -88,6 +88,7 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
           needsReview: o.needsReview,
           reviewReason: o.reviewReason,
           refundableCents: o.refundableCents,
+          extraCents: o.extraCents,
           items: o.items.map((i) => ({ title: i.title, code: i.code, size: i.size, variantId: i.variantId, quantity: i.quantity })),
           can: { advance: o.can.advance, cancel: o.can.cancel, refund: o.can.refund, resolveReview: o.can.resolveReview },
         }}

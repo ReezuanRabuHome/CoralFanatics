@@ -145,9 +145,19 @@ async function fixtures() {
   let n = 10_000;
   const customer = await db.customer.create({ data: { email: "ana.lim@example.com", name: "Ana Lim", phone: "+6581234567" } });
   type Line = { productId: string; variantId?: string; specimenId?: string; name: string; price: number; qty?: number };
-  type Pay = { amount: number; paidAt?: string; status?: "COMPLETED" | "REFUNDED" | "CREATED"; refunded?: number; fee?: unknown; method?: string };
+  type Pay = {
+    amount: number;
+    /** What HitPay actually took, when it differs from what was asked for (an amount mismatch). */
+    taken?: number;
+    paidAt?: string;
+    status?: "COMPLETED" | "REFUNDED" | "CREATED";
+    refunded?: number;
+    fee?: unknown;
+    method?: string;
+  };
   async function order(o: {
     status?: "PENDING_PAYMENT" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "EXPIRED";
+    fulfilment?: "UNFULFILLED" | "CANCELLED";
     paymentStatus: "UNPAID" | "PAID" | "PARTIALLY_REFUNDED" | "REFUNDED" | "EXPIRED";
     delivery?: number;
     discount?: number;
@@ -166,6 +176,7 @@ async function fixtures() {
         contactPhone: customer.phone,
         status: o.status ?? "CONFIRMED",
         paymentStatus: o.paymentStatus,
+        fulfilmentStatus: o.fulfilment ?? "UNFULFILLED",
         fulfilmentMethod: o.delivery ? "DELIVERY" : "COLLECTION",
         subtotalCents: subtotal,
         deliveryFeeCents: o.delivery ?? 0,
@@ -191,6 +202,7 @@ async function fixtures() {
           providerPaymentRequestId: `req-${n}-${i}`,
           providerPaymentId: p.status === "CREATED" ? null : `pay-${n}-${i}`,
           amountCents: p.amount,
+          takenCents: p.taken ?? null,
           status: p.status ?? "COMPLETED",
           method: p.status === "CREATED" ? null : (p.method ?? "paynow_online"),
           paidAt: p.paidAt ? at(p.paidAt) : null,
@@ -245,10 +257,12 @@ async function fixtures() {
     lines: [{ productId: salt.id, variantId: vSalt20.id, name: "Reef Salt", price: 4_500, qty: 2 }],
     pays: [{ amount: 9_000, paidAt: "2026-11-30T15:59:59Z", refunded: 2_000, fee: "0.30" }],
   });
-  // CF-10003: paid 00:00 on 1 Dec (Singapore; still 30 Nov in UTC), refunded in full.
+  // CF-10003: paid 00:00 on 1 Dec (Singapore; still 30 Nov in UTC), cancelled after payment (its stock came back) and
+  // refunded in full: not supplied.
   await order({
     paymentStatus: "REFUNDED",
     status: "CANCELLED",
+    fulfilment: "CANCELLED",
     delivery: 1_500,
     lines: [
       { productId: pump.id, variantId: vPump.id, name: "Return Pump", price: 25_000 },
@@ -273,7 +287,8 @@ async function fixtures() {
     lines: [{ productId: clown.id, variantId: vClown.id, name: "Ocellaris Clownfish", price: 3_500 }],
     pays: [{ amount: 3_500, status: "CREATED" }],
   });
-  // CF-10006: paid after its hold expired (EXPIRED but PAID): money was taken, so it counts.
+  // CF-10006: paid after its hold expired (EXPIRED but PAID), its items not sold to it: money was taken, so it counts in
+  // Sales, but the shop didn't supply it.
   await order({
     status: "EXPIRED",
     paymentStatus: "PAID",
@@ -311,6 +326,14 @@ async function fixtures() {
       { productId: giftCard.id, variantId: vGift.id, name: "Gift Card", price: 5_000 },
     ],
     pays: [{ amount: 15_000, paidAt: "2027-01-10T04:00:00Z" }],
+  });
+  // CF-10011: HitPay took S$1.00 of a S$35 order at 10:00 on 15 Nov (an amount that didn't match), then the hold
+  // expired and the review isn't resolved yet. Never a paid order, so not in Sales; but the money is in HitPay's payout.
+  await order({
+    status: "EXPIRED",
+    paymentStatus: "EXPIRED",
+    lines: [{ productId: clown.id, variantId: vClown.id, name: "Ocellaris Clownfish", price: 3_500 }],
+    pays: [{ amount: 3_500, taken: 100, paidAt: "2026-11-15T02:00:00Z" }],
   });
   void vDoser;
 }
@@ -374,19 +397,26 @@ describe("sales", () => {
     expect(r.total).toEqual({ orders: 0, grossCents: 0, refundsCents: 0, netCents: 0, averageCents: null });
   });
 
-  test("by section: item lines per section, delivery fees, and a total equal to the sales gross", async () => {
+  test("by section: item lines of supplied orders per section, delivery fees, not supplied, and totals equal to the sales gross and net", async () => {
     const r = ok(await salesBySection(actorOf(owner), q({ report: "sections" })));
+    // Supplied (confirmed): CF-10001 (coral, S$15 delivery), CF-10002 (2 × 20 kg salt), CF-10004 (shrimp, S$10
+    // delivery), CF-10008 (10 kg salt). Not supplied: CF-10003 (cancelled after payment, S$335) and CF-10006 (paid too
+    // late, items not sold to it, S$35): S$370.
     expect(r.rows.map((x) => [x.key, x.label, x.quantity, x.amountCents])).toEqual([
       ["corals", "Corals", 1, 12_000],
-      ["fish", "Fish", 3, 10_500],
+      ["fish", "Fish", 0, 0],
       ["invertebrates", "Invertebrates", 1, 2_500],
-      ["equipment", "Equipment", 1, 25_000],
+      ["equipment", "Equipment", 0, 0],
       ["additives", "Additives", 3, 11_500],
-      ["delivery", "Delivery fees", null, 4_000],
-      // CF-10004 was paid twice: the second S$35 is in the gross but in no item line.
+      ["delivery", "Delivery fees", null, 2_500],
+      ["notSupplied", "Not supplied (refund due or made)", null, 37_000],
+      // CF-10004 was paid twice: the second S$35 is in the gross but in no order total.
       ["difference", "Paid more or less than the order total", null, 3_500],
     ]);
-    expect(r.totalCents).toBe(69_000);
+    // 12,000 + 2,500 + 11,500 + 2,500 + 37,000 + 3,500 = 69,000, the gross; less 35,500 refunded (CF-10002's S$20 and
+    // CF-10003's S$335) = 33,500, the net.
+    expect(r.rows.reduce((n, x) => n + x.amountCents, 0)).toBe(69_000);
+    expect([r.totalCents, r.refundsCents, r.netCents]).toEqual([69_000, 35_500, 33_500]);
     // January: a product directly under Corals is a coral, directly under Equipment is equipment, a hidden category
     // keeps its section, a category in no section is "Other"; the discount has its own row, and nothing was overpaid.
     const jan = ok(await salesBySection(actorOf(owner), q({ from: "2027-01-01", to: "2027-01-31" })));
@@ -400,12 +430,20 @@ describe("sales", () => {
       ["delivery", "Delivery fees", null, 0],
       ["discounts", "Discounts", null, -1_000],
     ]);
-    expect(jan.totalCents).toBe(15_000);
-    // The two reports agree, for this range and for a narrower one.
+    expect([jan.totalCents, jan.refundsCents, jan.netCents]).toEqual([15_000, 0, 15_000]);
+    // The two reports agree, for this range and for a narrower one, on gross, refunds and net.
     for (const range of [RANGE, { from: "2026-11-30", to: "2026-11-30" }, { from: "2027-01-01", to: "2027-01-31" }, { from: "2026-10-01", to: "2027-02-28" }]) {
       const sales = ok(await salesReport(actorOf(owner), q(range)));
       const sections = ok(await salesBySection(actorOf(owner), q(range)));
-      expect(sections.totalCents, JSON.stringify(range)).toBe(sales.total.grossCents);
+      expect([sections.totalCents, sections.refundsCents, sections.netCents], JSON.stringify(range)).toEqual([
+        sales.total.grossCents,
+        sales.total.refundsCents,
+        sales.total.netCents,
+      ]);
+      expect(
+        sections.rows.reduce((n, x) => n + x.amountCents, 0),
+        JSON.stringify(range),
+      ).toBe(sections.totalCents);
     }
   });
 });
@@ -447,20 +485,36 @@ describe("livestock, valuation and payments", () => {
     expect(r.noCost).toBe(2); // the shrimp and the 10 kg salt; the archived 5 kg isn't counted at all
   });
 
-  test("payments reconciliation: each payment of the paid orders, with HitPay's references, fees and refunds", async () => {
+  test("payments reconciliation: each payment that took money in the range, with HitPay's references, fees and refunds", async () => {
     const r = ok(await paymentsReconciliation(actorOf(owner), q({ report: "payments" })));
     expect(
-      r.rows.map((x) => [x.number, x.paidAt.toISOString(), x.amountCents, x.requestId, x.paymentId, x.method, x.feeCents, x.refundedCents, x.paymentStatus]),
+      r.rows.map((x) => [
+        x.number,
+        x.paidAt.toISOString(),
+        x.amountCents,
+        x.requestId,
+        x.paymentId,
+        x.method,
+        x.feeCents,
+        x.refundedCents,
+        x.paymentStatus,
+        x.orderStatus,
+      ]),
     ).toEqual([
-      ["CF-10008", "2026-10-31T16:00:00.000Z", 2_500, "req-10008-0", "pay-10008-0", "paynow_online", null, 0, "PAID"],
-      ["CF-10001", "2026-11-02T03:00:00.000Z", 13_500, "req-10001-0", "pay-10001-0", "paynow_online", 47, 0, "PAID"],
-      ["CF-10004", "2026-11-10T02:00:00.000Z", 3_500, "req-10004-0", "pay-10004-0", "paynow_online", 20, 0, "PAID"],
-      ["CF-10004", "2026-11-10T02:05:00.000Z", 3_500, "req-10004-1", "pay-10004-1", "paynow_online", null, 0, "PAID"],
-      ["CF-10006", "2026-11-20T04:00:00.000Z", 3_500, "req-10006-0", "pay-10006-0", "paynow_online", null, 0, "PAID"],
-      ["CF-10002", "2026-11-30T15:59:59.000Z", 9_000, "req-10002-0", "pay-10002-0", "paynow_online", 30, 2_000, "PARTIALLY_REFUNDED"],
-      ["CF-10003", "2026-11-30T16:00:00.000Z", 33_500, "req-10003-0", "pay-10003-0", "card", 110, 33_500, "REFUNDED"],
+      ["CF-10008", "2026-10-31T16:00:00.000Z", 2_500, "req-10008-0", "pay-10008-0", "paynow_online", null, 0, "PAID", "CONFIRMED"],
+      ["CF-10001", "2026-11-02T03:00:00.000Z", 13_500, "req-10001-0", "pay-10001-0", "paynow_online", 47, 0, "PAID", "CONFIRMED"],
+      ["CF-10004", "2026-11-10T02:00:00.000Z", 3_500, "req-10004-0", "pay-10004-0", "paynow_online", 20, 0, "PAID", "CONFIRMED"],
+      ["CF-10004", "2026-11-10T02:05:00.000Z", 3_500, "req-10004-1", "pay-10004-1", "paynow_online", null, 0, "PAID", "CONFIRMED"],
+      // Money taken on an order that never became paid (then expired): in HitPay's payout, so listed, at what HitPay took.
+      ["CF-10011", "2026-11-15T02:00:00.000Z", 100, "req-10011-0", "pay-10011-0", "paynow_online", null, 0, "EXPIRED", "EXPIRED"],
+      ["CF-10006", "2026-11-20T04:00:00.000Z", 3_500, "req-10006-0", "pay-10006-0", "paynow_online", null, 0, "PAID", "EXPIRED"],
+      ["CF-10002", "2026-11-30T15:59:59.000Z", 9_000, "req-10002-0", "pay-10002-0", "paynow_online", 30, 2_000, "PARTIALLY_REFUNDED", "CONFIRMED"],
+      ["CF-10003", "2026-11-30T16:00:00.000Z", 33_500, "req-10003-0", "pay-10003-0", "card", 110, 33_500, "REFUNDED", "CANCELLED"],
     ]);
-    expect(r.total).toEqual({ payments: 7, amountCents: 69_000, feeCents: 207, feesKnown: 4, refundedCents: 35_500 });
+    // 69,000 of paid orders (the Sales gross) and CF-10011's S$1.00.
+    expect(r.total).toEqual({ payments: 8, amountCents: 69_100, feeCents: 207, feesKnown: 4, refundedCents: 35_500 });
+    // Sales leaves CF-10011 out: it isn't a paid order.
+    expect(ok(await salesReport(actorOf(owner), q())).total.grossCents).toBe(69_000);
     expect(JSON.stringify(r)).not.toMatch(/Ana Lim|ana\.lim/);
   });
 
@@ -468,7 +522,7 @@ describe("livestock, valuation and payments", () => {
     const r = ok(await paymentsReconciliation(actorOf(owner), q({ report: "payments" }), { limit: 3 }));
     expect(r.capped).toBe(true);
     expect(r.rows.map((x) => x.number)).toEqual(["CF-10008", "CF-10001", "CF-10004"]);
-    expect(r.total.amountCents).toBe(69_000);
+    expect(r.total.amountCents).toBe(69_100);
     const l = ok(await livestockReport(actorOf(owner), q({ report: "livestock" }), { limit: 2 }));
     expect([l.capped, l.items.length, l.total.sold, l.total.soldValueCents]).toEqual([true, 2, 5, 49_000]);
     const v = ok(await inventoryValuation(actorOf(owner), { limit: 1 }));
@@ -537,13 +591,20 @@ describe("permissions and exports", () => {
       ...sales.rows.map((x) => [x.label, x.orders, $(x.grossCents), $(x.refundsCents), $(x.netCents), $(x.averageCents)]),
       ["Total", 6, 690, 355, 335, 55.83],
     ]);
+    // Refunds count in the period of the first payment: the file says a closed period can change.
+    expect(await sheetRows(salesFile.file, "About this export")).toContainEqual([
+      "Refunds",
+      "Refunds count in the day, week or month of the order's first payment, so a period you have already closed can change when a refund is recorded later.",
+    ]);
 
     // Sales by section.
     const sections = ok(await salesBySection(actor, q()));
     expect(await sheetRows((await file(q({ report: "sections" }))).file, "Sales by section")).toEqual([
       ["Section", "Quantity", "Amount"],
       ...sections.rows.map((x) => (x.quantity === null ? [x.label, undefined, $(x.amountCents)] : [x.label, x.quantity, $(x.amountCents)])),
-      ["Total", undefined, 690],
+      ["Total (gross)", undefined, 690],
+      ["Refunds", undefined, -355],
+      ["Net", undefined, 335],
     ]);
 
     // Livestock: the summary, the sections and the livestock sold.
@@ -595,15 +656,40 @@ describe("permissions and exports", () => {
     // Payments reconciliation.
     const pay = ok(await paymentsReconciliation(actor, q()));
     const payRows = await sheetRows((await file(q({ report: "payments" }))).file, "Payments");
-    expect(payRows[0]).toEqual(["Order", "Paid", "Amount", "HitPay payment request", "HitPay payment", "Method", "Fee", "Refunded", "Payment status"]);
-    expect(payRows.slice(1).map((r) => [r[0], r[2], r[3], r[4], r[5], r[6], r[7], r[8]])).toEqual([
-      ...pay.rows.map((x) => [x.number, $(x.amountCents), x.requestId, x.paymentId, x.method, $(x.feeCents), $(x.refundedCents), expect.any(String)]),
-      ["Total", 690, undefined, undefined, undefined, 2.07, 355, undefined],
+    expect(payRows[0]).toEqual([
+      "Order",
+      "Paid",
+      "Amount",
+      "HitPay payment request",
+      "HitPay payment",
+      "Method",
+      "Fee",
+      "Refunded",
+      "Payment status",
+      "Order status",
     ]);
-    expect(payRows[7]![8]).toBe("Refunded");
+    expect(payRows.slice(1).map((r) => [r[0], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]])).toEqual([
+      ...pay.rows.map((x) => [
+        x.number,
+        $(x.amountCents),
+        x.requestId,
+        x.paymentId,
+        x.method,
+        $(x.feeCents),
+        $(x.refundedCents),
+        expect.any(String),
+        expect.any(String),
+      ]),
+      ["Total", 691, undefined, undefined, undefined, 2.07, 355, undefined, undefined],
+    ]);
+    expect([payRows[5]![0], payRows[5]![8], payRows[5]![9]]).toEqual(["CF-10011", "Expired", "Expired"]);
+    expect([payRows[8]![8], payRows[8]![9]]).toEqual(["Refunded", "Cancelled"]);
     const payAbout = await sheetRows((await file(q({ report: "payments" }))).file, "About this export");
-    expect(payAbout).toContainEqual(["Fee total", "S$2.07 (fees known for 4 of 7 payments)"]);
-    expect(payAbout).toContainEqual(["Second payments", "A second payment for the same order is listed with that order, even if it was paid on a later day."]);
+    expect(payAbout).toContainEqual(["Fee total", "S$2.07 (fees known for 4 of 8 payments)"]);
+    expect(payAbout).toContainEqual([
+      "Which payments",
+      "Each payment is listed on the day HitPay took it, including money taken on an order that never became paid (its order status shows this). So the total can differ from the Sales gross.",
+    ]);
 
     // Each export is audited with the report and range, and nothing personal.
     const audits = await db.auditLog.findMany({ where: { action: "report.exported" }, orderBy: { createdAt: "asc" } });

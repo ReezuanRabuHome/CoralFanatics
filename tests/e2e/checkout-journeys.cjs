@@ -634,9 +634,15 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await q(`DELETE FROM "RequestLimit" WHERE "key" = $1`, [key]);
     const { panel, number } = await placeOrder(p);
     expect(keys.length === 2 && keys[0] && keys[0] === keys[1], `keys were ${JSON.stringify(keys)}`);
+    // While the dialog is open the page behind it is inert (the form, the header), and only then. (The closed bag
+    // drawer is inert by design, so the check is on the form and the header.)
+    const behind = () => p.evaluate(() => ["form", "[data-site-header]"].map((sel) => !!document.querySelector(sel)?.closest("[inert]")));
+    expect((await behind()).every(Boolean), "the checkout page behind the hold dialog isn't inert");
+    expect(!(await panel.evaluate((el) => !!el.closest("[inert]"))), "the hold dialog itself is inert");
     // Escape closes the panel but keeps the hold; Pay shows the same hold again (no new order).
     await p.keyboard.press("Escape");
     await panel.waitFor({ state: "detached" });
+    expect(!(await behind()).some(Boolean), "the checkout page stayed inert after the hold dialog closed");
     expect((await orderRow(number)).status === "PENDING_PAYMENT", "Escape cancelled the order");
     await p.getByRole("button", { name: /^Pay S\$/ }).click();
     const again = p.getByRole("dialog", { name: "Held for you while you pay" });

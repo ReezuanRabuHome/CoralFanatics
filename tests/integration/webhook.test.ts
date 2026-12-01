@@ -188,6 +188,8 @@ async function expectSold(number: string, coralIndexes: number[], saltQty: numbe
   expect(o.reservations.filter((r) => r.status === "ACTIVE")).toHaveLength(0);
   expect(o.reservations.filter((r) => r.status === "CONSUMED").reduce((n, r) => n + r.quantity, 0)).toBe(saltQty);
   expect(o.payments.filter((p) => p.status === "COMPLETED")).toHaveLength(1);
+  // What HitPay took is recorded with the payment: the order total.
+  expect(o.payments.find((p) => p.status === "COMPLETED")!.takenCents).toBe(o.totalCents);
   return o;
 }
 
@@ -380,8 +382,9 @@ describe("HitPay webhook", () => {
     let o = await orderOf(p.number);
     expect(o).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true, reviewReason: "Paid amount doesn't match the order total" });
     expect(o.paymentStatus).not.toBe("PAID");
-    // The payment is still recorded, so the owner can see what was taken.
-    expect(o.payments[0]).toMatchObject({ status: "COMPLETED", providerPaymentId: "pay_short" });
+    // The payment is still recorded, so the owner can see what was taken. (Here the request says S$1.00 but its payment
+    // took the full amount: HitPay's payment is what was taken.)
+    expect(o.payments[0]).toMatchObject({ status: "COMPLETED", providerPaymentId: "pay_short", amountCents: p.totalCents, takenCents: p.totalCents });
     expect(o.payments[0]!.paidAt).toBeInstanceOf(Date);
     expect(await coralRow()).toMatchObject({ status: "RESERVED", reservedOrderId: o.id });
     expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 2 });
@@ -396,6 +399,8 @@ describe("HitPay webhook", () => {
     expect(await deliver(event(q, "completed", { currency: "USD" }))).toEqual({ status: 200 });
     o = await orderOf(q.number);
     expect(o).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true, reviewReason: "Paid amount doesn't match the order total" });
+    // The request says USD but its payment took the total in SGD: that is what is kept as taken.
+    expect(o.payments[0]!.takenCents).toBe(q.totalCents);
     expect(await coralRow(1)).toMatchObject({ status: "RESERVED" });
     // Logged by order number only.
     expect(JSON.stringify(warn.mock.calls)).toContain(q.number);
@@ -418,6 +423,8 @@ describe("HitPay webhook", () => {
       expect(o).toMatchObject({ status: "PENDING_PAYMENT", needsReview: true, reviewReason: "Paid amount doesn't match the order total" });
       expect(o.paymentStatus).not.toBe("PAID");
       expect(await coralRow(i)).toMatchObject({ status: "RESERVED", reservedOrderId: o.id });
+      // What HitPay took is kept beside the amount asked for: S$1.00, or nothing usable when it wasn't in SGD.
+      expect(o.payments[0]).toMatchObject({ amountCents: p.totalCents, takenCents: i === 0 ? 100 : null });
     }
     warn.mockRestore();
     expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(0);
@@ -904,30 +911,64 @@ describe("HitPay webhook", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await deliver(event(p, "completed", {}, "pay_late"))).toEqual({ status: 200 });
     warn.mockRestore();
+    expect(await orderOf(p.number)).toMatchObject({ status: "EXPIRED", paymentStatus: "PAID", needsReview: true, reviewReason: ANON_LATE });
 
     const { sent, transport } = recorder();
-    expect(await sendDueEmails(new Date(Date.now() + 1000), transport)).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 1 });
+    expect(await sendDueEmails(new Date(Date.now() + 1000), transport)).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 0 });
     const [mail] = sent;
     expect(mail).toMatchObject({ to: "orders@shop.example", template: "order-new-owner", subject: `Order ${p.number} needs a look`, order: p.number });
     // The order number, amounts, items and the review reason stay; nothing personal does.
-    for (const kept of [
-      p.number,
-      "Paid after the hold expired; some items were sold — refund needed",
-      "Reef Salt",
-      "Fox Flame Acropora",
-      formatPrice(p.totalCents),
-    ])
-      expect(mail!.text, kept).toContain(kept);
+    for (const kept of [p.number, ANON_LATE, "Reef Salt", "Fox Flame Acropora", formatPrice(p.totalCents)]) expect(mail!.text, kept).toContain(kept);
     for (const personal of ["Sam Tan", "shopper@example.com", "8123", "4567", "Bayfront", "Bay Tower", "#12-01", "018956", "Please call on arrival", "anon-"]) {
       expect(mail!.text, personal).not.toContain(personal);
       expect(mail!.html, personal).not.toContain(personal);
     }
-    // The customer's own "we'll refund you" email is the one that is skipped.
+    // The customer's own "we'll refund you" email isn't queued at all: there is no address left to send it to.
     const rows = await db.emailOutbox.findMany({ where: { payload: { path: ["number"], equals: p.number } } });
-    expect(rows.map((r) => [r.template, r.status]).sort()).toEqual([
-      ["order-new-owner", "SENT"],
-      ["order-paid-late", "CANCELLED"],
-    ]);
+    expect(rows.map((r) => [r.template, r.status]).sort()).toEqual([["order-new-owner", "SENT"]]);
     expect(JSON.stringify(rows)).not.toContain("Sam Tan");
   });
+
+  test("a late payment on an anonymised customer's expired order is refund needed, even with every item still free", async () => {
+    const owner = await createUser({ email: "owner@example.test", role: "OWNER", name: "Olive Owner" });
+    const p = await place([coral(), salt(2)]);
+    expect(await releaseOrder(p.number, "Hold expired", { type: "SYSTEM" })).toEqual({ released: true });
+    const order = await orderOf(p.number);
+    expect(await anonymiseCustomer(actorOf(owner), { id: order.customerId, email: "shopper@example.com" })).toMatchObject({ ok: true });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_late_free"))).toEqual({ status: 200 });
+    warn.mockRestore();
+    // Not re-confirmed: there are no contact or delivery details to fulfil it with. Nothing is sold.
+    const o = await orderOf(p.number);
+    expect(o).toMatchObject({ status: "EXPIRED", paymentStatus: "PAID", needsReview: true, reviewReason: ANON_LATE });
+    expect(await coralRow()).toMatchObject({ status: "AVAILABLE" });
+    expect(await saltRow()).toMatchObject({ onHand: 50, reserved: 0 });
+    expect(await db.inventoryMovement.count({ where: { type: "SALE_ONLINE" } })).toBe(0);
+    expect((await db.emailOutbox.findMany()).map((m) => m.template)).toEqual(["order-new-owner"]);
+    expect(await db.paymentEvent.findFirstOrThrow({ where: { dedupeKey: { endsWith: ":pay_late_free" } } })).toMatchObject({
+      note: "late payment, refund needed",
+    });
+  });
+
+  test("a late payment on an order staff cancelled is refund needed, even with every item still free; a shopper's own cancel still re-confirms", async () => {
+    const p = await place([coral(), salt(2)]);
+    // Staff cancelled it from the admin (its fulfilment is Cancelled), as the orders service does.
+    expect(await releaseOrder(p.number, "Shopper phoned", { type: "SYSTEM" }, { status: "CANCELLED" })).toEqual({ released: true });
+    await db.order.update({ where: { id: p.orderId }, data: { fulfilmentStatus: "CANCELLED" } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(p, "completed", {}, "pay_after_staff_cancel"))).toEqual({ status: 200 });
+    warn.mockRestore();
+    expect(await orderOf(p.number)).toMatchObject({
+      status: "CANCELLED",
+      paymentStatus: "PAID",
+      needsReview: true,
+      reviewReason: "Paid after the order was cancelled; refund needed",
+    });
+    expect(await coralRow()).toMatchObject({ status: "AVAILABLE" });
+    const mails = await db.emailOutbox.findMany({ orderBy: { template: "asc" } });
+    expect(mails.map((m) => m.template)).toEqual(["order-new-owner", "order-paid-late"]);
+    expect(mails[1]!.payload).toMatchObject({ lateBecause: "cancelled", paidCents: p.totalCents });
+  });
 });
+
+const ANON_LATE = "Paid after the hold expired; customer anonymised, refund needed";

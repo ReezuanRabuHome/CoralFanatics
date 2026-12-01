@@ -5,7 +5,7 @@ import type { Actor } from "@/modules/auth/session";
 import { ascending } from "@/modules/checkout/service";
 import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
-import { allows, NO_VIEW, NOT_FOUND, orderNumber, paidOf, refundableOf, refundedOf } from "./common";
+import { allows, NO_VIEW, NOT_FOUND, orderNumber, paidOf, refundableOf, refundedOf, takenOf } from "./common";
 import {
   cancelPermission,
   nextFulfilment,
@@ -213,7 +213,8 @@ export function getOrder(actor: Actor, number: string) {
     const names = new Map(
       userIds.length ? (await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]) : [],
     );
-    const money = o.payments.filter((p) => p.status === "COMPLETED" || p.status === "REFUNDED");
+    // At what each payment took (HitPay's amount when the webhook recorded it), as refunds and reports count it.
+    const money = o.payments.filter((p) => p.status === "COMPLETED" || p.status === "REFUNDED").map((p) => ({ ...p, amountCents: takenOf(p) }));
     const refundableCents = refundableOf(money);
     const nextStep = nextFulfilment(o.fulfilmentMethod, o.fulfilmentStatus);
     const sold = o.status === "CONFIRMED" || o.status === "COMPLETED";
@@ -278,7 +279,7 @@ export function getOrder(actor: Actor, number: string) {
         payments: o.payments.map((p) => ({
           status: p.status,
           method: p.method,
-          amountCents: p.amountCents,
+          amountCents: takenOf(p),
           refundedCents: p.refundedCents,
           paidAt: p.paidAt,
           reference: p.providerPaymentId,
@@ -287,6 +288,11 @@ export function getOrder(actor: Actor, number: string) {
         paidCents: paidOf(money),
         refundedCents: refundedOf(money),
         refundableCents,
+        /**
+         * "Paid twice": what was paid over the order total and not yet refunded, on a sold order with more than one
+         * payment or a paid total over the order total (0 otherwise). "Refunded the extra payment" refunds exactly this.
+         */
+        extraCents: sold && (money.length > 1 || paidOf(money) > o.totalCents) ? Math.max(0, refundableCents - o.totalCents) : 0,
         timeline: [...o.history]
           .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || FIELD_RANK[a.field] - FIELD_RANK[b.field])
           .map((h) => ({
@@ -302,7 +308,8 @@ export function getOrder(actor: Actor, number: string) {
         can: {
           advance: may("orders.fulfil") && !!nextStep && sold && !o.needsReview && (o.paymentStatus === "PAID" || o.paymentStatus === "PARTIALLY_REFUNDED"),
           cancel: !closed && may(cancelPermission(o.paymentStatus, { moneyTaken: money.length > 0, needsReview: o.needsReview })),
-          refund: may("orders.refund") && refundableCents > 0,
+          // Not while the order still awaits payment: that money is settled through Needs review.
+          refund: may("orders.refund") && refundableCents > 0 && o.status !== "PENDING_PAYMENT",
           resolveReview: may("orders.refund") && o.needsReview,
           addNote: may("orders.fulfil"),
         },

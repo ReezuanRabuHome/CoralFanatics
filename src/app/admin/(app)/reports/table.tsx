@@ -26,23 +26,30 @@ export function ReportTable({
   columns,
   rows,
   foot,
+  after = [],
   wide = false,
 }: {
   caption: string;
   columns: Column[];
   rows: TableRow[];
   foot?: ReactNode[];
+  /** Rows after the total, in the foot (Refunds and Net below a gross total, say). */
+  after?: TableRow[];
   /** Many columns: cards below desktop width rather than below iPad width. */
   wide?: boolean;
 }) {
   return (
     <>
       <ul aria-label={caption} className={cn("mt-4 grid gap-2", wide ? "md:grid-cols-2 lg:hidden" : "md:hidden")}>
-        {[...rows, ...(foot ? [{ key: "total", cells: foot, id: undefined }] : [])].map((r) => (
+        {[
+          ...rows.map((r) => ({ ...r, total: false })),
+          ...(foot ? [{ key: "total", cells: foot, id: "total", total: true }] : []),
+          ...after.map((r) => ({ ...r, id: r.id ?? r.key, total: true })),
+        ].map((r) => (
           <li
             key={r.key}
-            data-report-row={r.key === "total" && foot ? "total" : r.id}
-            className={cn("rounded-[10px] border border-line bg-surface-2 px-3 py-2", r.key === "total" && foot && "border-field font-semibold")}
+            data-report-row={r.id}
+            className={cn("rounded-[10px] border border-line bg-surface-2 px-3 py-2", r.total && "border-field font-semibold")}
           >
             <div className="font-semibold">{r.cells[0]}</div>
             <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-[14px]">
@@ -90,6 +97,18 @@ export function ReportTable({
                   </td>
                 ))}
               </tr>
+              {after.map((r) => (
+                <tr key={r.key} data-report-row={r.id ?? r.key} className="font-semibold">
+                  {r.cells.map((cell, i) => (
+                    <td
+                      key={columns[i]!.label}
+                      className={cn("px-3 py-2", columns[i]!.numeric && "tabular text-right whitespace-nowrap", columns[i]!.className)}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
             </tfoot>
           )}
         </table>

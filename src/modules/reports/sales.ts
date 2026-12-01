@@ -3,7 +3,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { requireCan, run, type Result } from "@/modules/shared/service";
-import { limitOf, num, paidOrdersSql, requireReports, sgDaySql, type ListOpts } from "./common";
+import { limitOf, num, paidOrdersSql, requireReports, sgDaySql, SUPPLIED_STATUSES, type ListOpts } from "./common";
 import { fallbackLabel, loadSections, SECTION_KEYS, type SectionKey } from "./sections";
 import { averageCents, bucketLabel, bucketOf, bucketsBetween, type DayRange, type Group } from "./range";
 
@@ -12,6 +12,9 @@ import { averageCents, bucketLabel, bucketOf, bucketsBetween, type DayRange, typ
  * month of its first payment. Gross is what HitPay took (delivery included), refunds what was refunded of those
  * orders, net the difference and the average order value net ÷ orders. Every bucket of the range is listed, empty
  * ones too; the list stops at the row limit, the totals never do.
+ *
+ * A refund counts in the bucket of the order's first payment, not on the day it was recorded, so a month already
+ * closed can change when a refund is recorded later (the page's caption says so).
  */
 
 export type SalesFigures = { orders: number; grossCents: number; refundsCents: number; netCents: number; averageCents: number | null };
@@ -84,19 +87,26 @@ async function salesFigures(q: DayRange & { group: Group }, opts: ListOpts = {})
 
 // ── Sales by section ──
 
-export type SectionRowKey = SectionKey | "delivery" | "discounts" | "difference";
+export type SectionRowKey = SectionKey | "delivery" | "discounts" | "notSupplied" | "difference";
 export type SectionRow = { key: SectionRowKey; label: string; quantity: number | null; amountCents: number };
-export type SectionsReport = { rows: SectionRow[]; totalCents: number };
+/** `totalCents` is the gross (the rows add up to it); `refundsCents` and `netCents` match the Sales report's. */
+export type SectionsReport = { rows: SectionRow[]; totalCents: number; refundsCents: number; netCents: number };
 
 export const DIFFERENCE_LABEL = "Paid more or less than the order total";
+export const NOT_SUPPLIED_LABEL = "Not supplied (refund due or made)";
 
 /**
- * The item lines of the same paid orders as Sales, grouped by section (Corals, Fish, Invertebrates, Equipment,
- * Additives, named as the categories are, then "Other"), then the delivery fees. Two rows appear only when not zero:
- * - Discounts: order totals less item lines and delivery. Discounts (unused by checkout today) are taken off the order
- *   total, so they land here, never in the difference.
+ * The same paid orders as Sales. The orders whose items were sold to them (confirmed or completed) count their item
+ * lines by section (Corals, Fish, Invertebrates, Equipment, Additives, named as the categories are, then "Other"), then
+ * their delivery fees. Three rows appear only when not zero:
+ * - Discounts: those orders' totals less their item lines and delivery. Discounts (unused by checkout today) are taken
+ *   off the order total, so they land here, never in the difference.
+ * - Not supplied (refund due or made): the order totals of paid orders the shop didn't supply: cancelled after payment
+ *   (their stock came back), or paid after the hold ended without the items being sold to them. Their lines are not
+ *   section sales. (An order cancelled before payment never had items sold to it, whatever its fulfilment says.)
  * - Paid more or less than the order total: what the payments took less what the orders asked for (a customer who paid
  *   twice). With it the total always equals the Sales gross.
+ * The refunds of the same orders and the net follow, so the table also reconciles to the Sales net.
  */
 export function salesBySection(actor: Actor, q: DayRange): Promise<Result<SectionsReport>> {
   return run(async () => {
@@ -106,10 +116,15 @@ export function salesBySection(actor: Actor, q: DayRange): Promise<Result<Sectio
         WITH paid AS (${paidOrdersSql(q)})
         SELECT p."categoryId", SUM(oi.quantity)::bigint AS quantity, SUM(oi."lineTotalCents")::bigint AS amount
         FROM "OrderItem" oi JOIN paid ON paid.id = oi."orderId" JOIN "Product" p ON p.id = oi."productId"
+        WHERE paid.status IN (${SUPPLIED_STATUSES})
         GROUP BY p."categoryId"`,
-      prisma.$queryRaw<{ delivery: bigint | null; totals: bigint | null; gross: bigint | null }[]>`
+      prisma.$queryRaw<{ delivery: bigint | null; supplied: bigint | null; notSupplied: bigint | null; gross: bigint | null; refunds: bigint | null }[]>`
         WITH paid AS (${paidOrdersSql(q)})
-        SELECT SUM(delivery)::bigint AS delivery, SUM("orderTotal")::bigint AS totals, SUM(gross)::bigint AS gross FROM paid`,
+        SELECT SUM(delivery) FILTER (WHERE status IN (${SUPPLIED_STATUSES}))::bigint AS delivery,
+          SUM("orderTotal") FILTER (WHERE status IN (${SUPPLIED_STATUSES}))::bigint AS supplied,
+          SUM("orderTotal") FILTER (WHERE status NOT IN (${SUPPLIED_STATUSES}))::bigint AS "notSupplied",
+          SUM(gross)::bigint AS gross, SUM(refunds)::bigint AS refunds
+        FROM paid`,
       loadSections(),
     ]);
     const totals = new Map<SectionKey, { quantity: number; amount: number }>();
@@ -127,11 +142,14 @@ export function salesBySection(actor: Actor, q: DayRange): Promise<Result<Sectio
     }
     const delivery = num(sums?.delivery);
     rows.push({ key: "delivery", label: "Delivery fees", quantity: null, amountCents: delivery });
-    const orderTotals = num(sums?.totals);
-    const discounts = orderTotals - rows.reduce((n, r) => n + r.amountCents, 0);
+    const discounts = num(sums?.supplied) - rows.reduce((n, r) => n + r.amountCents, 0);
     if (discounts !== 0) rows.push({ key: "discounts", label: "Discounts", quantity: null, amountCents: discounts });
+    const notSupplied = num(sums?.notSupplied);
+    if (notSupplied !== 0) rows.push({ key: "notSupplied", label: NOT_SUPPLIED_LABEL, quantity: null, amountCents: notSupplied });
+    const orderTotals = num(sums?.supplied) + notSupplied;
     const gross = num(sums?.gross);
     if (gross !== orderTotals) rows.push({ key: "difference", label: DIFFERENCE_LABEL, quantity: null, amountCents: gross - orderTotals });
-    return { rows, totalCents: gross };
+    const refunds = num(sums?.refunds);
+    return { rows, totalCents: gross, refundsCents: refunds, netCents: gross - refunds };
   });
 }

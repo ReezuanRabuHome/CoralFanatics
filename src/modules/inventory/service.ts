@@ -123,7 +123,7 @@ const auditStock = (tx: Tx, actor: Actor, action: string, itemId: string, before
  */
 async function applyDelta(tx: Tx, itemId: string, delta: number): Promise<number | null> {
   const rows = await tx.$queryRaw<{ onHand: number }[]>`
-    UPDATE "InventoryItem" SET "onHand" = "onHand" + ${delta}, "updatedAt" = now()
+    UPDATE "InventoryItem" SET "onHand" = "onHand" + ${delta}, "updatedAt" = (now() AT TIME ZONE 'UTC')
     WHERE id = ${itemId} AND "onHand" + ${delta} >= "reserved"
     RETURNING "onHand"`;
   return rows[0]?.onHand ?? null;

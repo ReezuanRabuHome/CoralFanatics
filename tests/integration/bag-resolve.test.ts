@@ -179,7 +179,8 @@ describe("limitRequest", () => {
     expect(refused.ok).toBe(false);
     expect(refused.retryAfterSeconds).toBeGreaterThan(0);
     expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
-    await db.$executeRawUnsafe(`UPDATE "RequestLimit" SET "windowStart" = now() - interval '2 minutes' WHERE key = 't:a'`);
+    // Columns hold UTC wall-clock times (no zone), as the app writes them, whatever the database's time zone.
+    await db.$executeRawUnsafe(`UPDATE "RequestLimit" SET "windowStart" = (now() AT TIME ZONE 'UTC') - interval '2 minutes' WHERE key = 't:a'`);
     expect(await limitRequest("t:a", 2, 60_000)).toMatchObject({ ok: true });
     expect(await db.$queryRawUnsafe<{ count: number }[]>(`SELECT count FROM "RequestLimit" WHERE key = 't:a'`)).toEqual([{ count: 1 }]);
   });

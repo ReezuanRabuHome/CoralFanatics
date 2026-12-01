@@ -10,12 +10,18 @@
 /** EmailOutbox.template values. */
 export const ORDER_CONFIRMATION_TEMPLATE = "order-confirmation";
 export const ORDER_NEW_OWNER_TEMPLATE = "order-new-owner";
-/** To the customer when their payment arrived after the hold ended and some items had sold: it will be refunded. */
+/**
+ * To the customer when their payment arrived after the hold ended and some items had sold, or after staff cancelled the
+ * order (`lateBecause: "cancelled"`): it will be refunded.
+ */
 export const ORDER_PAID_LATE_TEMPLATE = "order-paid-late";
 /** To the customer when staff advance the order (Phase 6), unless they tick "Don't email the customer". */
 export const READY_FOR_COLLECTION_TEMPLATE = "ready-for-collection";
 export const OUT_FOR_DELIVERY_TEMPLATE = "out-for-delivery";
-/** To the customer when staff cancel the order (Phase 6). `paidCents` says what was paid (0: nothing was charged). */
+/**
+ * To the customer when staff cancel the order (Phase 6). `paidCents` says what was paid (0: nothing was charged) and
+ * `refundableCents` what of it is still to be refunded.
+ */
 export const ORDER_CANCELLED_TEMPLATE = "order-cancelled";
 export type OrderEmailTemplate =
   | typeof ORDER_CONFIRMATION_TEMPLATE
@@ -77,6 +83,13 @@ export type OrderEmailPayload = {
    * On the cancelled email: everything paid on the order (0 when nothing was charged).
    */
   paidCents?: number | null;
+  /**
+   * On the cancelled email: what of `paidCents` is still to be refunded (the rest was refunded already). Absent on
+   * emails queued before it existed: then all of `paidCents` is still to be refunded.
+   */
+  refundableCents?: number;
+  /** On the paid-late email: why the order couldn't be had. Absent: some items had sold. */
+  lateBecause?: "cancelled";
 };
 
 /** The order as the webhook loads it (column names as in the Order and OrderItem tables). */

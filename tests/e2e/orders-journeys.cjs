@@ -364,14 +364,16 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     const coralNow = (await db.query(`SELECT status::text, "unavailableReason"::text AS reason FROM "Specimen" WHERE code = $1`, [coral.code])).rows[0];
     expect(coralNow.status === "UNAVAILABLE" && coralNow.reason === "LOST", `the not-returnable coral is ${coralNow.status}/${coralNow.reason}`);
     expect((await onHand()) === before + counted.quantity, `stock went from ${before} to ${await onHand()}, not back by ${counted.quantity}`);
+    // The refund still to make keeps the order in Needs review until it is recorded.
+    await owner.getByRole("region", { name: "Needs review" }).getByText("Cancelled after payment: refund to record").waitFor();
 
     await owner.getByRole("status").getByRole("button", { name: "Record refund" }).click();
     const refund = owner.getByRole("dialog");
     await refund.waitFor();
     const max = price(rows[0].total);
     await refund.getByText(new RegExp(`Up to ${literal(max)}`)).waitFor();
-    // The cap is what the order asked HitPay for: the hint says to check HitPay's dashboard when the amounts differed.
-    await refund.getByText(/what the order asked HitPay for/).waitFor();
+    // The cap is what HitPay took and hasn't been refunded.
+    await refund.getByText(/what HitPay took on this order/).waitFor();
     await refund.getByLabel("Amount (S$)").fill((rows[0].total / 100).toFixed(2));
     await refund.getByLabel("HitPay reference").fill("RF-E2E-1");
     await refund.getByRole("button", { name: "Record refund" }).click();
@@ -385,6 +387,8 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     expect(paid.refundedCents === rows[0].total, `the payment shows ${paid.refundedCents} refunded`);
     expect((await owner.getByRole("list", { name: "Timeline" }).innerText()).includes(`Refund of ${max} recorded`), "the timeline doesn't show the refund");
     expect((await owner.getByRole("button", { name: "Record refund" }).count()) === 0, "Record refund is still offered with nothing left to refund");
+    // Recording the whole refund settles the review.
+    expect((await owner.getByRole("region", { name: "Needs review" }).count()) === 0, "the order is still in Needs review after the refund was recorded");
   });
 
   await check("A partial refund doesn't offer to cancel; refunding the rest of an open order does", async () => {
@@ -432,6 +436,9 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     await go(owner, `${BASE}/admin/orders/${n}`);
     const panel = owner.getByRole("region", { name: "Needs review" });
     await panel.getByText("Paid twice: check HitPay").waitFor();
+    // Each choice says what it does.
+    for (const words of ["You refunded all of it.", "You kept the money. Clears the flag so the order can be prepared."])
+      expect((await panel.getByText(words, { exact: false }).count()) === 1, `the review panel doesn't explain: ${words}`);
     await panel.getByRole("button", { name: "Fulfil anyway" }).click();
     const dialog = owner.getByRole("dialog");
     await dialog.getByRole("button", { name: "Fulfil anyway" }).click();
