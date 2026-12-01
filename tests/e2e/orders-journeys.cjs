@@ -59,6 +59,12 @@ async function check(name, fn) {
     }
   }
 }
+/** The app's own price format (src/lib/money.ts formatPrice): 8500 → "S$85.00", 123400 → "S$1,234.00". */
+const SGD = new Intl.NumberFormat("en-SG", { style: "currency", currency: "SGD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 2 });
+const price = (cents) => "S" + SGD.format(cents / 100);
+/** Text as a literal inside a RegExp. */
+const literal = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function expect(cond, msg) {
   if (!cond) throw new Error(msg);
 }
@@ -315,8 +321,8 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     await owner.getByRole("status").getByRole("button", { name: "Record refund" }).click();
     const refund = owner.getByRole("dialog");
     await refund.waitFor();
-    const max = `S$${(rows[0].total / 100).toFixed(2)}`;
-    await refund.getByText(new RegExp(`Up to ${max.replace("$", "\\$")}`)).waitFor();
+    const max = price(rows[0].total);
+    await refund.getByText(new RegExp(`Up to ${literal(max)}`)).waitFor();
     // The cap is what the order asked HitPay for: the hint says to check HitPay's dashboard when the amounts differed.
     await refund.getByText(/what the order asked HitPay for/).waitFor();
     await refund.getByLabel("Amount (S$)").fill((rows[0].total / 100).toFixed(2));
@@ -332,6 +338,42 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     expect(paid.refundedCents === rows[0].total, `the payment shows ${paid.refundedCents} refunded`);
     expect((await owner.getByRole("list", { name: "Timeline" }).innerText()).includes(`Refund of ${max} recorded`), "the timeline doesn't show the refund");
     expect((await owner.getByRole("button", { name: "Record refund" }).count()) === 0, "Record refund is still offered with nothing left to refund");
+  });
+
+  await check("A partial refund doesn't offer to cancel; refunding the rest of an open order does", async () => {
+    const n = ORDERS.refund;
+    const total = (await db.query(`SELECT "totalCents" FROM "Order" WHERE number = $1`, [n])).rows[0].totalCents;
+    const part = Math.floor(total / 2 / 100) * 100;
+    const recordRefund = async (cents) => {
+      await owner.getByRole("button", { name: "Record refund" }).first().click();
+      const dialog = owner.getByRole("dialog");
+      await dialog.waitFor();
+      await dialog.getByLabel("Amount (S$)").fill((cents / 100).toFixed(2));
+      await dialog.getByRole("button", { name: "Record refund" }).click();
+      await dialog.waitFor({ state: "detached" });
+      await owner
+        .getByRole("status")
+        .filter({ hasText: `Refund of ${price(cents)} recorded.` })
+        .waitFor();
+      await settled(owner);
+    };
+    await go(owner, `${BASE}/admin/orders/${n}`);
+    await recordRefund(part);
+    await waitForStatus(owner, "payment", "Partially refunded");
+    expect((await owner.getByRole("button", { name: "Cancel the order" }).count()) === 0, "a partial refund offers to cancel the order");
+    // The rest: nothing is left to refund on an order still open, so cancelling it is offered.
+    await recordRefund(total - part);
+    await waitForStatus(owner, "payment", "Refunded");
+    await owner.getByRole("status").getByRole("button", { name: "Cancel the order" }).click();
+    const dialog = owner.getByRole("dialog");
+    await dialog.getByRole("heading", { name: `Cancel ${n}?` }).waitFor();
+    // Keep order closes the dialog and leaves no message behind, even after a refused try.
+    await dialog.getByRole("button", { name: "Cancel order" }).click();
+    await dialog.getByText("Say why the order is cancelled.").waitFor();
+    await dialog.getByRole("button", { name: "Keep order" }).click();
+    await dialog.waitFor({ state: "detached" });
+    expect((await owner.getByText("Say why the order is cancelled.").count()) === 0, "the dialog's error stayed on the page after Keep order");
+    expect(/Unfulfilled/.test(await statusOf(owner, "fulfilment")), "the order changed although it was kept");
   });
 
   await check("Owner resolves Needs review: fulfil anyway", async () => {
@@ -357,22 +399,34 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
   await check("Packing slip shows items without prices", async () => {
     const n = ORDERS.slip;
     await go(staff, `${BASE}/admin/orders/${n}`);
+    // Staff deliver: they see the delivery address, but never the customer's email.
+    const page = await staff.locator("main").innerText();
+    expect(page.includes("10 Bayfront Avenue") && page.includes("Singapore 018956"), "Staff don't see the delivery address on the order page");
+    expect(!page.includes("@e2e.test"), "Staff see the customer's email on the order page");
     await staff.getByRole("link", { name: "Print packing slip" }).click();
     await staff.waitForURL(new RegExp(`/admin/orders/${n}/packing-slip$`));
     await settled(staff);
     const slip = staff.locator("main");
     const text = await slip.innerText();
-    for (const want of ["Coral Fanatics", n, "Journey Packer", "+65 9123 4504", "Delivery"]) expect(text.includes(want), `the slip doesn't show ${want}`);
+    for (const want of ["Coral Fanatics", n, "Journey Packer", "+65 9123 4504", "Delivery", "10 Bayfront Avenue", "#12-34", "Singapore 018956"])
+      expect(text.includes(want), `the slip doesn't show ${want}`);
+    expect(!text.includes("@e2e.test"), "the slip shows the customer's email");
     expect(!/S\$|\$\d/.test(text), "the slip shows a price");
-    const { rows } = await db.query(`SELECT i."specimenCode" AS code, i.quantity FROM "OrderItem" i JOIN "Order" o ON o.id = i."orderId" WHERE o.number = $1`, [
-      n,
-    ]);
+    const { rows } = await db.query(
+      `SELECT i."specimenCode" AS code, i."productName" AS name, i.quantity FROM "OrderItem" i JOIN "Order" o ON o.id = i."orderId" WHERE o.number = $1`,
+      [n],
+    );
     const code = rows.find((r) => r.code).code;
     const id = staff.getByText(code, { exact: true });
     const font = await id.evaluate((e) => getComputedStyle(e).fontFamily);
     expect(/Plex Mono/i.test(font), `the coral ID is in ${font}`);
     expect((await staff.getByRole("checkbox").count()) === rows.length, `${await staff.getByRole("checkbox").count()} tick boxes for ${rows.length} lines`);
-    for (const r of rows) expect(text.includes(String(r.quantity)), `quantity ${r.quantity} isn't shown`);
+    for (const r of rows) {
+      const line = staff.locator("tbody tr").filter({ hasText: r.code ?? r.name });
+      expect((await line.count()) === 1, `${await line.count()} slip rows for ${r.code ?? r.name}`);
+      const qty = (await line.locator("td").last().innerText()).trim();
+      expect(qty === String(r.quantity), `${r.code ?? r.name} shows quantity ${qty}, not ${r.quantity}`);
+    }
     await staff.getByRole("button", { name: "Print" }).waitFor();
     // Printed: white paper, black text, no admin menus or buttons.
     await staff.emulateMedia({ media: "print" });

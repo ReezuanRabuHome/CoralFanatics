@@ -111,7 +111,7 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
             className="h-11 w-full max-w-md rounded-[6px] border border-field bg-surface-2 px-3 text-fg placeholder:text-fg-3 focus:border-focus focus:outline-none"
           />
         </form>
-        <FilterPanel columns={columns} sorts={sortOptions(columns)} defaultSortLabel={defaultSort} state={state} alsoClear={["q"]} className="md:hidden" />
+        <FilterPanel columns={columns} sorts={sortOptions(columns)} defaultSortLabel={defaultSort} state={state} alsoClear={["q"]} className="lg:hidden" />
         {total > EXPORT_LIMIT ? (
           <p className="max-w-sm text-[13px] text-fg-2">{exportTooBig()}</p>
         ) : (
@@ -158,8 +158,8 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
         </p>
       ) : (
         <>
-          {/* Phone: one card per order. */}
-          <ul className="mt-4 space-y-2 md:hidden">
+          {/* Phone and iPad portrait: one card per order (the table needs a wide screen). */}
+          <ul className="mt-4 grid gap-2 md:grid-cols-2 lg:hidden">
             {r.orders.map((o) => (
               <li key={o.number} data-order-number={o.number} className="rounded-[10px] border border-line bg-surface-2 p-3">
                 <div className="flex items-start gap-3">
@@ -178,7 +178,7 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <PaymentPill v={o.paymentStatus} />
                       <FulfilmentPill v={o.fulfilmentStatus} />
-                      {o.needsReview && <span className="text-[13px] text-[#f5c46a]">Needs review</span>}
+                      {o.needsReview && <span className="text-[13px] text-attention">Needs review</span>}
                     </div>
                   </div>
                 </div>
@@ -186,7 +186,7 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
             ))}
           </ul>
 
-          <Card className="mt-4 hidden overflow-x-auto md:block">
+          <Card className="mt-4 hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[1000px] text-left">
               <thead className="text-xs text-fg-2">
                 <tr className="border-b border-line">
@@ -201,10 +201,10 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
                 {r.orders.map((o) => (
                   <tr key={o.number} data-order-number={o.number} className="hover:bg-surface-3/50">
                     <td className="px-3 py-2 whitespace-nowrap">
-                      <Link href={`/admin/orders/${o.number}`} className="tabular font-semibold hover:underline">
+                      <Link href={`/admin/orders/${o.number}`} className="tabular inline-flex min-h-11 items-center font-semibold hover:underline">
                         {o.number}
                       </Link>
-                      {o.needsReview && <p className="text-[12px] text-[#f5c46a]">Needs review</p>}
+                      {o.needsReview && <p className="text-[12px] text-attention">Needs review</p>}
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap text-fg-2">{placedAt(o.placedAt)}</td>
                     <td className="px-3 py-2">

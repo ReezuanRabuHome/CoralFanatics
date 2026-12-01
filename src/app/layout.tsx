@@ -27,7 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* Prototype marker: placeholders.md requires placeholders to be identifiable outside production. */}
         <div
           data-prototype-marker
-          className="surface-actinic pointer-events-none fixed right-3 bottom-3 z-[70] rounded-md border border-line bg-surface-3/90 px-3 py-1.5 font-mono text-[11px] text-fg backdrop-blur max-lg:bottom-20"
+          className="surface-actinic pointer-events-none fixed right-3 bottom-3 z-[70] rounded-md border border-line bg-surface-3/90 px-3 py-1.5 font-mono text-[11px] text-fg backdrop-blur max-lg:bottom-20 print:hidden"
         >
           Prototype · test data
         </div>

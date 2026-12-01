@@ -190,7 +190,7 @@ export function getOrder(actor: Actor, number: string) {
   return run(async () => {
     await requireCan(actor, "orders.view", NO_VIEW);
     const may = await allows(actor);
-    // Staff see the customer's name and phone only; the email and the delivery address need customers.viewFull.
+    // Staff see the customer's name and phone and the delivery address (they fulfil deliveries); the email needs customers.viewFull.
     const viewFull = may("customers.viewFull");
     const parsed = orderNumber.safeParse(number);
     if (!parsed.success) refuse(NOT_FOUND);
@@ -241,10 +241,9 @@ export function getOrder(actor: Actor, number: string) {
           phone: o.contactPhone,
           anonymised: !!o.customer.anonymisedAt,
         },
-        /** True when this is a delivery whose address the viewer may not see (Staff). */
-        addressHidden: o.fulfilmentMethod === "DELIVERY" && !viewFull,
+        // Everyone who sees orders sees the delivery: Staff deliver it.
         delivery:
-          o.fulfilmentMethod === "DELIVERY" && viewFull
+          o.fulfilmentMethod === "DELIVERY"
             ? {
                 recipient: o.deliveryRecipient,
                 phone: o.deliveryPhone,

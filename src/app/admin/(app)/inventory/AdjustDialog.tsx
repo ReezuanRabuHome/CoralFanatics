@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { formatPrice, parseDollars } from "@/lib/money";
 import { adjustStockAction, countStockAction } from "@/modules/inventory/actions";
 import { ADJUST_REASONS, type AdjustReason } from "@/modules/inventory/stock";
-import { useHydrated } from "./hydrated";
+import { useHydrated } from "@/lib/use-hydrated";
 
 export type AdjustTarget = {
   inventoryItemId: string;

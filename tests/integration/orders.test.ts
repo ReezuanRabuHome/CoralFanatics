@@ -799,19 +799,20 @@ describe("the list", () => {
     expect(ok(await exportOrders(owner(), { tab: "all", placed: { from: new Date("2026-11-22T00:00:00+08:00") } }, { now: NOW, limit: 4 })).rows).toBe(3);
   });
 
-  test("Staff don't see a delivery's address or the email; the Owner does", async () => {
+  test("Staff see a delivery's address (they deliver it) but not the email; the Owner sees both", async () => {
     const p = await paidOrder([salt(1)], "DELIVERY");
     const s = ok(await getOrder(staff(), p.number)).order;
-    expect(s.delivery).toBeNull();
-    expect(s.addressHidden).toBe(true);
-    expect(JSON.stringify(s)).not.toContain("Bayfront");
+    expect(s.delivery).toMatchObject({ recipient: "Sam Tan", postalCode: "018956", street: "10 Bayfront Avenue" });
+    expect(s.customer.email).toBeNull();
+    expect(JSON.stringify(s)).not.toContain("shopper@example.com");
+    expect(s).not.toHaveProperty("addressHidden");
     const o = ok(await getOrder(owner(), p.number)).order;
-    expect(o.addressHidden).toBe(false);
     expect(o.delivery).toMatchObject({ postalCode: "018956", street: "10 Bayfront Avenue" });
+    expect(o.customer.email).toBe("shopper@example.com");
     // The counted line carries its size id, which the cancel dialog's "Keep off the shelf" sends.
     expect(o.items[0]).toMatchObject({ code: null, variantId: f.salt, quantity: 1 });
     const c = ok(await getOrder(owner(), (await paidOrder([coral(1)])).number)).order;
-    expect(c.addressHidden).toBe(false);
+    expect(c.delivery).toBeNull();
     expect(c.items[0]).toMatchObject({ code: f.corals[1]!.code, variantId: null });
   });
 

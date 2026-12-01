@@ -21,6 +21,8 @@ const pairs = [
   ["gold-text", "surface", 4.5],
   ["gold-text", "surface-2", 4.5],
   ["field", "surface-2", 3],
+  ["attention", "surface", 4.5],
+  ["attention", "surface-2", 4.5],
 ];
 
 function block(selector) {

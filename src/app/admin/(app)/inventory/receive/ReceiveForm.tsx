@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { receiveStockAction } from "@/modules/inventory/actions";
-import { useHydrated } from "../hydrated";
+import { useHydrated } from "@/lib/use-hydrated";
 
 type Size = { id: string; product: string; size: string; sku: string; onHand: number };
 const WHOLE = /^\d{1,6}$/;

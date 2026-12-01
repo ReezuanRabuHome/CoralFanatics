@@ -115,7 +115,7 @@ export function PhotoPicker({ max, onChange, existing = 0 }: { max: number; onCh
               <div className="space-y-1.5 p-2 text-[12px]">
                 {it.state === "uploading" && <p className="text-fg-2">Uploading…</p>}
                 {it.state === "ready" && <p className="text-[#8fe0b4]">Uploaded</p>}
-                {it.warning && <p className="text-[#f5c46a]">{it.warning}</p>}
+                {it.warning && <p className="text-attention">{it.warning}</p>}
                 {it.state === "error" && <p className="text-[#f5a090]">{it.error}</p>}
                 <div className="flex flex-wrap gap-1">
                   <Button type="button" variant="ghost" size="sm" aria-label={`Move photo ${i + 1} left`} disabled={i === 0} onClick={() => move(i, -1)}>

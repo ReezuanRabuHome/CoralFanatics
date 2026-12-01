@@ -132,7 +132,7 @@ export default async function AdminOverview() {
           <span className="font-semibold text-[#8fe0b4]">{avail}</span> available
         </span>
         <span className="tabular text-fg-2">
-          <span className="font-semibold text-[#f5c46a]">{reserved}</span> reserved
+          <span className="font-semibold text-attention">{reserved}</span> reserved
         </span>
         <span className="tabular text-fg-2">
           <span className="font-semibold text-[#f5a090]">{sold}</span> sold (7d)

@@ -63,7 +63,6 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
                 ))}
               </address>
             )}
-            {o.addressHidden && <p className="text-[13px] text-fg-2">Address shown to the Owner and the Developer only.</p>}
           </div>
         </div>
 

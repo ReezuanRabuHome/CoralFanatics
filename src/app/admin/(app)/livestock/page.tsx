@@ -220,7 +220,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
               {r.corals.map((c) => (
                 <tr key={c.code} data-coral-code={c.code} data-price={c.priceCents} className="hover:bg-surface-3/50">
                   <td className="px-4 py-2">
-                    <Link href={`/admin/livestock/${c.code}`} className="t-id text-[13px] text-fg hover:underline">
+                    <Link href={`/admin/livestock/${c.code}`} className="t-id inline-flex min-h-11 items-center text-[13px] text-fg hover:underline">
                       {c.code}
                     </Link>
                   </td>
@@ -242,7 +242,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
                   <td className="tabular px-4 py-2">{formatPrice(c.priceCents)}</td>
                   <td className="px-4 py-2">
                     <SpecimenStatusPill status={c.status} variant="admin" />
-                    {c.reservedBy && <p className="mt-1 text-[12px] text-[#f5c46a]">In checkout {c.reservedBy}</p>}
+                    {c.reservedBy && <p className="mt-1 text-[12px] text-attention">In checkout {c.reservedBy}</p>}
                   </td>
                   <td className="px-4 py-2 text-fg-2">{date(c.publishedAt)}</td>
                   <td className="tabular px-4 py-2 text-fg-2">{c.daysListed ?? "—"}</td>

@@ -194,7 +194,6 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
                 ))}
               </address>
             )}
-            {o.addressHidden && <p className="mt-2 text-[13px] text-fg-2">The delivery address is shown to the Owner and the Developer only.</p>}
             {o.customerNote && (
               <p className="mt-3 rounded-[6px] bg-surface-3 p-3 text-[13px]">
                 <span className="font-semibold">Customer note:</span> {o.customerNote}

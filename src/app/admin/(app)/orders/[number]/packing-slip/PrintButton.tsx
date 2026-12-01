@@ -2,7 +2,7 @@
 
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useHydrated } from "../../../inventory/hydrated";
+import { useHydrated } from "@/lib/use-hydrated";
 
 /** Opens the browser's print dialog. Hidden on paper. */
 export function PrintButton() {

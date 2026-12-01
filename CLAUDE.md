@@ -31,6 +31,7 @@ DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup   # test DB + test users for t
 BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs   # admin checks (server started with DATABASE_URL=$DATABASE_URL_TEST)
 BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs   # coral checks on iPad + phone (BROWSER=webkit for Safari's engine)
 BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs   # product editor, brands, products list, stock, receive, history on iPad + phone (BROWSER=webkit for Safari's engine)
+DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/orders-journeys.cjs   # order list, tabs, export, advance, cancel, refund, review, packing slip on iPad + phone; re-run e2e:setup first, server started with DATABASE_URL=$DATABASE_URL_TEST; adds its own paid orders (e2e:setup --paid-orders, no HitPay) and reads the outbox (BROWSER=webkit for Safari's engine)
 MODE=compare BASE_URL=http://localhost:3000 node tests/e2e/visual-baseline.cjs   # look check: shop pages against docs/design/phase4-baseline/ (MODE=baseline retakes it); local only, fonts differ in CI
 BASE_URL=http://localhost:3000 OUT=docs/design/phase3 node tests/e2e/phase3-screenshots.cjs   # Phase 3 Part 1 screens (desktop, iPad, phone) + iPad recording
 BASE_URL=http://localhost:3000 OUT=docs/design/phase3-part2 node tests/e2e/phase3-part2-screenshots.cjs   # Part 2 screens + iPad recording (receive a delivery, count a size); re-run e2e:setup first
