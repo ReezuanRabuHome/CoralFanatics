@@ -37,7 +37,8 @@ const careSchema = z.object({
 const cents = z.number().int("Use a whole number of cents.").min(0, "Prices can't be negative.").max(100_000_000, "That price is too high.");
 const count = (message: string) => z.number().int("Use a whole number.").min(0, message).max(1_000_000, "That number is too high.");
 
-const variantSchema = z.object({
+/** The editor's limits for one size; the CSV import checks its rows against the same ones. */
+export const variantSchema = z.object({
   id: z.string().min(1).optional(),
   name: z.string().trim().min(1, "Name each size.").max(60, "Keep the size name short."),
   sku: z.string().trim().max(40, "Keep the SKU to 40 characters.").optional(),
@@ -50,7 +51,8 @@ const variantSchema = z.object({
 export type VariantInput = z.input<typeof variantSchema>;
 const variantsSchema = z.array(variantSchema).min(1, "Add at least one size.").max(20, "A product can have at most 20 sizes.");
 
-const productFields = z.object({
+/** The editor's limits for a product's details; the CSV import checks its rows against the same ones. */
+export const productFields = z.object({
   categoryId: z.string().min(1, "Choose a category."),
   name: z.string().trim().min(1, "Enter the product name.").max(100, "Use a shorter name."),
   brandId: z.string().min(1).nullable().optional(),
@@ -103,7 +105,7 @@ function checkVariantNames(variants: { name: string }[]) {
   if (new Set(names).size !== names.length) refuse("Each size needs a different name.");
 }
 
-const normSku = (sku: string) => {
+export const normSku = (sku: string) => {
   const s = sku.trim().toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9._-]*$/.test(s)) refuse("SKUs use letters, numbers, dashes and dots.");
   return s;
@@ -157,6 +159,7 @@ async function createVariant(
   sortOrder: number,
   taken: Set<string>,
   productArchived = false,
+  reason = "Opening stock",
 ) {
   const stock = v.openingStock ?? 0;
   if (stock > 0 && productArchived) refuse("This product is archived. Restore it before adding stock.");
@@ -184,7 +187,7 @@ async function createVariant(
         type: "RECEIVED",
         quantityDelta: stock,
         onHandAfter: stock,
-        reason: "Opening stock",
+        reason,
         userId: actor.id,
       },
     });
@@ -193,6 +196,44 @@ async function createVariant(
 }
 
 // ── Create ──
+
+/** A new counted product as a draft, with its sizes and their opening stock. The caller has checked the category and brand. */
+async function insertDraft(tx: Tx, actor: Actor, d: Fields, livestock: boolean, taken: Set<string>, reason?: string) {
+  const fields = dataOf(d, livestock);
+  const p = await tx.product.create({
+    data: {
+      ...fields,
+      careProfile: toJson(fields.careProfile),
+      descriptionJson: toJson(fields.descriptionJson),
+      slug: await uniqueProductSlug(tx, slugify(d.name)),
+      inventoryModel: "QUANTITY",
+      status: "DRAFT",
+    },
+  });
+  for (const [i, v] of d.variants.entries()) await createVariant(tx, actor, p.id, d.name, v, i, taken, false, reason);
+  return p;
+}
+
+/**
+ * The CSV import's write (modules/catalog/import.ts), inside its one transaction: each product as a draft, through the
+ * same checks and writes as the editor (category not Corals, brand held still, SKU rules, sizes' limits), with opening
+ * stock as RECEIVED movements carrying `reason`. Writes no audit row: the import writes one for the whole file.
+ */
+export async function createImportedDrafts(tx: Tx, actor: Actor, products: unknown[], reason: string): Promise<{ sizes: number; openingStock: number }> {
+  const taken = await takenSkus(tx);
+  let sizes = 0;
+  let openingStock = 0;
+  for (const input of products) {
+    const d = parse(productFields, input);
+    checkVariantNames(d.variants);
+    const categoryLivestock = await checkCategory(tx, d.categoryId);
+    await checkBrand(tx, d.brandId);
+    await insertDraft(tx, actor, d, d.isLivestock ?? categoryLivestock, taken, reason);
+    sizes += d.variants.length;
+    openingStock += d.variants.reduce((n, v) => n + (v.openingStock ?? 0), 0);
+  }
+  return { sizes, openingStock };
+}
 
 export function createProduct(actor: Actor, input: unknown): Promise<Result<{ id: string }>> {
   return run(async () => {
@@ -207,19 +248,7 @@ export function createProduct(actor: Actor, input: unknown): Promise<Result<{ id
         if (!livestock) refuse("Only livestock photos can be marked representative.");
         if (d.representative.some((r) => !d.uploadIds.includes(r))) refuse("Mark representative photos from the ones you're adding.");
       }
-      const fields = dataOf(d, livestock);
-      const p = await tx.product.create({
-        data: {
-          ...fields,
-          careProfile: toJson(fields.careProfile),
-          descriptionJson: toJson(fields.descriptionJson),
-          slug: await uniqueProductSlug(tx, slugify(d.name)),
-          inventoryModel: "QUANTITY",
-          status: "DRAFT",
-        },
-      });
-      const taken = await takenSkus(tx);
-      for (const [i, v] of d.variants.entries()) await createVariant(tx, actor, p.id, d.name, v, i, taken);
+      const p = await insertDraft(tx, actor, d, livestock, await takenSkus(tx));
       await attachUploads(tx, actor, { productId: p.id }, d.uploadIds, 0, d.name, new Set(d.representative));
       await audit(tx, actor, "product.created", p.id, undefined, {
         name: d.name,

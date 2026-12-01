@@ -724,6 +724,46 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await staff.getByRole("heading", { level: 1, name: "Journey Single Tang" }).waitFor();
   });
 
+  await check("Owner imports the template on iPad and sees the drafts", async () => {
+    // Staff without "Change prices" don't get the importer: no link, and the page says so.
+    await go(staff, BASE + "/admin/products");
+    expect((await staff.getByRole("link", { name: "Import", exact: true }).count()) === 0, "Staff without price permission see the Import link");
+    await go(staff, BASE + "/admin/products/import");
+    await staff.getByText("You don't have permission to import products.").waitFor();
+    expect((await staff.getByLabel("CSV file").count()) === 0, "Staff without price permission get the file picker");
+
+    await go(lister, BASE + "/admin/products");
+    await lister.getByRole("link", { name: "Import", exact: true }).click();
+    await lister.waitForURL(/\/admin\/products\/import$/);
+    await lister.getByRole("heading", { level: 1, name: "Import products" }).waitFor();
+    await lister.waitForFunction(() => document.querySelector('[data-hydrates][data-ready="true"]'));
+    const template = await lister.getByRole("link", { name: "Download the template" }).getAttribute("href");
+    const res = await lister.request.get(BASE + template);
+    expect(res.ok(), `the template answered ${res.status()}`);
+    expect(
+      (await res.text()).replace(/^\uFEFF/, "").startsWith("category path,name,brand,size,sku,price,compare at,stock,low stock at,description,livestock"),
+      "the template's header",
+    );
+    await noSidewaysScroll(lister, "import page on iPad");
+
+    await lister.getByLabel("CSV file").setInputFiles("public/templates/products-import-template.csv");
+    await lister.getByRole("heading", { name: "2 new products with 3 sizes" }).waitFor();
+    const outcomes = await lister.locator("tr[data-import-line] td:nth-child(2)").allInnerTexts();
+    expect(outcomes.map((o) => o.trim()).join(",") === "New product,New product,New size", `outcomes: ${outcomes.join(", ")}`);
+    // Nothing is written by the preview.
+    await go(invOwner, BASE + "/admin/products?status=DRAFT&q=Wavemaker");
+    expect((await invOwner.getByText("Wavemaker 4000").count()) === 0, "the preview wrote a product");
+    await noSidewaysScroll(lister, "import preview on iPad");
+    const button = lister.getByRole("button", { name: "Import", exact: true });
+    const bb = await button.boundingBox();
+    expect(bb && bb.height >= 44, `the Import button is ${bb && bb.height}px tall`);
+    await button.click();
+    await lister.getByText("Imported 2 products with 3 sizes as drafts.").waitFor({ timeout: 30_000 });
+    await lister.getByRole("link", { name: "See the drafts" }).click();
+    await lister.waitForURL(/\/admin\/products\?status=DRAFT/);
+    for (const name of ["Wavemaker 4000", "Magnesium Supplement"]) await lister.getByRole("link", { name, exact: true }).first().waitFor();
+  });
+
   await check("No JavaScript errors during the product journeys", async () => {
     const all = [...errors, ...strayLoadFailed()];
     expect(all.length === 0, all.slice(0, 3).join(" | "));

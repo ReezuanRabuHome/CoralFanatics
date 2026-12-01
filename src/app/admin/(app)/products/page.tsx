@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Download, LayoutGrid, Plus, Rows3 } from "lucide-react";
+import { Download, LayoutGrid, Plus, Rows3, Upload } from "lucide-react";
 import { mediaUrl, NoPhoto } from "@/components/admin/CoralCard";
 import { ColumnMenu } from "@/components/admin/table/ColumnMenu";
 import { FilterChips } from "@/components/admin/table/FilterChips";
@@ -25,6 +25,7 @@ import {
   type ProductQuery,
   type ProductStatusValue,
 } from "@/modules/catalog/product-query";
+import { canImport } from "@/modules/catalog/import";
 import { listProducts, type ProductListItem } from "@/modules/catalog/products";
 import { BulkBar, SelectAll, SelectBox } from "./BulkBar";
 
@@ -101,7 +102,11 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   if (sp.status === undefined) redirect(href({ ...query, status: DEFAULT_STATUS }));
   const r = await listProducts(actor, query);
   if (!r.ok) throw new Error(r.error);
-  const [canPublish, canArchive] = await Promise.all([isActorAllowed(actor, "catalog.publish"), isActorAllowed(actor, "catalog.archive")]);
+  const [canPublish, canArchive, mayImport] = await Promise.all([
+    isActorAllowed(actor, "catalog.publish"),
+    isActorAllowed(actor, "catalog.archive"),
+    canImport(actor),
+  ]);
   const view = query.view;
   const total = r.counts.DRAFT + r.counts.PUBLISHED + r.counts.ARCHIVED;
   const single = query.status?.length === 1 ? query.status[0] : undefined;
@@ -189,6 +194,15 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           <Link href="/admin/brands" className="inline-flex h-11 items-center rounded-[6px] border border-field px-4 font-semibold text-fg hover:border-glow">
             Brands
           </Link>
+          {mayImport && (
+            <Link
+              href="/admin/products/import"
+              className="inline-flex h-11 items-center gap-2 rounded-[6px] border border-field px-4 font-semibold text-fg hover:border-glow"
+            >
+              <Upload className="size-4" aria-hidden />
+              Import
+            </Link>
+          )}
           <Link
             href="/admin/products/new"
             className="inline-flex h-11 items-center gap-2 rounded-[6px] bg-accent px-4 font-semibold text-accent-fg hover:bg-[color-mix(in_oklab,var(--color-accent)_88%,var(--color-fg))]"
