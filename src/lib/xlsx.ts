@@ -2,14 +2,15 @@ import "server-only";
 import ExcelJS from "exceljs";
 
 /**
- * Writes an Excel workbook for admin exports: one data sheet (header row frozen, Excel's filter buttons on)
- * and an "About this export" sheet. Shared by every admin list that exports.
+ * Writes an Excel workbook for admin exports: one data sheet, or several (header row frozen, Excel's filter buttons
+ * on), and an "About this export" sheet. Shared by every admin list that exports, and by Reports.
  *
  * - money: integer cents in, dollars out, formatted S$.
+ * - number: as it is (Excel's General format); decimal: one decimal place shown.
  * - date / datetime: UTC instants in, written as Singapore wall-clock time (Excel dates have no time zone).
  * - text: always written as a plain string, so a value starting with "=" can never become a formula.
  */
-export type SheetColumn = { header: string; key: string; type: "text" | "money" | "int" | "date" | "datetime"; width?: number };
+export type SheetColumn = { header: string; key: string; type: "text" | "money" | "int" | "number" | "decimal" | "date" | "datetime"; width?: number };
 export type SheetValue = string | number | Date | null;
 
 const SGT_MS = 8 * 3_600_000;
@@ -17,6 +18,8 @@ const FORMAT: Record<SheetColumn["type"], string | undefined> = {
   text: "@",
   money: '"S$"#,##0.00',
   int: "0",
+  number: "General",
+  decimal: "0.0",
   date: "d mmm yyyy",
   datetime: "d mmm yyyy hh:mm",
 };
@@ -27,6 +30,8 @@ function cellValue(type: SheetColumn["type"], v: SheetValue): ExcelJS.CellValue 
     case "money":
       return (v as number) / 100;
     case "int":
+    case "number":
+    case "decimal":
       return v as number;
     case "date":
     case "datetime":
@@ -37,22 +42,23 @@ function cellValue(type: SheetColumn["type"], v: SheetValue): ExcelJS.CellValue 
   }
 }
 
-export async function writeWorkbook(
-  sheet: { name: string; columns: SheetColumn[]; rows: Record<string, SheetValue>[] },
-  about: [string, string | number][],
-): Promise<Buffer> {
+export type Sheet = { name: string; columns: SheetColumn[]; rows: Record<string, SheetValue>[] };
+
+export async function writeWorkbook(sheets: Sheet | Sheet[], about: [string, string | number][]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Coral Fanatics admin";
-  const ws = wb.addWorksheet(sheet.name, { views: [{ state: "frozen", ySplit: 1 }] });
-  ws.columns = sheet.columns.map((c) => ({
-    header: c.header,
-    key: c.key,
-    width: c.width ?? Math.max(10, c.header.length + 2),
-    style: { numFmt: FORMAT[c.type] },
-  }));
-  ws.getRow(1).font = { bold: true };
-  for (const r of sheet.rows) ws.addRow(Object.fromEntries(sheet.columns.map((c) => [c.key, cellValue(c.type, r[c.key] ?? null)])));
-  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: sheet.rows.length + 1, column: sheet.columns.length } };
+  for (const sheet of Array.isArray(sheets) ? sheets : [sheets]) {
+    const ws = wb.addWorksheet(sheet.name, { views: [{ state: "frozen", ySplit: 1 }] });
+    ws.columns = sheet.columns.map((c) => ({
+      header: c.header,
+      key: c.key,
+      width: c.width ?? Math.max(10, c.header.length + 2),
+      style: { numFmt: FORMAT[c.type] },
+    }));
+    ws.getRow(1).font = { bold: true };
+    for (const r of sheet.rows) ws.addRow(Object.fromEntries(sheet.columns.map((c) => [c.key, cellValue(c.type, r[c.key] ?? null)])));
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: sheet.rows.length + 1, column: sheet.columns.length } };
+  }
 
   const info = wb.addWorksheet("About this export");
   info.columns = [

@@ -1,0 +1,374 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Download } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { formatPrice } from "@/lib/money";
+import { requirePermission } from "@/modules/auth/session";
+import { PAYMENT_LABEL } from "@/modules/orders/fulfilment";
+import { cappedNote, CHANNEL_LABEL, noCostNote } from "@/modules/reports/export";
+import { livestockReport } from "@/modules/reports/livestock";
+import {
+  addDays,
+  describeRange,
+  GROUP_LABEL,
+  GROUPS,
+  REPORT_LABEL,
+  REPORTS,
+  monthStart,
+  parseReportQuery,
+  reportQueryToParams,
+  type ReportQuery,
+} from "@/modules/reports/range";
+import { paymentsReconciliation } from "@/modules/reports/reconciliation";
+import { salesBySection, salesReport } from "@/modules/reports/sales";
+import { inventoryValuation } from "@/modules/reports/valuation";
+import type { Result } from "@/modules/shared/service";
+import { sgDay } from "@/modules/shared/table-query";
+import { placedAtLong } from "../orders/format";
+import { Figures, None, ReportTable } from "./table";
+
+export const metadata: Metadata = { title: "Reports" };
+
+/** Reports (Deliverable 6 §8, Phase 6 Goal 6): Owner and Developer. Every report exports to Excel with the same rows. */
+
+const href = (q: ReportQuery, path = "/admin/reports") => `${path}?${reportQueryToParams(q)}`;
+const money = (cents: number | null) => (cents === null ? <None /> : formatPrice(cents));
+const days = (d: number | null) => (d === null ? <None /> : d.toFixed(1));
+const ok = <T extends object>(r: Result<T>): T => {
+  if (!r.ok) throw new Error(r.error);
+  return r;
+};
+const methodText = (m: string | null) => (m ? m.replaceAll("_", " ") : <None />);
+
+function Capped({ show, snapshot = false }: { show: boolean; snapshot?: boolean }) {
+  return show ? <p className="mt-3 text-[14px] text-attention">{cappedNote(snapshot)}</p> : null;
+}
+
+const pill = (active: boolean) =>
+  cn(
+    "inline-flex h-11 items-center rounded-[6px] border px-4 font-semibold",
+    active ? "border-gold-text bg-surface-3 text-fg" : "border-field text-fg-2 hover:border-glow hover:text-fg",
+  );
+
+export default async function Reports({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const actor = await requirePermission("reports.view");
+  const now = new Date();
+  const q = parseReportQuery(await searchParams, now);
+  const today = sgDay(now);
+  const snapshot = q.report === "valuation";
+  const presets: { label: string; from: string; to: string }[] = [
+    { label: "Last 30 days", from: addDays(today, -29), to: today },
+    { label: "This month", from: monthStart(today), to: today },
+    { label: "Last month", from: monthStart(addDays(monthStart(today), -1)), to: addDays(monthStart(today), -1) },
+  ];
+
+  return (
+    <div className="mx-auto max-w-[1280px]">
+      <h1 className="font-heading text-[30px] leading-tight font-medium">Reports</h1>
+      <p className="mt-1 text-fg-2">Paid orders only, by Singapore day. Money in S$. Every report exports to Excel with the same rows and totals.</p>
+
+      <nav aria-label="Reports" className="mt-4 -mx-4 overflow-x-auto px-4">
+        <ul className="flex min-w-max gap-1 border-b border-line">
+          {REPORTS.map((r) => (
+            <li key={r}>
+              <Link
+                href={href({ ...q, report: r })}
+                aria-current={r === q.report ? "page" : undefined}
+                className={cn(
+                  "-mb-px flex h-11 items-center border-b-2 px-3 font-medium",
+                  r === q.report ? "border-gold-text text-fg" : "border-transparent text-fg-2 hover:text-fg",
+                )}
+              >
+                {REPORT_LABEL[r]}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="mt-5 flex flex-wrap items-end gap-3">
+        {snapshot ? (
+          <p className="min-w-0 flex-1 basis-60 text-fg-2">Stock on hand now, at cost. Not tied to a date range.</p>
+        ) : (
+          <form className="flex min-w-0 flex-1 basis-72 flex-wrap items-end gap-3" aria-label="Date range">
+            <input type="hidden" name="report" value={q.report} />
+            <input type="hidden" name="group" value={q.group} />
+            {(["from", "to"] as const).map((side) => (
+              <div key={side}>
+                <label htmlFor={`range-${side}`} className="block text-[13px] text-fg-2">
+                  {side === "from" ? "From" : "To"}
+                </label>
+                <input
+                  id={`range-${side}`}
+                  name={side}
+                  type="date"
+                  required
+                  defaultValue={q[side]}
+                  className="h-11 rounded-[6px] border border-field bg-surface-2 px-3 text-fg [color-scheme:dark] focus:border-focus focus:outline-none"
+                />
+              </div>
+            ))}
+            <button
+              type="submit"
+              className="inline-flex h-11 items-center rounded-[6px] bg-accent px-4 font-semibold text-accent-fg hover:bg-[color-mix(in_oklab,var(--color-accent)_88%,var(--color-fg))]"
+            >
+              Show
+            </button>
+          </form>
+        )}
+        <a
+          href={href(q, "/api/reports/export")}
+          download
+          className="inline-flex h-11 items-center gap-2 rounded-[6px] border border-field px-4 font-semibold text-fg hover:border-glow"
+        >
+          <Download className="size-4" aria-hidden />
+          Export to Excel
+        </a>
+      </div>
+
+      {!snapshot && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <p className="font-semibold" data-report-range>
+            {describeRange(q)}
+          </p>
+          {presets.map((p) => (
+            <Link key={p.label} href={href({ ...q, from: p.from, to: p.to })} className="inline-flex min-h-11 items-center text-fg-2 underline hover:text-fg">
+              {p.label}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <section data-report={q.report} aria-labelledby="report-title" className="mt-4">
+        <h2 id="report-title" className="font-heading text-[22px] font-medium">
+          {REPORT_LABEL[q.report]}
+        </h2>
+        {q.report === "sales" && <Sales q={q} actor={actor} />}
+        {q.report === "sections" && <Sections q={q} actor={actor} />}
+        {q.report === "livestock" && <Livestock q={q} actor={actor} />}
+        {q.report === "valuation" && <Valuation actor={actor} />}
+        {q.report === "payments" && <Payments q={q} actor={actor} />}
+      </section>
+    </div>
+  );
+}
+
+type Actor = Awaited<ReturnType<typeof requirePermission>>;
+
+async function Sales({ actor, q }: { actor: Actor; q: ReportQuery }) {
+  const r = ok(await salesReport(actor, q));
+  const t = r.total;
+  return (
+    <>
+      <p className="mt-1 text-fg-2">
+        Each paid order counts once, in the day, week or month of its first payment. Gross includes delivery; net is gross less refunds.
+        {q.group === "week" && " Weeks run Monday to Sunday; the first and last weeks count only the days inside the range."}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Group by">
+        {GROUPS.map((g) => (
+          <Link key={g} href={href({ ...q, group: g })} aria-current={g === q.group ? "true" : undefined} className={pill(g === q.group)}>
+            {GROUP_LABEL[g]}
+          </Link>
+        ))}
+      </div>
+      <Figures
+        items={[
+          { label: "Orders", value: t.orders },
+          { label: "Gross", value: formatPrice(t.grossCents) },
+          { label: "Net", value: formatPrice(t.netCents), note: `${formatPrice(t.refundsCents)} refunded` },
+          { label: "Average order", value: money(t.averageCents) },
+        ]}
+      />
+      <ReportTable
+        caption={`Sales by ${q.group}`}
+        columns={[
+          { label: "Period" },
+          { label: "Orders", numeric: true },
+          { label: "Gross", numeric: true },
+          { label: "Refunds", numeric: true },
+          { label: "Net", numeric: true },
+          { label: "Average order", numeric: true },
+        ]}
+        rows={r.rows.map((x) => ({
+          key: x.key,
+          id: x.key,
+          cells: [x.label, x.orders, money(x.grossCents), money(x.refundsCents), money(x.netCents), money(x.averageCents)],
+        }))}
+        foot={["Total", t.orders, money(t.grossCents), money(t.refundsCents), money(t.netCents), money(t.averageCents)]}
+      />
+      <Capped show={r.capped} />
+    </>
+  );
+}
+
+async function Sections({ actor, q }: { actor: Actor; q: ReportQuery }) {
+  const r = ok(await salesBySection(actor, q));
+  return (
+    <>
+      <p className="mt-1 text-fg-2">
+        Item lines of the paid orders in the range, by shop section, then delivery fees. The total equals the Sales gross for the same range.
+      </p>
+      <ReportTable
+        caption="Sales by section"
+        columns={[{ label: "Section" }, { label: "Quantity", numeric: true }, { label: "Amount", numeric: true }]}
+        rows={r.rows.map((x) => ({ key: x.key, id: x.key, cells: [x.label, x.quantity ?? null, formatPrice(x.amountCents)] }))}
+        foot={["Total", null, formatPrice(r.totalCents)]}
+      />
+    </>
+  );
+}
+
+async function Livestock({ actor, q }: { actor: Actor; q: ReportQuery }) {
+  const r = ok(await livestockReport(actor, q));
+  return (
+    <>
+      <p className="mt-1 text-fg-2">
+        Corals only. Listed means first published in the range. Days to sell run from first published to sold. Losses are corals marked lost in the range and
+        still lost.
+      </p>
+      <Figures
+        items={[
+          { label: "Corals listed", value: r.listed },
+          { label: "Corals sold", value: r.sold, note: `${r.soldOnline} online, ${r.soldInStore} in store` },
+          { label: "Average days to sell", value: days(r.averageDaysToSell) },
+          { label: "Losses", value: r.losses },
+        ]}
+      />
+      <h3 className="mt-6 font-semibold">Corals sold</h3>
+      {r.corals.length === 0 ? (
+        <p className="mt-2 text-fg-2">No corals sold in this range.</p>
+      ) : (
+        <ReportTable
+          caption="Corals sold"
+          columns={[
+            { label: "Coral ID" },
+            { label: "Species" },
+            { label: "Channel" },
+            { label: "Sold" },
+            { label: "Price", numeric: true },
+            { label: "Days to sell", numeric: true },
+          ]}
+          rows={r.corals.map((c) => ({
+            key: c.code,
+            id: c.code,
+            cells: [
+              <Link key="code" href={`/admin/livestock/${c.code}`} className="inline-flex min-h-11 items-center font-mono hover:underline md:min-h-0">
+                {c.code}
+              </Link>,
+              c.species,
+              CHANNEL_LABEL[c.channel],
+              placedAtLong(c.soldAt),
+              money(c.priceCents),
+              days(c.daysToSell),
+            ],
+          }))}
+          foot={[`Total (${r.sold} coral${r.sold === 1 ? "" : "s"})`, null, null, null, money(r.soldValueCents), days(r.averageDaysToSell)]}
+        />
+      )}
+      <Capped show={r.capped} />
+    </>
+  );
+}
+
+async function Valuation({ actor }: { actor: Actor }) {
+  const r = ok(await inventoryValuation(actor));
+  return (
+    <>
+      <p className="mt-1 text-fg-2">Active sizes with a cost price, valued at on hand × cost. Corals aren&apos;t included.</p>
+      <Figures
+        items={[
+          { label: "Value at cost", value: formatPrice(r.totalCents) },
+          { label: "Units on hand", value: r.units },
+        ]}
+      />
+      {r.noCost > 0 && (
+        <p className="mt-3" data-no-cost>
+          {noCostNote(r.noCost)}
+        </p>
+      )}
+      {r.rows.length === 0 ? (
+        <p className="mt-4 text-fg-2">No sizes have a cost price yet. Add cost prices on the product pages to value stock.</p>
+      ) : (
+        <ReportTable
+          caption="Inventory valuation"
+          columns={[
+            { label: "Product" },
+            { label: "Size" },
+            { label: "SKU" },
+            { label: "On hand", numeric: true },
+            { label: "Cost", numeric: true },
+            { label: "Value", numeric: true },
+          ]}
+          rows={r.rows.map((x) => ({
+            key: x.sku,
+            id: x.sku,
+            cells: [x.product, x.size, x.sku, x.onHand, formatPrice(x.costCents), formatPrice(x.valueCents)],
+          }))}
+          foot={["Total", null, null, r.units, null, formatPrice(r.totalCents)]}
+        />
+      )}
+      <Capped show={r.capped} snapshot />
+    </>
+  );
+}
+
+async function Payments({ actor, q }: { actor: Actor; q: ReportQuery }) {
+  const r = ok(await paymentsReconciliation(actor, q));
+  const t = r.total;
+  return (
+    <>
+      <p className="mt-1 text-fg-2">
+        Each payment HitPay took for the paid orders of the range, for matching against HitPay&apos;s payouts. Fees come from HitPay&apos;s own record of the
+        payment, where it gives one.
+      </p>
+      {r.rows.length === 0 ? (
+        <p className="mt-4 text-fg-2">No paid orders in this range.</p>
+      ) : (
+        <ReportTable
+          caption="Payments"
+          wide
+          columns={[
+            { label: "Order" },
+            { label: "Paid" },
+            { label: "Amount", numeric: true },
+            { label: "HitPay payment request", className: "break-all text-[13px]" },
+            { label: "HitPay payment", className: "break-all text-[13px]" },
+            { label: "Method" },
+            { label: "Fee", numeric: true },
+            { label: "Refunded", numeric: true },
+            { label: "Payment status" },
+          ]}
+          rows={r.rows.map((x) => ({
+            key: x.requestId,
+            id: x.number,
+            cells: [
+              <Link key="n" href={`/admin/orders/${x.number}`} className="tabular inline-flex min-h-11 items-center font-semibold hover:underline lg:min-h-0">
+                {x.number}
+              </Link>,
+              placedAtLong(x.paidAt),
+              formatPrice(x.amountCents),
+              x.requestId,
+              x.paymentId ?? <None />,
+              methodText(x.method),
+              money(x.feeCents),
+              formatPrice(x.refundedCents),
+              PAYMENT_LABEL[x.paymentStatus],
+            ],
+          }))}
+          foot={[
+            `Total (${t.payments} payment${t.payments === 1 ? "" : "s"})`,
+            null,
+            formatPrice(t.amountCents),
+            null,
+            null,
+            null,
+            formatPrice(t.feeCents),
+            formatPrice(t.refundedCents),
+            null,
+          ]}
+        />
+      )}
+      <Capped show={r.capped} />
+    </>
+  );
+}

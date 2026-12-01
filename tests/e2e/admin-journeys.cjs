@@ -197,10 +197,9 @@ async function signIn(page, email, { code } = {}) {
     expect((await ownerPage.locator("[data-revenue]").count()) > 0, "no revenue for owner");
   });
 
-  // The order and customer screens became real in Phase 6 (no marker); they stay in the Deep sea check below.
+  // The order, customer and report screens became real in Phase 6 (no marker); they stay in the Deep sea check below.
   const screens = [
     ["/admin", 6],
-    ["/admin/reports", 6],
     ["/admin/settings", 6],
     ["/admin/system", 7],
   ];
@@ -226,6 +225,9 @@ async function signIn(page, email, { code } = {}) {
       ["/admin/orders/CF-10042/packing-slip"],
       ["/admin/customers"],
       [customer],
+      ["/admin/reports"],
+      ["/admin/reports?report=livestock"],
+      ["/admin/reports?report=payments"],
       ["/admin/livestock"],
       ["/admin/livestock/CF-SPS-0142"],
       ["/admin/livestock/new"],
@@ -255,6 +257,73 @@ async function signIn(page, email, { code } = {}) {
     }
   });
 
+  /** The latest 10 audit rows, read from the test database. */
+  const audit = () => {
+    try {
+      process.loadEnvFile();
+    } catch {}
+    const out = execSync("npm run -s e2e:setup -- --print-audit", { env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST }, encoding: "utf8" });
+    return JSON.parse(out.slice(out.indexOf("[")));
+  };
+
+  // ── Reports (Phase 6 Task 4) ──
+  await check("Reports load and export (Owner on iPad)", async () => {
+    const p = await fresh({ ...devices["iPad Pro 11"], acceptDownloads: true });
+    await signIn(p, "owner@e2e.test", { code: secrets["owner@e2e.test"] });
+    await p.waitForURL(BASE + "/admin");
+    await p.goto(BASE + "/admin/reports");
+    await p.getByRole("heading", { level: 1, name: "Reports" }).waitFor();
+    expect((await p.locator("[data-prototype-screen]").count()) === 0, "Reports still carries a prototype marker");
+    const tabs = p.getByRole("navigation", { name: "Reports", exact: true });
+    for (const [name, key] of [
+      ["Sales", "sales"],
+      ["Sales by section", "sections"],
+      ["Livestock", "livestock"],
+      ["Inventory valuation", "valuation"],
+      ["Payments", "payments"],
+    ]) {
+      await tabs.getByRole("link", { name, exact: true }).tap();
+      await p.waitForURL(new RegExp(`report=${key}`));
+      await p.locator(`[data-report="${key}"]`).getByRole("heading", { level: 2, name, exact: true }).waitFor();
+      expect((await tabs.getByRole("link", { name, exact: true }).getAttribute("aria-current")) === "page", `${name}: tab not marked current`);
+      // Sales and Sales by section always have a Total row; the range stays when switching tabs.
+      if (key === "sales" || key === "sections") expect((await p.locator('[data-report-row="total"]:visible').count()) === 1, `${name}: no visible Total row`);
+      if (key !== "valuation") expect(await p.locator("[data-report-range]").isVisible(), `${name}: the range isn't shown`);
+      const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow <= 0, `${name}: ${overflow}px wider than the screen`);
+    }
+    // Sales by week: one row per Monday-start week, still with its Total.
+    await tabs.getByRole("link", { name: "Sales", exact: true }).tap();
+    await p.waitForURL(/report=sales/);
+    await p.getByRole("group", { name: "Group by" }).getByRole("link", { name: "Week" }).tap();
+    await p.waitForURL(/group=week/);
+    await p.locator("[data-report-row^='20']:visible").first().waitFor();
+    expect(/^Week of Mon /.test(await p.locator("[data-report-row^='20']:visible td").first().innerText()), "week rows aren't labelled by their Monday");
+    // A new range from the date fields.
+    await p.getByLabel("From", { exact: true }).fill("2026-11-01");
+    await p.getByLabel("To", { exact: true }).fill("2026-11-30");
+    await p.getByRole("button", { name: "Show" }).tap();
+    await p.waitForURL(/from=2026-11-01&to=2026-11-30/);
+    expect((await p.locator("[data-report-range]").innerText()).trim() === "1 Nov 2026 – 30 Nov 2026", "the range line didn't follow the fields");
+    // Export: an Excel file for the shown report and range.
+    await tabs.getByRole("link", { name: "Payments", exact: true }).tap();
+    await p.waitForURL(/report=payments/);
+    const [download] = await Promise.all([p.waitForEvent("download"), p.getByRole("link", { name: "Export to Excel" }).tap()]);
+    expect(download.suggestedFilename() === "coral-fanatics-payments-2026-11-01-to-2026-11-30.xlsx", `downloaded ${download.suggestedFilename()}`);
+    const bytes = readFileSync(await download.path());
+    expect(bytes.subarray(0, 2).toString() === "PK" && bytes.length > 2000, "the download isn't an Excel file");
+    const entry = audit().find((a) => a.action === "report.exported");
+    expect(entry && entry.entityId === "payments" && entry.after.from === "2026-11-01" && entry.after.to === "2026-11-30", "the export isn't in the audit log");
+  });
+
+  await check("Staff can't open reports", async () => {
+    const page = await staffPage.goto(BASE + "/admin/reports?report=payments");
+    expect(page.status() === 404, `/admin/reports returned ${page.status()}`);
+    const file = await staffPage.request.get(BASE + "/api/reports/export?report=payments");
+    expect(file.status() === 404, `the export returned ${file.status()} to Staff`);
+    expect(!(file.headers()["content-type"] || "").includes("spreadsheet"), "Staff got a spreadsheet");
+  });
+
   await check("Unknown admin sections are 404", async () => {
     const res = await ownerPage.goto(BASE + "/admin/not-a-section");
     expect(res.status() === 404, `status ${res.status()}`);
@@ -271,13 +340,6 @@ async function signIn(page, email, { code } = {}) {
     const url = await dialog.getByLabel(/link/i).inputValue();
     await dialog.getByRole("button", { name: "Done" }).click();
     return url;
-  };
-  const audit = () => {
-    try {
-      process.loadEnvFile();
-    } catch {}
-    const out = execSync("npm run -s e2e:setup -- --print-audit", { env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL_TEST }, encoding: "utf8" });
-    return JSON.parse(out.slice(out.indexOf("[")));
   };
 
   await check("Owner invites a staff member, who accepts and signs in", async () => {
