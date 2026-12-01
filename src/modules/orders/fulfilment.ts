@@ -87,9 +87,6 @@ export function addReviewReason(now: string | null, reason: string): string {
   return !now ? reason : has ? now : `${now}; ${reason}`;
 }
 
-/** Whether the order's review reasons include `reason` (one of the distinct "; "-joined reasons). */
-export const hasReviewReason = (now: string | null, reason: string): boolean => !!now && now.split("; ").includes(reason);
-
 /** The fulfilment steps at which the items have left the shop (on their way or handed over). */
 export const LEFT_THE_SHOP: readonly FulfilmentStatus[] = ["OUT_FOR_DELIVERY", "COLLECTED", "DELIVERED"];
 

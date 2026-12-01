@@ -544,11 +544,21 @@ describe("cancelling: the harder cases", () => {
     for (const to of ["PREPARING", "READY_FOR_COLLECTION", "COLLECTED"] as const)
       ok(await advanceOrder(staff(), { number: p.number, to, emailCustomer: false }));
     expect(await saltRow()).toMatchObject({ onHand: 47 });
-    expect(await cancelOrder(owner(), { number: p.number, reason: "x", notReturnable: [], keepOffShelf: ["not-a-line"] })).toEqual({
+    expect(
+      await cancelOrder(owner(), { number: p.number, reason: "x", notReturnable: [], keepOffShelf: ["not-a-line"], fulfilmentStatus: "COLLECTED" }),
+    ).toEqual({
       ok: false,
       error: "That item isn't in this order.",
     });
-    ok(await cancelOrder(owner(), { number: p.number, reason: "Collected, then disputed", notReturnable: [f.corals[0]!.code], keepOffShelf: [f.salt] }));
+    ok(
+      await cancelOrder(owner(), {
+        number: p.number,
+        reason: "Collected, then disputed",
+        notReturnable: [f.corals[0]!.code],
+        keepOffShelf: [f.salt],
+        fulfilmentStatus: "COLLECTED",
+      }),
+    );
     expect(await saltRow()).toMatchObject({ onHand: 47 });
     expect(await db.inventoryMovement.count({ where: { orderId: p.orderId, type: "RETURN" } })).toBe(0);
     const [a] = await audits("order.cancelled");
@@ -1131,6 +1141,51 @@ describe("refund owed after a paid cancel (I2, I3)", () => {
     expect(await cancelledText(u.number)).toContain("It wasn't paid, so nothing was charged.");
     expect(await cancelledText(u.number)).not.toMatch(/refund/i);
     expect(await orderOf(u.number)).toMatchObject({ needsReview: false });
+  });
+});
+
+describe("refund owed after a review that was already resolved (re-review)", () => {
+  test("a cancel after a resolved paid-twice flags only the refund owed, and recording it clears the flag", async () => {
+    const p = await paidOrder([salt(1)]);
+    await pay(await secondRequest(p));
+    expect(await orderOf(p.number)).toMatchObject({ needsReview: true, reviewReason: PAID_TWICE });
+    ok(await resolveReview(owner(), { number: p.number, outcome: "refundedExtra", note: "Refunded the second charge" }));
+    expect(await orderOf(p.number)).toMatchObject({ needsReview: false });
+
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Customer cancelled", notReturnable: [] }));
+    // The old, settled "paid twice" isn't shown again as if a payment were still owed.
+    expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED", needsReview: true, reviewReason: REFUND_OWED });
+    ok(await recordRefund(owner(), { number: p.number, amountCents: p.totalCents, reference: "HP-3", note: "" }));
+    expect(await orderOf(p.number)).toMatchObject({ paymentStatus: "REFUNDED", needsReview: false });
+  });
+});
+
+describe("cancelling an order that has left the shop (re-review)", () => {
+  test("a cancel without saying what comes back is refused once the order is out for delivery, collected or delivered", async () => {
+    const p = await paidOrder([coral(0), salt(1)], "DELIVERY");
+    for (const to of ["PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const) ok(await advanceOrder(staff(), { number: p.number, to, emailCustomer: false }));
+    const onHand = (await saltRow()).onHand;
+    // A bare call (no choices, no step): refused, nothing moves.
+    expect(await cancelOrder(owner(), { number: p.number, reason: "Disputed" })).toEqual({ ok: false, error: SAY_WHAT_COMES_BACK });
+    expect(await cancelOrder(owner(), { number: p.number, reason: "Disputed", notReturnable: [], keepOffShelf: [] })).toEqual({
+      ok: false,
+      error: SAY_WHAT_COMES_BACK,
+    });
+    expect(await coralRow(0)).toMatchObject({ status: "SOLD" });
+    expect((await saltRow()).onHand).toBe(onHand);
+    expect(await orderOf(p.number)).toMatchObject({ status: "COMPLETED", fulfilmentStatus: "DELIVERED" });
+    // With the dialog's choices it goes through.
+    ok(
+      await cancelOrder(owner(), {
+        number: p.number,
+        reason: "Disputed",
+        notReturnable: [f.corals[0]!.code],
+        keepOffShelf: [f.salt],
+        fulfilmentStatus: "DELIVERED",
+      }),
+    );
+    expect(await coralRow(0)).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "LOST" });
+    expect((await saltRow()).onHand).toBe(onHand);
   });
 });
 

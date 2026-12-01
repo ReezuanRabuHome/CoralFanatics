@@ -7,7 +7,6 @@ import {
   canCancel,
   CUSTOMER_EMAIL_STEPS,
   FULFILMENT_STATUSES,
-  hasReviewReason,
   isPaidStatus,
   LEFT_THE_SHOP,
   nextFulfilment,
@@ -149,9 +148,6 @@ describe("review reasons", () => {
     expect(addReviewReason("A; B", "C")).toBe("A; B; C");
     // A reason that merely starts like another is still added.
     expect(addReviewReason("Refund needed later", "Refund needed")).toBe("Refund needed later; Refund needed");
-    expect(hasReviewReason("A; B", "B")).toBe(true);
-    expect(hasReviewReason("A; Bee", "B")).toBe(false);
-    expect(hasReviewReason(null, "B")).toBe(false);
   });
 
   test("the steps at which items have left the shop", () => {

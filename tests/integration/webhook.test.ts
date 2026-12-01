@@ -30,6 +30,7 @@ import { handleHitPayWebhook, processPaymentEvent } from "@/modules/payments/web
 import { POST } from "@/app/api/webhooks/hitpay/route";
 import { formatPrice } from "@/lib/money";
 import { anonymiseCustomer } from "@/modules/customers/service";
+import { resolveReview } from "@/modules/orders/service";
 import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
 import { updateNotifications } from "@/modules/settings/service";
 import { sendDueEmails } from "@/modules/worker/outbox";
@@ -672,6 +673,23 @@ describe("HitPay webhook", () => {
     expect(await coralRow(0)).toMatchObject({ status: "RESERVED" });
     expect(await coralRow(1)).toMatchObject({ status: "RESERVED" });
     expect(await db.paymentEvent.findFirstOrThrow()).toMatchObject({ processingError: "Order and payment request don't match" });
+  });
+
+  test("a new flag doesn't carry review reasons that were already resolved", async () => {
+    const owner = await createUser({ email: "owner@example.test", role: "OWNER", name: "Olive Owner" });
+    const a = await place([coral(0)]);
+    const b = await place([coral(1)]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await deliver(event(a, "completed", {}, "pay_a1"))).toEqual({ status: 200 });
+    expect(await deliver(event(a, "completed", {}, "pay_a2"))).toEqual({ status: 200 });
+    expect(await orderOf(a.number)).toMatchObject({ needsReview: true, reviewReason: "Paid twice; one payment needs a refund" });
+    // The Owner resolves it (the reason stays on the order for the record).
+    expect(await resolveReview(actorOf(owner), { number: a.number, outcome: "fulfil", note: "Second charge refunded in HitPay" })).toMatchObject({ ok: true });
+    expect(await orderOf(a.number)).toMatchObject({ needsReview: false, reviewReason: "Paid twice; one payment needs a refund" });
+    // A new, different problem: only it is shown.
+    expect(await deliver({ ...event(a, "completed", {}, "pay_a3"), id: b.requestId })).toEqual({ status: 200 });
+    warn.mockRestore();
+    expect(await orderOf(a.number)).toMatchObject({ needsReview: true, reviewReason: "The payment doesn't match this order's payment request" });
   });
 
   /** Makes inserts into `table` fail while `run` runs (a real database error, not a mock). */

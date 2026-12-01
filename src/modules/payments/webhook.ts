@@ -270,6 +270,7 @@ type LockedOrder = {
   paymentStatus: PaymentStatus;
   fulfilmentStatus: string;
   totalCents: number;
+  needsReview: boolean;
   reviewReason: string | null;
 };
 
@@ -278,9 +279,9 @@ async function lockOrder(tx: Tx, by: { number: string } | { id: string }): Promi
   const rows =
     "number" in by
       ? await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "reviewReason" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "needsReview", "reviewReason" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
       : await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "reviewReason" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "needsReview", "reviewReason" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
   return rows[0] ?? null;
 }
 
@@ -298,10 +299,13 @@ async function findOrder(tx: Tx, e: HitPayEvent): Promise<{ order: LockedOrder |
 
 /**
  * The order's review reasons with `reason` added at the end: distinct reasons joined with "; ", none repeated, so a
- * later flag can never hide an earlier one ("refund needed", say). Reads and updates `o` (its row is locked).
+ * later flag can never hide an earlier one ("refund needed", say). Only while the order is flagged: an order whose
+ * review was resolved keeps its old reason for the record, and a new flag starts afresh from `reason` rather than
+ * showing a settled problem as current. Reads and updates `o` (its row is locked); every caller sets needsReview.
  */
 function withReason(o: LockedOrder, reason: string): string {
-  o.reviewReason = addReviewReason(o.reviewReason, reason);
+  o.reviewReason = o.needsReview ? addReviewReason(o.reviewReason, reason) : reason;
+  o.needsReview = true;
   return o.reviewReason;
 }
 

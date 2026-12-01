@@ -8,9 +8,12 @@ const sgd = new Intl.NumberFormat("en-SG", {
   minimumFractionDigits: 2,
 });
 
-/** 8500 → "S$85.00" */
+/**
+ * 8500 → "S$85.00"; −35500 → "−S$355.00" (the minus before the symbol, as a true minus sign); 0 and −0 → "S$0.00".
+ * (Intl alone would give "S-$355.00" and "S-$0.00".)
+ */
 export function formatPrice(cents: Cents): string {
-  return "S" + sgd.format(cents / 100);
+  return (cents < 0 ? "−" : "") + "S" + sgd.format(Math.abs(cents) / 100);
 }
 
 /** Drops ".00" for whole-dollar prices on cards: 8500 → "S$85" */

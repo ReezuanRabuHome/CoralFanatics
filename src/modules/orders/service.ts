@@ -237,10 +237,19 @@ const cancelSchema = z.object({
     .trim()
     .min(1, "Say why the order is cancelled.")
     .max(300, "Keep the reason under 300 characters."),
-  notReturnable: notReturnableSchema.default([]),
-  keepOffShelf: keepOffShelfSchema.default([]),
+  /** Optional, but required (even empty) with `fulfilmentStatus` once the order has left the shop: see keepChosen. */
+  notReturnable: notReturnableSchema.optional(),
+  keepOffShelf: keepOffShelfSchema.optional(),
   fulfilmentStatus: shownStepSchema,
 });
+
+/**
+ * Whether the screen said what comes back: both lists (even empty) and the step it showed. Cancel and "Refunded in
+ * HitPay" insist on it once the order has left the shop (LEFT_THE_SHOP), so a handed-over coral never goes back on
+ * sale by default.
+ */
+const keepChosen = (d: { notReturnable?: string[]; keepOffShelf?: string[]; fulfilmentStatus?: FulfilmentStatus }) =>
+  d.notReturnable !== undefined && d.keepOffShelf !== undefined && d.fulfilmentStatus !== undefined;
 
 /**
  * What else, besides a paid status, makes cancelling the Owner's call: any payment that took money (an amount HitPay
@@ -282,13 +291,15 @@ async function afterUnpaidCancel(tx: Tx, actor: Actor, o: LockedOrder, reason: s
 const refundMoney = (payments: Awaited<ReturnType<typeof moneyPayments>>) => ({ paidCents: paidOf(payments), refundableCents: refundableOf(payments) });
 
 /**
- * The review flag a cancelled order gets while money is still to go back (REFUND_OWED, merged with any reason it
- * already has), so it stays in Needs review and on the Overview until the refund is recorded. Updates `o`.
+ * The review flag a cancelled order gets while money is still to go back (REFUND_OWED), so it stays in Needs review
+ * and on the Overview until the refund is recorded. Merged with the reasons of a flag that is still open; an order not
+ * flagged now starts afresh, since the reason kept from a review already resolved is history, not a current problem.
+ * Updates `o`.
  */
 function owedFlag(o: LockedOrder, money: { refundableCents: number }): { needsReview?: true; reviewReason?: string } {
   if (money.refundableCents <= 0) return {};
+  o.reviewReason = o.needsReview ? addReviewReason(o.reviewReason, REFUND_OWED) : REFUND_OWED;
   o.needsReview = true;
-  o.reviewReason = addReviewReason(o.reviewReason, REFUND_OWED);
   return { needsReview: true, reviewReason: o.reviewReason };
 }
 
@@ -305,6 +316,9 @@ async function cancelUnpaid(
 ): Promise<void> {
   const may = await allows(actor);
   // Read before the release (which marks open payments EXPIRED), so the open HitPay pages can be closed after it.
+  // This read is outside the order lock: a Try again that opens a new request between it and the release is marked
+  // EXPIRED by releaseOrder but not closed at HitPay (the shopper's own cancel has the same small window). Money stays
+  // safe: a payment on that request arrives at a staff-cancelled order and is "refund needed" (webhook), never a sale.
   const payments = await paymentsForClosing(orderNumber);
   const r = await releaseOrder(
     orderNumber,
@@ -504,8 +518,8 @@ export function cancelOrder(actor: Actor, input: unknown): Promise<Result<{ refu
     if (found.status === "CANCELLED" || found.status === "EXPIRED") refuse(CLOSED);
 
     if (found.status === "PENDING_PAYMENT") {
-      if (d.notReturnable.length) refuse("Only corals from a paid order can be marked not returnable.");
-      if (d.keepOffShelf.length) refuse("Only items from a paid order can be kept off the shelf.");
+      if (d.notReturnable?.length) refuse("Only corals from a paid order can be marked not returnable.");
+      if (d.keepOffShelf?.length) refuse("Only items from a paid order can be kept off the shelf.");
       await cancelUnpaid(actor, d.number, d.reason, { expected: d.fulfilmentStatus });
     } else {
       const may = await allows(actor);
@@ -514,9 +528,11 @@ export function cancelOrder(actor: Actor, input: unknown): Promise<Result<{ refu
           const o = (await lockOrder(tx, d.number)) ?? refuse(NOT_FOUND);
           if (o.status !== "CONFIRMED" && o.status !== "COMPLETED") refuse(o.status === "PENDING_PAYMENT" ? CHANGED : CLOSED);
           if (d.fulfilmentStatus && o.fulfilmentStatus !== d.fulfilmentStatus) refuse(CHANGED);
+          // As on the review path: once the items have left the shop, nothing goes back on sale without a choice.
+          if (LEFT_THE_SHOP.includes(o.fulfilmentStatus) && !keepChosen(d)) refuse(SAY_WHAT_COMES_BACK);
           const lockedFlags = await cancelFlags(tx, o);
           if (!may(cancelPermission(o.paymentStatus, lockedFlags))) refuse(cancelRefusal(o.paymentStatus, lockedFlags));
-          await cancelPaidTx(tx, actor, o, d.reason, { notReturnable: d.notReturnable, keepOffShelf: d.keepOffShelf });
+          await cancelPaidTx(tx, actor, o, d.reason, { notReturnable: d.notReturnable ?? [], keepOffShelf: d.keepOffShelf ?? [] });
         }, TX),
       );
     }
@@ -624,7 +640,6 @@ export function resolveReview(actor: Actor, input: unknown): Promise<Result> {
     const d = parse(reviewSchema, input);
     const found = (await prisma.order.findUnique({ where: { number: d.number }, select: { status: true, needsReview: true } })) ?? refuse(NOT_FOUND);
     if (!found.needsReview) refuse(NO_REVIEW);
-    const keepChosen = d.notReturnable !== undefined && d.keepOffShelf !== undefined && d.fulfilmentStatus !== undefined;
 
     const refundAll = async (tx: Tx, o: LockedOrder) => {
       const left = refundableOf(await moneyPayments(tx, o.id));
@@ -668,7 +683,7 @@ export function resolveReview(actor: Actor, input: unknown): Promise<Result> {
         }
         if (o.status === "PENDING_PAYMENT") refuse(CHANGED);
         // Stock never goes back on sale without a choice once the items have left the shop.
-        if (sold && LEFT_THE_SHOP.includes(o.fulfilmentStatus) && !keepChosen) refuse(SAY_WHAT_COMES_BACK);
+        if (sold && LEFT_THE_SHOP.includes(o.fulfilmentStatus) && !keepChosen(d)) refuse(SAY_WHAT_COMES_BACK);
         if (!sold && (d.notReturnable?.length || d.keepOffShelf?.length)) refuse("Only items from a paid order that is still open can be kept back.");
         await refundAll(tx, o);
         if (sold) {
