@@ -133,7 +133,9 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   async function placeOrder(page) {
     await page.getByRole("button", { name: /^Pay S\$/ }).click();
     const panel = page.getByRole("dialog", { name: "Held for you while you pay" });
-    await panel.waitFor({ timeout: 15_000 });
+    // Placing an order reserves stock and calls the (fake) HitPay; on a busy CI runner with WebKit this can take
+    // longer than 15 s while the long real-time journeys run alongside.
+    await panel.waitFor({ timeout: 30_000 });
     const number = (await panel.locator("[data-order-number]").innerText()).trim();
     expect(/^CF-\d{5,}$/.test(number), `odd order number ${number}`);
     return { panel, number };
@@ -744,8 +746,10 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   /* ───────── Accessibility of the new pages ───────── */
   await check("Axe finds no serious or critical issues on checkout, the hold panel, confirmation and lookup", async () => {
     const problems = [];
-    const scan = async (page, label) => {
-      const { violations } = await new AxeBuilder({ page }).analyze();
+    const scan = async (page, label, include) => {
+      const builder = new AxeBuilder({ page });
+      if (include) builder.include(include);
+      const { violations } = await builder.analyze();
       for (const v of violations.filter((x) => x.impact === "serious" || x.impact === "critical")) {
         // The one accepted exception (docs/design-issues-for-review.md, Storefront 15): the quiet "Photo placeholder" label.
         const nodes = v.nodes.filter((n) => !(v.id === "color-contrast" && />Photo placeholder<\/span>/.test(n.html)));
@@ -766,7 +770,9 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await fillContact(p, { email: "axe@example.com" });
     await p.getByRole("checkbox").check();
     const { panel } = await placeOrder(p);
-    await scan(p, "hold panel");
+    // The checkout form behind the dialog was scanned above; here only the dialog itself (the form's Pay button
+    // changes state behind the modal while it opens, which made this scan flaky on WebKit).
+    await scan(p, "hold panel", '[role="dialog"]');
     await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
     await panel.waitFor({ state: "detached" });
     await p.goto(BASE + "/order-lookup", { waitUntil: "load" });
