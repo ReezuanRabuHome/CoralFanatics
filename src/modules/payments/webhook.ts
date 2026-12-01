@@ -1,0 +1,501 @@
+import "server-only";
+import { store } from "@/config/placeholders";
+import { env } from "@/env";
+import type { OrderStatus, PaymentStatus, Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/db";
+import { ORDER_CONFIRMATION_TEMPLATE, ORDER_NEW_OWNER_TEMPLATE, orderEmailPayload } from "@/modules/checkout/order-email";
+import { ascending, withDeadlockRetry } from "@/modules/checkout/service";
+import { fromHitPayAmount } from "./money";
+import { verifySignature } from "./signature";
+import { dedupeKey, invalidKey, readHitPayEvent, storedPayload, unreadableKey, WEBHOOK_MAX_BYTES, type HitPayEvent } from "./webhook-event";
+
+/**
+ * HitPay's payment webhook (Phase 5 spec, decision 5). Only this marks an order paid.
+ *
+ * 1. The signature (hex HMAC-SHA256 over the raw bytes, keyed with HITPAY_WEBHOOK_SALT) is checked before anything
+ *    else. A bad one is refused (401) and kept once per distinct body, for the System page.
+ * 2. Every signed event is stored first (PaymentEvent, unique on `<request id>:<status>:<payment id or ->`), then
+ *    processed. A repeat of a processed event is a no-op; a stored event whose processing failed is processed again
+ *    when HitPay retries (it is told 500).
+ * 3. Processing is one transaction, with the lock order of releaseOrder (ADR 0006):
+ *      0. the PaymentEvent row (FOR UPDATE), so two deliveries of one event run one after the other;
+ *      1. the Order row (FOR UPDATE), so exactly one of "paid" and "released" wins against releaseOrder;
+ *      2. product share locks, ascending, through the order's lines;
+ *      3. stock rows (InventoryItem), ascending id, FOR UPDATE, then corals (Specimen), ascending id, FOR UPDATE;
+ *         every line is checked under these locks before anything is taken, so a late payment takes all or nothing;
+ *      4. the conditional updates (stock, then corals, each with its row count checked), then the inserts.
+ *    Stock and coral rows are always reached product -> stock -> coral, as in placeOrder, releaseOrder and the staff
+ *    writers, so no cycle can form; a rare deadlock PostgreSQL still finds is retried once.
+ *
+ * System writers never use the inventory service's lockItem or its staff-only refusals: a paid order on an archived
+ * size or species is still sold.
+ *
+ * Logs carry the order number, the event status and error names only: never the body, an email or the salt.
+ */
+
+type Tx = Prisma.TransactionClient;
+const TX = { maxWait: 15_000, timeout: 30_000 };
+
+/** The reasons an order is flagged for the owner (Order.reviewReason). */
+export const REVIEW = {
+  amount: "Paid amount doesn't match the order total",
+  lateFree: "Paid after the hold expired; items were still available",
+  lateGone: "Paid after the hold expired; some items were sold — refund needed",
+  mismatch: "The payment doesn't match this order's payment request",
+  paidTwice: "Paid twice; one payment needs a refund",
+  closed: "A payment arrived for an order that was already closed",
+} as const;
+
+export type WebhookResult = { status: 200 | 400 | 401 | 500 };
+
+/** An invariant the database should already guarantee was broken. The transaction rolls back and HitPay retries. */
+class WebhookInvariantError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WebhookInvariantError";
+  }
+}
+
+/** A name that is safe to log or store: our own invariant messages, otherwise the error's class name only. */
+const errorName = (e: unknown) => (e instanceof WebhookInvariantError ? `${e.name}: ${e.message}` : e instanceof Error ? e.name : "unknown error");
+/** The order number from the body, only when it looks like one (it goes into a log line). */
+const refForLog = (ref: string | null | undefined) => (ref && /^[A-Za-z0-9-]{1,40}$/.test(ref) ? ref : "an unknown order");
+
+/**
+ * Handles one webhook request: the raw body bytes (already capped by the route) and its headers.
+ * 200: handled (or a repeat, or for an order we don't know). 401: no salt configured or a bad signature.
+ * 400: signed, but not a payment request. 500: processing failed; the event is kept and HitPay's retry processes it.
+ */
+export async function handleHitPayWebhook(raw: Buffer, headers: Headers): Promise<WebhookResult> {
+  const salt = env.HITPAY_WEBHOOK_SALT;
+  if (!salt) {
+    console.error("[webhook] webhook salt not configured (HITPAY_WEBHOOK_SALT is missing): refusing every HitPay webhook");
+    return { status: 401 };
+  }
+  const eventType = (headers.get("hitpay-event-type") ?? "").slice(0, 40) || "unknown";
+  if (!verifySignature(raw, headers.get("hitpay-signature"), salt)) {
+    console.warn("[webhook] refused a webhook with a bad signature");
+    await storeOnce(invalidKey(raw), eventType, false, raw, "Signature didn't match; ignored");
+    return { status: 401 };
+  }
+
+  // Signed by HitPay from here on.
+  let body: unknown = null;
+  if (raw.length <= WEBHOOK_MAX_BYTES)
+    try {
+      body = JSON.parse(raw.toString("utf8"));
+    } catch {}
+  const e = readHitPayEvent(body);
+  if (!e) {
+    console.error("[webhook] a signed webhook wasn't a payment request we can read");
+    await storeOnce(unreadableKey(raw), eventType, true, raw, "Not a payment request; ignored");
+    return { status: 400 };
+  }
+
+  // Store first. A repeat finds the stored row: processed means done; not processed means process it now.
+  const key = dedupeKey(e);
+  let stored: { id: string; processedAt: Date | null } | null;
+  try {
+    await prisma.paymentEvent.createMany({
+      data: [{ dedupeKey: key, eventType, signatureValid: true, payload: storedPayload(raw, WEBHOOK_MAX_BYTES) }],
+      skipDuplicates: true,
+    });
+    stored = await prisma.paymentEvent.findUnique({ where: { dedupeKey: key }, select: { id: true, processedAt: true } });
+  } catch (err) {
+    console.error(`[webhook] ${refForLog(e.reference)}: storing a ${e.status} event failed: ${errorName(err)}`);
+    return { status: 500 };
+  }
+  if (!stored) return { status: 500 };
+  if (stored.processedAt) return { status: 200 };
+
+  try {
+    await processPaymentEvent(stored.id);
+    return { status: 200 };
+  } catch (err) {
+    console.error(`[webhook] ${refForLog(e.reference)}: processing a ${e.status} event failed: ${errorName(err)}`);
+    await prisma.paymentEvent
+      .update({ where: { id: stored.id }, data: { processingError: errorName(err).slice(0, 500), attempts: { increment: 1 } } })
+      .catch(() => {});
+    return { status: 500 };
+  }
+}
+
+/** Keeps a refused body once per distinct body (ON CONFLICT DO NOTHING), so junk can't pile up rows for one body. */
+async function storeOnce(key: string, eventType: string, signatureValid: boolean, raw: Buffer, note: string): Promise<void> {
+  try {
+    await prisma.paymentEvent.createMany({
+      data: [{ dedupeKey: key, eventType, signatureValid, payload: storedPayload(raw), note, processedAt: new Date() }],
+      skipDuplicates: true,
+    });
+  } catch (err) {
+    console.error(`[webhook] storing a refused webhook failed: ${errorName(err)}`);
+  }
+}
+
+// ── Processing ──
+
+type Outcome = {
+  /** What happened, in plain words, for PaymentEvent.note. */
+  note?: string;
+  /** Why nothing could be done, for PaymentEvent.processingError (the event still counts as processed). */
+  error?: string;
+  paymentId?: string | null;
+  /** The order number and review reason, for the log line after the commit. */
+  number?: string;
+  review?: string;
+};
+
+export type ProcessResult = { processed: boolean; note: string | null; error: string | null };
+
+/**
+ * Processes one stored, correctly signed event in one transaction (lock order at the top of this file). A no-op when
+ * the event was already processed. Throws when processing fails; nothing is kept and the event stays unprocessed.
+ */
+export async function processPaymentEvent(eventId: string): Promise<ProcessResult> {
+  const result = await withDeadlockRetry(() =>
+    prisma.$transaction(async (tx): Promise<(Outcome & { status: string }) | null> => {
+      // 0. The event row: a second delivery of this event waits here, then sees it processed.
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "PaymentEvent" WHERE id = ${eventId} FOR UPDATE`;
+      if (!locked) return null;
+      const ev = await tx.paymentEvent.findUniqueOrThrow({ where: { id: eventId }, select: { payload: true, processedAt: true, signatureValid: true } });
+      if (ev.processedAt || !ev.signatureValid) return null;
+      const e = readHitPayEvent(ev.payload);
+      const out: Outcome = e ? await apply(tx, e) : { error: "Unreadable event" };
+      await tx.paymentEvent.update({
+        where: { id: eventId },
+        data: {
+          processedAt: new Date(),
+          note: out.note ?? null,
+          processingError: out.error ?? null,
+          attempts: { increment: 1 },
+          ...(out.paymentId ? { paymentId: out.paymentId } : {}),
+        },
+      });
+      return { ...out, status: e?.status ?? "unreadable" };
+    }, TX),
+  );
+  if (!result) return { processed: false, note: null, error: null };
+  const who = refForLog(result.number);
+  if (result.error) console.warn(`[webhook] ${who}: ${result.status} event not applied: ${result.error}`);
+  else if (result.review) console.warn(`[webhook] ${who}: ${result.status} event: flagged for review: ${result.review}`);
+  else console.info(`[webhook] ${who}: ${result.status} event: ${result.note}`);
+  return { processed: true, note: result.note ?? null, error: result.error ?? null };
+}
+
+function apply(tx: Tx, e: HitPayEvent): Promise<Outcome> {
+  switch (e.status) {
+    case "completed":
+      return completed(tx, e);
+    case "failed":
+    case "expired":
+    case "canceled":
+    case "cancelled":
+      return notPaid(tx, e);
+    default:
+      return unhandled(tx, e);
+  }
+}
+
+type LockedOrder = { id: string; number: string; status: OrderStatus; paymentStatus: PaymentStatus; totalCents: number };
+
+/** 1. The Order row, FOR UPDATE: whoever holds it decides (releaseOrder takes it first too). */
+async function lockOrder(tx: Tx, by: { number: string } | { id: string }): Promise<LockedOrder | null> {
+  const rows =
+    "number" in by
+      ? await tx.$queryRaw<LockedOrder[]>`
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
+      : await tx.$queryRaw<LockedOrder[]>`
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "totalCents" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
+  return rows[0] ?? null;
+}
+
+/**
+ * The order an event is for: found by reference_number (our order number) and cross-checked against the Payment row
+ * of the payment request id. `matched` only when both agree. With no order by number, the payment's order is taken.
+ */
+async function findOrder(tx: Tx, e: HitPayEvent): Promise<{ order: LockedOrder | null; paymentId: string | null; matched: boolean }> {
+  const payment = await tx.payment.findUnique({ where: { providerPaymentRequestId: e.requestId }, select: { id: true, orderId: true } });
+  let order = e.reference ? await lockOrder(tx, { number: e.reference }) : null;
+  if (!order && payment) order = await lockOrder(tx, { id: payment.orderId });
+  const matched = !!order && !!payment && payment.orderId === order.id && order.number === e.reference;
+  return { order, paymentId: payment?.id ?? null, matched };
+}
+
+async function flag(tx: Tx, o: LockedOrder, reason: string): Promise<void> {
+  await tx.order.update({ where: { id: o.id }, data: { needsReview: true, reviewReason: reason } });
+  await tx.auditLog.create({
+    data: { actorType: "WEBHOOK", action: "order.review_flagged", entityType: "order", entityId: o.id, after: { number: o.number, reason } },
+  });
+}
+
+/** Records HitPay's payment on our Payment row (once: a COMPLETED row is left as it is). */
+async function recordPayment(tx: Tx, paymentId: string, e: HitPayEvent, now: Date): Promise<void> {
+  await tx.payment.updateMany({
+    where: { id: paymentId, status: { not: "COMPLETED" } },
+    data: { status: "COMPLETED", paidAt: now, providerPaymentId: e.paymentId, method: e.paymentType },
+  });
+}
+
+/** `failed`, `expired`, `canceled`: the Payment row only. The order, its hold and its status are never touched. */
+async function notPaid(tx: Tx, e: HitPayEvent): Promise<Outcome> {
+  const { order, paymentId, matched } = await findOrder(tx, e);
+  if (!order) return { error: "Unknown order", number: e.reference ?? undefined };
+  if (!matched || !paymentId) return { error: "Order and payment request don't match", paymentId, number: order.number };
+  const to = e.status === "expired" ? "EXPIRED" : "FAILED";
+  // Only an open payment changes: a completed one stays completed ("completed then failed: stays paid").
+  const changed = await tx.payment.updateMany({ where: { id: paymentId, status: { in: ["CREATED", "PENDING"] } }, data: { status: to } });
+  return { note: changed.count ? `payment ${to === "EXPIRED" ? "expired" : "failed"}` : "payment already settled; unchanged", paymentId, number: order.number };
+}
+
+async function unhandled(tx: Tx, e: HitPayEvent): Promise<Outcome> {
+  const payment = await tx.payment.findUnique({ where: { providerPaymentRequestId: e.requestId }, select: { id: true } });
+  return { error: "Unhandled status", paymentId: payment?.id ?? null, number: e.reference ?? undefined };
+}
+
+/** `completed`: the rules of spec decision 5. */
+async function completed(tx: Tx, e: HitPayEvent): Promise<Outcome> {
+  const { order: o, paymentId, matched } = await findOrder(tx, e);
+  if (!o) return { error: "Unknown order", number: e.reference ?? undefined };
+  if (!matched || !paymentId) {
+    await flag(tx, o, REVIEW.mismatch);
+    return { error: "Order and payment request don't match", paymentId, number: o.number, review: REVIEW.mismatch };
+  }
+  const now = new Date();
+  const base = { paymentId, number: o.number };
+
+  if (o.paymentStatus === "PAID") {
+    const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { status: true } });
+    if (payment.status === "COMPLETED") return { ...base, note: "already paid" };
+    // A second payment request for this order was paid too (a retry after a failure, say): money to give back.
+    await recordPayment(tx, paymentId, e, now);
+    await flag(tx, o, REVIEW.paidTwice);
+    return { ...base, note: "already paid; this payment needs a refund", review: REVIEW.paidTwice };
+  }
+
+  // The amount and currency HitPay took must be the order total in SGD, or nothing is sold.
+  let cents: number | null = null;
+  try {
+    cents = e.amount === null ? null : fromHitPayAmount(e.amount);
+  } catch {}
+  if (cents !== o.totalCents || e.currency?.toUpperCase() !== "SGD") {
+    await recordPayment(tx, paymentId, e, now);
+    await flag(tx, o, REVIEW.amount);
+    return { ...base, note: "amount mismatch", review: REVIEW.amount };
+  }
+
+  switch (o.status) {
+    case "PENDING_PAYMENT": {
+      // The hold is still ours (the order row is locked, so the worker can't be releasing it).
+      if (!(await sell(tx, o, "held", now))) throw new WebhookInvariantError(`${o.number}: a held item is no longer held`);
+      await confirm(tx, o, paymentId, e, now, null);
+      return { ...base, note: "paid" };
+    }
+    case "EXPIRED":
+    case "CANCELLED": {
+      // Late payment: the hold was released. Take everything again if every item is still free, or nothing.
+      if (await sell(tx, o, "free", now)) {
+        await confirm(tx, o, paymentId, e, now, REVIEW.lateFree);
+        return { ...base, note: "late payment, items still free", review: REVIEW.lateFree };
+      }
+      const moved = await tx.order.updateMany({
+        where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
+        data: { paymentStatus: "PAID", needsReview: true, reviewReason: REVIEW.lateGone },
+      });
+      if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
+      await recordPayment(tx, paymentId, e, now);
+      await tx.orderStatusHistory.create({
+        data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "PAID", actorType: "WEBHOOK", note: REVIEW.lateGone },
+      });
+      await tx.auditLog.create({
+        data: { actorType: "WEBHOOK", action: "order.paid_late", entityType: "order", entityId: o.id, after: { number: o.number, reason: REVIEW.lateGone } },
+      });
+      return { ...base, note: "late payment, refund needed", review: REVIEW.lateGone };
+    }
+    default: {
+      // CONFIRMED or COMPLETED but not PAID (refunded, say): record the money and let the owner decide.
+      await recordPayment(tx, paymentId, e, now);
+      await flag(tx, o, REVIEW.closed);
+      return { ...base, note: "order already closed", review: REVIEW.closed };
+    }
+  }
+}
+
+/**
+ * Sells every line of the order, or nothing.
+ * - "held": each coral must be RESERVED for this order and each size's ACTIVE reservations must cover its quantity.
+ *   Reservations go ACTIVE -> CONSUMED, then onHand and reserved both drop by the quantity.
+ * - "free" (late payment): each coral must be AVAILABLE and each size must have the quantity unreserved, the same
+ *   guards placeOrder uses. Each size then gets a CONSUMED reservation row of its own.
+ * Every row is locked and checked first (returns false, having changed nothing, if any line can't be had); then every
+ * change is a conditional UPDATE whose row count is checked. Corals go SOLD online with the line's price and order line.
+ */
+async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): Promise<boolean> {
+  // 2. Product share locks, ascending, through the order's lines. Product state isn't read: a system sale succeeds on
+  //    archived sizes and species.
+  await tx.$queryRaw`
+    SELECT p.id FROM "Product" p WHERE p.id IN (SELECT "productId" FROM "OrderItem" WHERE "orderId" = ${o.id})
+    ORDER BY p.id FOR SHARE OF p`;
+  const lines = await tx.orderItem.findMany({
+    where: { orderId: o.id },
+    select: {
+      id: true,
+      specimenId: true,
+      variantId: true,
+      quantity: true,
+      unitPriceCents: true,
+      lineTotalCents: true,
+      variant: { select: { inventoryItem: { select: { id: true } } } },
+    },
+  });
+  const stock = new Map<string, { qty: number; amountCents: number }>();
+  for (const l of lines.filter((x) => x.variantId)) {
+    const itemId = l.variant?.inventoryItem?.id ?? null;
+    if (!itemId) throw new WebhookInvariantError(`${o.number}: an order line has no stock row`);
+    const s = stock.get(itemId) ?? { qty: 0, amountCents: 0 };
+    stock.set(itemId, { qty: s.qty + l.quantity, amountCents: s.amountCents + l.lineTotalCents });
+  }
+  const stockIds = [...stock.keys()].sort(ascending);
+  const corals = lines.flatMap((l) => (l.specimenId ? [{ ...l, specimenId: l.specimenId }] : [])).sort((a, b) => ascending(a.specimenId, b.specimenId));
+  const holds =
+    mode === "held"
+      ? await tx.stockReservation.findMany({ where: { orderId: o.id, status: "ACTIVE" }, select: { id: true, inventoryItemId: true, quantity: true } })
+      : [];
+
+  // 3. Lock and check: stock rows ascending, then corals ascending.
+  let ok = true;
+  for (const id of stockIds) {
+    const want = stock.get(id)!.qty;
+    const [row] = await tx.$queryRaw<{ onHand: number; reserved: number }[]>`SELECT "onHand", "reserved" FROM "InventoryItem" WHERE id = ${id} FOR UPDATE`;
+    if (!row) ok = false;
+    else if (mode === "held") {
+      const held = holds.filter((h) => h.inventoryItemId === id).reduce((n, h) => n + h.quantity, 0);
+      if (held !== want || row.reserved < want || row.onHand < want) ok = false;
+    } else if (row.onHand - row.reserved < want) ok = false;
+  }
+  for (const c of corals) {
+    const [row] = await tx.$queryRaw<{ status: string; reservedOrderId: string | null }[]>`
+      SELECT "status"::text AS status, "reservedOrderId" FROM "Specimen" WHERE id = ${c.specimenId} FOR UPDATE`;
+    const free = mode === "held" ? row?.status === "RESERVED" && row.reservedOrderId === o.id : row?.status === "AVAILABLE";
+    if (!free) ok = false;
+  }
+  if (!ok) return false;
+
+  // 4. Take: stock ascending, then corals ascending. A count other than 1 means a guarantee broke: roll everything back.
+  const broke = (what: string) => new WebhookInvariantError(`${o.number}: ${what} changed while locked`);
+  for (const id of stockIds) {
+    const { qty, amountCents } = stock.get(id)!;
+    let after: { onHand: number }[];
+    if (mode === "held") {
+      for (const h of holds.filter((x) => x.inventoryItemId === id).sort((a, b) => ascending(a.id, b.id))) {
+        const used = await tx.stockReservation.updateMany({
+          where: { id: h.id, orderId: o.id, status: "ACTIVE" },
+          data: { status: "CONSUMED", resolvedAt: now },
+        });
+        if (used.count !== 1) throw broke("a stock reservation");
+      }
+      after = await tx.$queryRaw<{ onHand: number }[]>`
+        UPDATE "InventoryItem" SET "onHand" = "onHand" - ${qty}, "reserved" = "reserved" - ${qty}, "updatedAt" = now()
+        WHERE id = ${id} AND "reserved" >= ${qty} AND "onHand" >= ${qty}
+        RETURNING "onHand"`;
+    } else {
+      after = await tx.$queryRaw<{ onHand: number }[]>`
+        UPDATE "InventoryItem" SET "onHand" = "onHand" - ${qty}, "updatedAt" = now()
+        WHERE id = ${id} AND "onHand" - "reserved" >= ${qty}
+        RETURNING "onHand"`;
+      if (after.length === 1)
+        await tx.stockReservation.create({ data: { orderId: o.id, inventoryItemId: id, quantity: qty, status: "CONSUMED", expiresAt: now, resolvedAt: now } });
+    }
+    if (after.length !== 1) throw broke("a stock row");
+    await tx.inventoryMovement.create({
+      data: {
+        inventoryItemId: id,
+        type: "SALE_ONLINE",
+        quantityDelta: -qty,
+        onHandAfter: after[0]!.onHand,
+        amountCents,
+        orderId: o.id,
+        reference: o.number,
+        reason: `Sold online, order ${o.number}`,
+      },
+    });
+  }
+  const from = mode === "held" ? ("RESERVED" as const) : ("AVAILABLE" as const);
+  for (const c of corals) {
+    const sold = await tx.specimen.updateMany({
+      where: mode === "held" ? { id: c.specimenId, status: "RESERVED", reservedOrderId: o.id } : { id: c.specimenId, status: "AVAILABLE" },
+      data: {
+        status: "SOLD",
+        reservedOrderId: null,
+        reservedUntil: null,
+        soldChannel: "ONLINE",
+        soldAt: now,
+        soldPriceCents: c.unitPriceCents,
+        soldOrderItemId: c.id,
+      },
+    });
+    if (sold.count !== 1) throw broke("a coral");
+    await tx.inventoryMovement.create({
+      data: {
+        specimenId: c.specimenId,
+        type: "SALE_ONLINE",
+        quantityDelta: 0,
+        fromStatus: from,
+        toStatus: "SOLD",
+        amountCents: c.unitPriceCents,
+        orderId: o.id,
+        reference: o.number,
+        reason: `Sold online, order ${o.number}`,
+      },
+    });
+  }
+  return true;
+}
+
+/** The order is paid: CONFIRMED / PAID, the Payment COMPLETED, history, an audit row and the two emails. */
+async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent, now: Date, review: string | null): Promise<void> {
+  const moved = await tx.order.updateMany({
+    where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
+    data: { status: "CONFIRMED", paymentStatus: "PAID", ...(review ? { needsReview: true, reviewReason: review } : {}) },
+  });
+  if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
+  await recordPayment(tx, paymentId, e, now);
+  await tx.orderStatusHistory.create({
+    data: { orderId: o.id, field: "ORDER", fromValue: o.status, toValue: "CONFIRMED", actorType: "WEBHOOK", note: review ?? "Payment received" },
+  });
+  await tx.orderStatusHistory.create({
+    data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "PAID", actorType: "WEBHOOK", note: "Paid through HitPay" },
+  });
+  await tx.auditLog.create({
+    data: {
+      actorType: "WEBHOOK",
+      action: "order.paid",
+      entityType: "order",
+      entityId: o.id,
+      after: { number: o.number, totalCents: o.totalCents, ...(review ? { review } : {}) },
+    },
+  });
+
+  // The emails, with everything the worker needs to render them.
+  const full = await tx.order.findUniqueOrThrow({
+    where: { id: o.id },
+    include: {
+      items: { select: { productName: true, specimenCode: true, variantName: true, quantity: true, unitPriceCents: true, lineTotalCents: true } },
+    },
+  });
+  // Corals first (by code), then sizes (by product, then size): the same order every time.
+  full.items.sort(
+    (a, b) =>
+      Number(!a.specimenCode) - Number(!b.specimenCode) ||
+      ascending(a.specimenCode ?? "", b.specimenCode ?? "") ||
+      ascending(a.productName, b.productName) ||
+      ascending(a.variantName ?? "", b.variantName ?? ""),
+  );
+  const payload = orderEmailPayload(full, now);
+  await tx.emailOutbox.createMany({
+    data: [
+      // The customer's copy never carries the owner's review note.
+      { to: full.contactEmail, template: ORDER_CONFIRMATION_TEMPLATE, payload: { ...payload, reviewReason: null } },
+      { to: store.email, template: ORDER_NEW_OWNER_TEMPLATE, payload },
+    ],
+  });
+}

@@ -1,0 +1,129 @@
+/**
+ * The order emails the payment webhook queues in EmailOutbox and the worker sends (Phase 5 spec, decision 8).
+ * Pure (no database, no secrets, no "server-only"), so the worker can import it under tsx.
+ *
+ * The payload holds everything the templates show, taken in the same transaction that marked the order paid,
+ * so the worker renders without querying again. The shop's own contact details come from placeholders at render time.
+ */
+
+/** EmailOutbox.template values. */
+export const ORDER_CONFIRMATION_TEMPLATE = "order-confirmation";
+export const ORDER_NEW_OWNER_TEMPLATE = "order-new-owner";
+export type OrderEmailTemplate = typeof ORDER_CONFIRMATION_TEMPLATE | typeof ORDER_NEW_OWNER_TEMPLATE;
+
+export type OrderEmailItem = {
+  /** The product or species name. */
+  title: string;
+  /** The coral's ID code (CF-SPS-0142), for a coral line. */
+  code: string | null;
+  /** The size name ("20 kg"), for a counted product line. */
+  size: string | null;
+  qty: number;
+  unitCents: number;
+  lineCents: number;
+};
+
+export type OrderEmailAddress = {
+  recipient: string | null;
+  phone: string | null;
+  postalCode: string | null;
+  street: string | null;
+  building: string | null;
+  unit: string | null;
+};
+
+export type OrderEmailFulfilment =
+  /** `date` is a Singapore day, YYYY-MM-DD; `window` is the exact slot text ("12:00 – 16:00"). */
+  | { method: "COLLECTION"; date: string | null; window: string | null }
+  | { method: "DELIVERY"; date: string | null; window: string | null; address: OrderEmailAddress };
+
+export type OrderEmailPayload = {
+  number: string;
+  /** ISO timestamps. */
+  placedAt: string;
+  paidAt: string;
+  customer: { name: string; email: string; phone: string | null };
+  items: OrderEmailItem[];
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  totalCents: number;
+  currency: "SGD";
+  fulfilment: OrderEmailFulfilment;
+  customerNote: string | null;
+  /** Why the owner should look at this order (a late payment), or null. The customer's email never shows it. */
+  reviewReason: string | null;
+};
+
+/** The order as the webhook loads it (column names as in the Order and OrderItem tables). */
+export type OrderForEmail = {
+  number: string;
+  createdAt: Date;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string | null;
+  fulfilmentMethod: "COLLECTION" | "DELIVERY";
+  scheduledDate: Date | null;
+  scheduledWindow: string | null;
+  deliveryRecipient: string | null;
+  deliveryPhone: string | null;
+  deliveryPostalCode: string | null;
+  deliveryStreet: string | null;
+  deliveryBuilding: string | null;
+  deliveryUnit: string | null;
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  totalCents: number;
+  customerNote: string | null;
+  reviewReason: string | null;
+  items: {
+    productName: string;
+    specimenCode: string | null;
+    variantName: string | null;
+    quantity: number;
+    unitPriceCents: number;
+    lineTotalCents: number;
+  }[];
+};
+
+/** Builds the payload; items keep the order given (the webhook passes them coral lines first, then sizes, by name). */
+export function orderEmailPayload(o: OrderForEmail, paidAt: Date): OrderEmailPayload {
+  // scheduledDate is a DATE column: midnight UTC of the Singapore day the shopper chose.
+  const date = o.scheduledDate ? o.scheduledDate.toISOString().slice(0, 10) : null;
+  const fulfilment: OrderEmailFulfilment =
+    o.fulfilmentMethod === "DELIVERY"
+      ? {
+          method: "DELIVERY",
+          date,
+          window: o.scheduledWindow,
+          address: {
+            recipient: o.deliveryRecipient,
+            phone: o.deliveryPhone,
+            postalCode: o.deliveryPostalCode,
+            street: o.deliveryStreet,
+            building: o.deliveryBuilding,
+            unit: o.deliveryUnit,
+          },
+        }
+      : { method: "COLLECTION", date, window: o.scheduledWindow };
+  return {
+    number: o.number,
+    placedAt: o.createdAt.toISOString(),
+    paidAt: paidAt.toISOString(),
+    customer: { name: o.contactName, email: o.contactEmail, phone: o.contactPhone },
+    items: o.items.map((i) => ({
+      title: i.productName,
+      code: i.specimenCode,
+      size: i.specimenCode ? null : i.variantName,
+      qty: i.quantity,
+      unitCents: i.unitPriceCents,
+      lineCents: i.lineTotalCents,
+    })),
+    subtotalCents: o.subtotalCents,
+    deliveryFeeCents: o.deliveryFeeCents,
+    totalCents: o.totalCents,
+    currency: "SGD",
+    fulfilment,
+    customerNote: o.customerNote,
+    reviewReason: o.reviewReason,
+  };
+}

@@ -42,6 +42,21 @@ describe("guards", () => {
       // The visibility rules live in the helper the route calls.
       alsoCheck: { "src/modules/storefront/bag.ts": [/visibleSpecimenWhere/, /visibleProductWhere/, /status: "AVAILABLE"/, /v\.stock <= 0/] },
     },
+    // HitPay's payment webhook. HitPay has no session: it is authenticated by the HMAC signature over the raw body, keyed with
+    // HITPAY_WEBHOOK_SALT. The bytes are read with a size cap, and the signature is checked before any JSON parsing or database
+    // work for the event. No salt configured means every call is refused. Not rate limited (HitPay retries), by design.
+    "src/app/api/webhooks/hitpay/route.ts": {
+      reason: "HitPay's payment webhook: authenticated by an HMAC-SHA256 signature over the raw body bytes, not a session; bodies over 64 KB are refused.",
+      mustUse: [/const raw = await readBytes\(req, WEBHOOK_MAX_BYTES\)/, /status: 413/, /handleHitPayWebhook\(raw, req\.headers\)/],
+      alsoCheck: {
+        "src/modules/payments/webhook.ts": [
+          /if \(!salt\) \{/,
+          /webhook salt not configured/,
+          /if \(!verifySignature\(raw, headers\.get\("hitpay-signature"\), salt\)\)/,
+          /return \{ status: 401 \}/,
+        ],
+      },
+    },
   };
 
   test("every route outside Better Auth's own uses apiActor (signed in and two-factor set up), or is on the public list", () => {

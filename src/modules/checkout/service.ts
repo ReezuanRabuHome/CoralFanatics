@@ -325,7 +325,7 @@ export async function priceOrder(
 // ── Placing ──
 
 /** Code-unit order, the same comparison the staff stock writers sort by (inventory/service.ts), so every writer agrees. */
-const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -337,8 +337,8 @@ function isDeadlock(e: unknown): boolean {
   return code === "P2034" || code === "40P01" || meta.includes("40P01") || /deadlock detected/i.test(e.message);
 }
 
-/** Runs a transaction, and once more if PostgreSQL aborted it for a deadlock (ADR 0006). */
-async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
+/** Runs a transaction, and once more if PostgreSQL aborted it for a deadlock (ADR 0006). The payment webhook uses it too. */
+export async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {

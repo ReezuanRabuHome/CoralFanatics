@@ -676,6 +676,8 @@ model PaymentEvent {
   payload         Json
   receivedAt      DateTime        @default(now())
   processedAt     DateTime?
+  /// What processing did, in plain words ("paid", "already paid", "amount mismatch"), for the System page. Errors go in processingError.
+  note            String?
   processingError String?
   attempts        Int             @default(0)
 }
