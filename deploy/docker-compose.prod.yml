@@ -4,7 +4,7 @@
 # Migrations are a one-off step before starting a new version, never part of the app's start (deploy/README.md):
 #   docker compose -f deploy/docker-compose.prod.yml run --rm worker npx prisma migrate deploy
 # Images are built elsewhere (CI or a build machine) and tagged CF_IMAGE_TAG (default latest); a rollback starts the
-# previous tag. Memory limits add up to about 1.5 GB, leaving the rest of the 2 GB (plus the 2 GB swap file) to the system.
+# previous tag. Memory limits add up to about 1.6 GB, leaving the rest of the 2 GB (plus the 2 GB swap file) to the system.
 
 x-common: &common
   restart: unless-stopped
