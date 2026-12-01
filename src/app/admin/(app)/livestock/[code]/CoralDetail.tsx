@@ -329,7 +329,10 @@ export function CoralDetail({
               </div>
               <div>
                 <Label htmlFor="notes">Notes for this piece</Label>
-                <Input id="notes" name="notes" maxLength={500} defaultValue={c.notes ?? ""} disabled={!editable} />
+                <Input id="notes" aria-describedby="notes-hint" name="notes" maxLength={500} defaultValue={c.notes ?? ""} disabled={!editable} />
+                <p id="notes-hint" className="mt-1.5 text-[13px] text-fg-2">
+                  Shown on the shop.
+                </p>
               </div>
               {editable && (
                 <Button type="submit" variant="outline" disabled={pending}>

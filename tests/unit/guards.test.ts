@@ -64,6 +64,32 @@ describe("guards", () => {
     for (const r of Object.keys(PUBLIC_ROUTES)) expect(routes, r).toContain(r);
   });
 
+  /**
+   * Public pages that read the database outside a route.ts, so the walk above never sees them. Each must apply the
+   * shop's visibility rules (src/modules/storefront/visibility.ts) and its own limits.
+   */
+  const PUBLIC_READERS: Record<string, { reason: string; mustUse: RegExp[] }> = {
+    "src/app/sitemap.ts": {
+      reason: "The public sitemap: only corals on sale and published products, never drafts, archived items or hidden categories.",
+      mustUse: [
+        /from "@\/modules\/storefront\/visibility"/,
+        /visibleSpecimenWhere, \{ status: "AVAILABLE" \}/,
+        /where: visibleProductWhere/,
+        /tree\.hidden\(s\.product\.categoryId\)/,
+        /tree\.hidden\(p\.categoryId\)/,
+        /listCoralTypes\(\)/,
+      ],
+    },
+  };
+
+  test("public pages that read the database outside a route (the sitemap) apply the shop's visibility rules", () => {
+    for (const [file, open] of Object.entries(PUBLIC_READERS)) {
+      expect(open.reason.length, file).toBeGreaterThan(20);
+      expect(existsSync(file), `${file} is listed but missing`).toBe(true);
+      for (const use of open.mustUse) expect(readFileSync(file, "utf8"), `${file} must use ${use}`).toMatch(use);
+    }
+  });
+
   const actionFiles = walk("src/modules").filter((f) => f.endsWith("actions.ts"));
 
   test("every exported server action calls requireActor first", () => {

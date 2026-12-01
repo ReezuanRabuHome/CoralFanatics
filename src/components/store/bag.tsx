@@ -14,6 +14,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { X, Minus, Plus, Check } from "lucide-react";
 import { formatPrice } from "@/lib/money";
 import { StorePhoto } from "@/components/store/StorePhoto";
+import { useModalFocus } from "@/components/store/useModalFocus";
 import { lineKey, MAX_LINE_QTY, parseBagLines, type BagLine, type BagResolution, type ResolvedLine } from "@/modules/storefront/bag-lines";
 
 export type { BagLine, ResolvedLine };
@@ -312,41 +313,8 @@ function BagDrawer() {
 
   const panel = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    // A modal: focus moves into the bag, Tab stays inside it, Escape closes it, and focus goes back to
-    // what opened it. The page behind doesn't scroll.
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    panel.current?.focus({ preventScroll: true });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        return;
-      }
-      if (e.key !== "Tab" || !panel.current) return;
-      const focusable = Array.from(
-        panel.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex='-1'])"),
-      );
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) return;
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === panel.current || !panel.current.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || !panel.current.contains(active))) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [open, setOpen]);
+  // A modal: focus moves into the bag, Tab stays inside it, Escape closes it, and focus goes back to what opened it.
+  useModalFocus(open, panel, () => setOpen(false));
 
   return (
     // Closed, the drawer is out of the tab order and hidden from screen readers (inert), so nothing focusable hides behind aria-hidden.

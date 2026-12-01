@@ -98,6 +98,19 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
       </div>
     ) : null;
 
+  // Care the shop has filled in (same labels as the coral page); Reef safe and Temperament are for animals only.
+  const careRows = (
+    [
+      ["Lighting", p.careFacts.lighting],
+      ["Flow", p.careFacts.flow],
+      ["Placement", p.careFacts.placement],
+      ["Care", p.careFacts.care],
+      ["Growth", p.careFacts.growth],
+      ["Temperament", p.careFacts.temperament],
+      ["Reef safe", p.reefSafe === undefined ? undefined : p.reefSafe ? "Yes" : "No"],
+    ] as [string, string | undefined][]
+  ).filter((r): r is [string, string] => Boolean(r[1]));
+
   const fulfilmentTab = (delivery: string, extra?: string) => ({
     id: "fulfilment",
     label: "Collection and delivery",
@@ -116,7 +129,12 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
         {
           id: "care",
           label: "Care and compatibility",
-          content: <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p>,
+          content:
+            careRows.length > 0 ? (
+              <FactsGrid facts={careRows} />
+            ) : (
+              <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p>
+            ),
         },
         fulfilmentTab(fulfilment.delivery.detail, policies.livestockTerms),
       ]

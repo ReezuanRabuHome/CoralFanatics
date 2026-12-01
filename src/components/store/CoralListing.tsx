@@ -5,9 +5,10 @@
  * page stays about the corals. Prototype filters in memory; production reads
  * filters from URL params on the server.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { SpecimenCard } from "@/components/store/cards";
+import { useModalFocus } from "@/components/store/useModalFocus";
 import type { SpecimenView as Specimen } from "@/modules/storefront/types";
 
 const priceBands = [
@@ -51,16 +52,8 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
   const [sort, setSort] = useState<keyof typeof sorts>("newest");
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
-  }, [open]);
+  const sheet = useRef<HTMLDivElement>(null);
+  useModalFocus(open, sheet, () => setOpen(false));
 
   const groups = useMemo(() => {
     const uniq = (xs: string[]) => [...new Set(xs)].sort();
@@ -136,10 +129,12 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
       <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open} inert={!open}>
         <div className={`absolute inset-0 bg-black/50 transition-opacity duration-300 ${open ? "opacity-100" : "opacity-0"}`} onClick={() => setOpen(false)} />
         <div
+          ref={sheet}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label="Filter corals"
-          className={`absolute flex flex-col bg-surface-2 text-fg transition-transform duration-300 ease-[var(--ease-reef-slow)] max-md:inset-x-0 max-md:bottom-0 max-md:h-[88dvh] max-md:rounded-t-3xl md:inset-y-0 md:right-0 md:w-[400px] ${
+          className={`absolute flex outline-none flex-col bg-surface-2 text-fg transition-transform duration-300 ease-[var(--ease-reef-slow)] max-md:inset-x-0 max-md:bottom-0 max-md:h-[88dvh] max-md:rounded-t-3xl md:inset-y-0 md:right-0 md:w-[400px] ${
             open ? "translate-x-0 translate-y-0" : "max-md:translate-y-full md:translate-x-full"
           }`}
         >

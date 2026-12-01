@@ -29,6 +29,8 @@ export type CareFacts = {
   placement?: string;
   care?: string;
   growth?: string;
+  /** Peaceful, Semi-aggressive, Aggressive: set for fish and invertebrates; the coral page doesn't show it. */
+  temperament?: string;
 };
 
 /** A unique coral as the shop shows it. */
@@ -85,6 +87,10 @@ export type ProductView = {
   /** As written in the admin (the safe description format, see src/modules/catalog/description.ts). */
   description: string;
   highlights: string[];
+  /** Care facts from the product's care profile (fish and invertebrates), in the admin's words; missing ones are left out. */
+  careFacts: CareFacts;
+  /** Reef safe, when the shop said yes or no. */
+  reefSafe?: boolean;
   /** Specifications as [label, value] rows: "At a glance" for livestock, "Tech specs" for dry goods. */
   specs: [string, string][];
   photo?: PhotoRef;

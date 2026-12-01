@@ -17,6 +17,15 @@ describe("searchTerms", () => {
   });
 });
 
+describe("searchTerms control characters", () => {
+  test("strips NUL and other control characters, which Postgres refuses in text", () => {
+    expect(searchTerms("\u0000ab")).toEqual(["ab"]);
+    expect(searchTerms("a\u0001b\u007Fc")).toEqual(["abc"]);
+    expect(searchTerms("\u0000")).toEqual([]);
+    expect(searchTerms("lime\u0000 acro\u001Fpora")).toEqual(["lime", "acropora"]);
+  });
+});
+
 describe("escapeLike", () => {
   test("escapes backslash, percent and underscore", () => {
     expect(escapeLike("100%")).toBe("100\\%");

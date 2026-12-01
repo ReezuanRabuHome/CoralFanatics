@@ -148,7 +148,10 @@ export function NewCoralFlow({ species: initial, categories, canPublish }: { spe
           </div>
           <div>
             <Label htmlFor="notes">Notes for this piece (optional)</Label>
-            <Input id="notes" name="notes" maxLength={500} placeholder="e.g. Two growth tips, green base" />
+            <Input id="notes" aria-describedby="notes-hint" name="notes" maxLength={500} placeholder="e.g. Two growth tips, green base" />
+            <p id="notes-hint" className="mt-1.5 text-[13px] text-fg-2">
+              Shown on the shop.
+            </p>
           </div>
         </Card>
 

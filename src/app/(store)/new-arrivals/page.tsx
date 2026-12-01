@@ -1,6 +1,8 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { SpecimenCard, ProductCard } from "@/components/store/cards";
-import { newCorals } from "@/modules/storefront/corals";
+import { listCoralTypes, newCorals } from "@/modules/storefront/corals";
+import { coralNavLabel } from "@/modules/storefront/map";
 import { newLivestock } from "@/modules/storefront/products";
 import { pageMetadata } from "@/modules/storefront/seo";
 import { WordsIn } from "@/components/motion/Text";
@@ -15,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 export default async function NewArrivalsPage() {
   // Corals on sale or held in a checkout, newest first; sold ones are left out.
-  const [available, livestock] = await Promise.all([newCorals(), newLivestock(4)]);
+  const [available, livestock, types] = await Promise.all([newCorals(), newLivestock(4), listCoralTypes()]);
   const groups = [
     { title: "Today", items: available.filter((s) => s.listedDaysAgo === 0) },
     { title: "This week", items: available.filter((s) => s.listedDaysAgo > 0 && s.listedDaysAgo <= 6) },
@@ -33,6 +35,23 @@ export default async function NewArrivalsPage() {
             The newest corals and marine life in the shop. Every coral is the exact piece you&rsquo;ll receive.
           </p>
         </header>
+        {groups.length === 0 && livestock.length === 0 && (
+          <div className="py-16">
+            <p className="t-h3">Nothing new this week.</p>
+            <p className="mt-2 text-fg-2">
+              Check back soon, or browse the corals:{" "}
+              {types.map((t, i) => (
+                <span key={t.slug}>
+                  {i > 0 && ", "}
+                  <Link href={`/corals/${t.slug}`} className="link">
+                    {coralNavLabel(t.label)}
+                  </Link>
+                </span>
+              ))}
+              .
+            </p>
+          </div>
+        )}
         {groups.map((g) => (
           <section key={g.title} className="mb-16">
             <h2 className="t-h3 mb-6 md:text-[24px]">

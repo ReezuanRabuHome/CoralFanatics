@@ -2,7 +2,17 @@ import { describe, expect, test } from "vitest";
 import { specimens } from "@/data/sample";
 import { coralCopyFor } from "@/config/coral-copy";
 import { photoWidths } from "@/modules/media/widths";
-import { careFacts, categoryTree, daysListed, listedChildren, toSpecimenView, type CategoryNode, type SpecimenRow } from "@/modules/storefront/map";
+import {
+  careFacts,
+  categoryTree,
+  daysListed,
+  listedChildren,
+  toProductView,
+  toSpecimenView,
+  type CategoryNode,
+  type ProductRow,
+  type SpecimenRow,
+} from "@/modules/storefront/map";
 
 const at = (iso: string) => new Date(iso);
 
@@ -132,5 +142,37 @@ describe("listedChildren", () => {
       hidden,
     ]);
     expect(listedChildren(t, t.sectionRoot("equipment")).map((c) => c.name)).toEqual(["Filtration", "Lighting"]);
+  });
+});
+
+describe("toProductView care", () => {
+  const prow = (careProfile: unknown) =>
+    ({
+      id: "p1",
+      slug: "yellow-tang",
+      name: "Yellow Tang",
+      scientificName: null,
+      categoryId: "acro",
+      isLivestock: true,
+      careProfile,
+      brand: null,
+      variants: [],
+      images: [],
+      description: null,
+      descriptionJson: null,
+      highlights: [],
+      specs: null,
+    }) as unknown as ProductRow;
+
+  test("carries the care facts and Reef safe the admin saved", () => {
+    const v = toProductView(prow({ lighting: "Medium", flow: "High", difficulty: "Beginner", temperament: "Peaceful", reefSafe: true }), "fish", tree);
+    expect(v.careFacts).toEqual({ lighting: "Medium", flow: "High", care: "Beginner", temperament: "Peaceful" });
+    expect(v.reefSafe).toBe(true);
+    expect(toProductView(prow({ reefSafe: false }), "fish", tree).reefSafe).toBe(false);
+  });
+  test("has none when nothing was filled in", () => {
+    const v = toProductView(prow(null), "fish", tree);
+    expect(v.careFacts).toEqual({});
+    expect(v.reefSafe).toBeUndefined();
   });
 });

@@ -6,7 +6,7 @@ The developer works with Claude Code; the shop owner is the client. **Read `docs
 ## Current stage
 **Phase 4 built, awaiting the owner's sign-off: the storefront reads the database.** Corals, products, bag, home, new arrivals and search are live from PostgreSQL (`src/modules/storefront/`); the shop no longer reads `src/data/sample.ts` (the seed and the prototype admin order screens still do). Phase 3 is built and awaiting sign-off too: corals (categories with coral ID codes, species, the livestock board, new-coral flow, photos, statuses with Owner-only undo) and counted products (products list, editor with sizes, brands, stock with adjust/count/receive/history, unique fish and inverts). Indexing is off until launch: `SITE_INDEXABLE` (default `false`) drives `robots.txt`, `X-Robots-Tag` and the pages' robots metadata. Phase 4 design: `docs/superpowers/specs/2026-12-01-phase4-storefront-design.md`; plan: `docs/superpowers/plans/2026-12-01-phase4-storefront.md`. Phase 3 design: `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
 Design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
-The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. 
+The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it.
 
 ## Commands
 ```bash
@@ -33,7 +33,7 @@ BASE_URL=http://localhost:3000 OUT=docs/design/rev4 node tests/e2e/screenshots.c
 npm run admin:create-owner -- --email <email>   # one-time first Owner invite link
 npm run admin:reset-two-factor -- --email <email>   # server-only recovery for a lost two-factor device (audited)
 ```
-Run the journey checks after any storefront change, against `npm start`. CI (`.github/workflows/ci.yml`) runs all of the above on every push.
+Run the journey checks after any storefront change, against `npm start`. CI (`.github/workflows/ci.yml`) runs all of the above except the look check on every push.
 Prisma refuses `migrate reset` from an AI agent without the user's explicit consent: don't work around it; tests use `migrate deploy` plus table truncation on `*_test` databases only.
 
 ## Where things live

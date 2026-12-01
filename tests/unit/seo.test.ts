@@ -4,6 +4,7 @@ import { isIndexable } from "../../security-headers.mjs";
 import {
   absoluteUrl,
   breadcrumbJsonLd,
+  coralDescription,
   coralJsonLd,
   decimalPrice,
   jsonLdString,
@@ -47,6 +48,7 @@ const product = (stocks: number[], over: Partial<ProductView> = {}): ProductView
   variants: stocks.map((stock, i) => ({ id: `v${i}`, name: `Size ${i}`, priceCents: 8500 + i * 5, stock, lowStockThreshold: 2 })),
   description: "Salt for reef tanks.",
   highlights: [],
+  careFacts: {},
   specs: [],
   photo,
   photos: [photo],
@@ -105,6 +107,28 @@ describe("page metadata", () => {
     expect(openGraphImage({ ...photo, width: 500 })).toBe(absoluteUrl("/media/uploads/abc/400.jpg"));
     expect(openGraphImage(undefined)).toBeUndefined();
     expect((m.openGraph as { images: { url: string }[] }).images[0]!.url).toMatch(/^https:\/\/.+\/media\/uploads\/abc\/1600\.jpg$/);
+  });
+});
+
+describe("page metadata, photo size", () => {
+  test("declares the size of the copy the address points to, not the original", () => {
+    const big = { ...photo, width: 2400, height: 1800 };
+    const img = (pageMetadata({ description: "d", path: "/x", photo: big }).openGraph as { images: { url: string; width: number; height: number }[] })
+      .images[0]!;
+    expect(img.url).toMatch(/1600\.jpg$/);
+    expect([img.width, img.height]).toEqual([1600, 1200]);
+    const small = (
+      pageMetadata({ description: "d", path: "/x", photo: { ...photo, width: 500, height: 300 } }).openGraph as { images: { width: number; height: number }[] }
+    ).images[0]!;
+    expect([small.width, small.height]).toEqual([400, 240]);
+  });
+});
+
+describe("coral description", () => {
+  test("leaves the brackets out when the species has no scientific name", () => {
+    expect(coralJsonLd(coral("AVAILABLE", { scientificName: "" }), "/x").description).toBe("Lime Acropora. Unique specimen CF-SPS-0146.");
+    expect(coralDescription(coral("AVAILABLE", { scientificName: "  " }))).toBe("Lime Acropora. Unique specimen CF-SPS-0146.");
+    expect(coralDescription(coral("AVAILABLE"))).toBe("Lime Acropora (Acropora sp.). Unique specimen CF-SPS-0146.");
   });
 });
 

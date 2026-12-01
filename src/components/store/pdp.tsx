@@ -25,7 +25,7 @@ export function Gallery({
       <div className="relative overflow-hidden rounded-[28px]">
         <MediaPhoto
           photo={photos[i]}
-          alt={labels[i] ?? ""}
+          alt={photos[i]?.alt || labels[i] || ""}
           tone={tone}
           className={tone === "white" ? "!bg-white" : ""}
           sizes="(min-width: 1024px) 55vw, 100vw"

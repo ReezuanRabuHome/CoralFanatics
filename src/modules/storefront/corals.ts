@@ -52,12 +52,25 @@ export async function getCoralType(typeSlug: string): Promise<CoralTypeView | nu
   return (await listCoralTypes()).find((t) => t.slug === typeSlug) ?? null;
 }
 
-/** Every visible coral on one coral page (sold ones included: the listing shows them behind "Show sold"). */
+/** How many sold corals a listing carries (behind "Show sold"): every one is sent to the browser with its photo's blur preview. */
+export const SOLD_SHOWN = 48;
+
+/**
+ * The corals on one coral page: every one on sale or in a checkout, plus the newest sold ones (by sale date, else by
+ * last change), at most SOLD_SHOWN of them. Newest listed first, like every listing.
+ */
 export async function listCorals(typeSlug: string): Promise<SpecimenView[]> {
   const tree = await loadCategoryTree();
   const type = tree.coralTypes().find((t) => t.slug === typeSlug);
   if (!type) return [];
-  return corals(tree, inCategories(listedCategoryIds(tree, type.id)));
+  const here = inCategories(listedCategoryIds(tree, type.id));
+  const newestSold = await prisma.specimen.findMany({
+    where: { AND: [visibleSpecimenWhere, here, { status: "SOLD" }] },
+    select: { id: true },
+    orderBy: [{ soldAt: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }, { code: "asc" }],
+    take: SOLD_SHOWN,
+  });
+  return corals(tree, { AND: [here, { OR: [{ status: { in: ["AVAILABLE", "RESERVED"] } }, { id: { in: newestSold.map((x) => x.id) } }] }] });
 }
 
 /** Coral IDs look like CF-SPS-0142; they are stored in capitals. */

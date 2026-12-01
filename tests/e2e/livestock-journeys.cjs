@@ -108,6 +108,9 @@ async function noSidewaysScroll(page, label) {
     await owner.getByRole("option", { name: /Hammer Coral/ }).click();
     await owner.getByLabel("Price (S$)").fill("120");
     await owner.getByLabel("Approximate size (optional)").fill("6 cm");
+    // The notes are public on the shop's coral page, and the field says so.
+    await owner.getByText("Shown on the shop.", { exact: true }).waitFor();
+    expect((await owner.getByLabel("Notes for this piece (optional)").getAttribute("aria-describedby")) === "notes-hint", "the hint isn't tied to the field");
     await owner.getByRole("button", { name: "Save as draft" }).click();
     await owner.waitForURL(/\/admin\/livestock\/CF-LPS-0091$/);
     expect(await owner.getByRole("heading", { level: 1, name: /CF-LPS-0091/ }).isVisible(), "new coral ID missing from the heading");
@@ -141,6 +144,7 @@ async function noSidewaysScroll(page, label) {
 
   await check("Mark sold in store asks for confirmation and records the price", async () => {
     await owner.goto(BASE + "/admin/livestock/CF-SPS-0142");
+    await owner.getByText("Shown on the shop.", { exact: true }).waitFor();
     await owner.getByRole("button", { name: "Mark sold in store" }).click();
     const dialog = owner.getByRole("dialog");
     await dialog.getByText("Mark CF-SPS-0142 as sold in store?").waitFor();

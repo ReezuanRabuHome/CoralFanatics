@@ -117,7 +117,14 @@ async function chooseCategory(page, name) {
 
 /** Opens a page and waits until it has loaded and settled, so a click isn't lost to a page still moving. */
 async function go(page, url) {
-  await page.goto(url);
+  // A list refreshes itself after an action (router.refresh); a goto that starts while that is landing is reported as
+  // "interrupted by another navigation". Our own goto is the one we want, so ask again once.
+  try {
+    await page.goto(url);
+  } catch (e) {
+    if (!/interrupted by another navigation/.test(String(e))) throw e;
+    await page.goto(url);
+  }
   await page.waitForLoadState("networkidle");
   // Web fonts changing the text's size would move buttons under a click.
   await page.evaluate(() => document.fonts.ready);
@@ -387,11 +394,16 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await lister.getByText("3 selected").waitFor();
     await lister.getByRole("button", { name: "Unpublish", exact: true }).click();
     await lister.getByText("3 products unpublished.").waitFor();
+    // The list refreshes itself after the action (router.refresh re-reads the current address). Wait until it has
+    // dropped the rows, or the next goto can collide with that refresh ("Navigation interrupted by another navigation").
+    await lister.getByRole("checkbox", { name: "Select Yellow Tang", exact: true }).waitFor({ state: "detached" });
     await go(lister, BASE + "/admin/products?status=DRAFT&view=table");
     await pick();
     await lister.getByRole("button", { name: "Publish", exact: true }).click();
     await lister.getByText("1 product published.").waitFor();
     await lister.getByText("2 skipped:").waitFor();
+    // Same as above: the published one leaves the Draft list once the refresh has landed.
+    await lister.getByRole("checkbox", { name: "Select Journey Pair of Clownfish", exact: true }).waitFor({ state: "detached" });
     await lister.getByText("Yellow Tang: No photo").waitFor();
     await lister.getByText("Royal Gramma: No photo").waitFor();
     await go(lister, BASE + "/admin/products?status=PUBLISHED&view=table");

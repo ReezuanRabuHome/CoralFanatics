@@ -13,10 +13,16 @@ export const absoluteUrl = (path: string) => `${siteUrl.replace(/\/+$/, "")}${pa
 
 /** The photo link previews show: the largest size up to 1600 px wide, as a full address. */
 export function openGraphImage(photo: PhotoRef | undefined): string | undefined {
+  const size = openGraphSize(photo);
+  return photo && size ? absoluteUrl(mediaUrl(photo.keyBase, size.width, "jpg")) : undefined;
+}
+
+/** The size of the copy `openGraphImage` points to: the chosen width, with the height scaled to match. */
+export function openGraphSize(photo: PhotoRef | undefined): { width: number; height: number } | undefined {
   if (!photo) return undefined;
   const widths = photoWidths(photo.width);
-  const best = [...widths].reverse().find((w) => w <= 1600) ?? widths[0]!;
-  return absoluteUrl(mediaUrl(photo.keyBase, best, "jpg"));
+  const width = [...widths].reverse().find((w) => w <= 1600) ?? widths[0]!;
+  return { width, height: Math.round((photo.height * width) / photo.width) };
 }
 
 const DEFAULT_TITLE = "Coral Fanatics · Corals, marine life and reef essentials in Singapore";
@@ -24,6 +30,7 @@ const DEFAULT_TITLE = "Coral Fanatics · Corals, marine life and reef essentials
 /** Title, description, canonical address and Open Graph for a shop page. */
 export function pageMetadata(o: { title?: string; description: string; path: string; photo?: PhotoRef }): Metadata {
   const image = openGraphImage(o.photo);
+  const size = openGraphSize(o.photo);
   return {
     ...(o.title ? { title: o.title } : {}),
     description: o.description,
@@ -35,7 +42,7 @@ export function pageMetadata(o: { title?: string; description: string; path: str
       siteName: "Coral Fanatics",
       locale: "en_SG",
       type: "website",
-      ...(image ? { images: [{ url: image, width: o.photo!.width, height: o.photo!.height, alt: o.photo!.alt }] } : {}),
+      ...(image ? { images: [{ url: image, width: size!.width, height: size!.height, alt: o.photo!.alt }] } : {}),
     },
   };
 }
@@ -54,6 +61,12 @@ export const jsonLdString = (data: unknown) => JSON.stringify(data).replace(/</g
 const availabilityOf = (status: SpecimenStatus) =>
   status === "AVAILABLE" ? "https://schema.org/InStock" : status === "RESERVED" ? "https://schema.org/OutOfStock" : "https://schema.org/SoldOut";
 
+/** "Name (Scientific name). Unique specimen CF-…." with the brackets left out when there is no scientific name. */
+export function coralDescription(c: Pick<SpecimenView, "species" | "scientificName" | "code">): string {
+  const latin = c.scientificName.trim();
+  return `${c.species}${latin ? ` (${latin})` : ""}. Unique specimen ${c.code}.`;
+}
+
 /** Product with one Offer for a unique coral. AVAILABLE is InStock, RESERVED is OutOfStock, SOLD is SoldOut. */
 export function coralJsonLd(c: SpecimenView, path: string) {
   const images = c.photos.map((p) => openGraphImage(p)).filter(Boolean);
@@ -62,7 +75,7 @@ export function coralJsonLd(c: SpecimenView, path: string) {
     "@type": "Product",
     name: c.species,
     sku: c.code,
-    description: `${c.species} (${c.scientificName}). Unique specimen ${c.code}.`,
+    description: coralDescription(c),
     ...(images.length ? { image: images } : {}),
     offers: {
       "@type": "Offer",

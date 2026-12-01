@@ -144,6 +144,7 @@ export function careFacts(profile: unknown): CareFacts {
     ["placement", "placement"],
     ["care", "difficulty"],
     ["growth", "growth"],
+    ["temperament", "temperament"],
   ] as const;
   for (const [fact, key] of fields) {
     const w = word(p[key]);
@@ -225,6 +226,8 @@ export function toProductView(row: ProductRow, section: Section, tree: CategoryT
     })),
     description: descriptionText(row.descriptionJson),
     highlights: row.highlights,
+    careFacts: careFacts(row.careProfile),
+    ...(typeof asObject(row.careProfile)?.reefSafe === "boolean" ? { reefSafe: asObject(row.careProfile)!.reefSafe as boolean } : {}),
     specs: specRows(row.specs),
     ...(photos[0] ? { photo: photos[0] } : {}),
     photos,

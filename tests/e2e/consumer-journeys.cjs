@@ -817,9 +817,62 @@ function expect(cond, msg) {
     await drawer.getByText("Walt Disney Acropora").waitFor();
     // Focus is inside the drawer, and Escape closes it.
     expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "focus stayed behind the drawer");
+    // Tab, and Shift+Tab, wrap inside the drawer and never reach the page behind it.
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 12; i++) {
+        await k.keyboard.press(key);
+        expect(await drawer.evaluate((el) => el.contains(document.activeElement)), `${key} left the drawer (press ${i + 1})`);
+      }
+    }
     await k.keyboard.press("Escape");
     await k.waitForTimeout(400);
     expect((await k.locator("[aria-hidden=true] [role=dialog][aria-label='Your bag']").count()) === 1, "Escape did not close the drawer");
+    await k.close();
+  });
+
+  await check("The bag gives focus back to Add to bag on Escape (a size, which stays enabled; a unique coral's button becomes 'In your bag')", async () => {
+    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    watch(k);
+    await k.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await k.waitForLoadState("networkidle");
+    const add = k.getByRole("button", { name: "Add to bag" }).first();
+    await add.focus();
+    await k.keyboard.press("Enter");
+    const drawer = k.getByRole("dialog", { name: "Your bag" });
+    await drawer.waitFor();
+    await k.keyboard.press("Escape");
+    await k.waitForTimeout(400);
+    expect(
+      await k.evaluate(() => document.activeElement?.tagName === "BUTTON" && /^(Add to bag|Added)/.test(document.activeElement.textContent.trim())), // "Added" shows for 1.6 s after a click
+      "focus did not return to Add to bag",
+    );
+    await k.close();
+  });
+
+  await check("The coral filter sheet keeps focus inside, closes on Escape and gives focus back to Filter", async () => {
+    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    watch(k);
+    await k.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    await k.waitForLoadState("networkidle");
+    const filter = k.getByRole("button", { name: /^Filter/ });
+    await filter.focus();
+    await k.keyboard.press("Enter");
+    const sheet = k.getByRole("dialog", { name: "Filter corals" });
+    await sheet.getByRole("heading", { name: "Filter" }).waitFor();
+    const inside = () => sheet.evaluate((el) => el.contains(document.activeElement));
+    expect(await inside(), "focus did not move into the filter sheet");
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 40; i++) {
+        await k.keyboard.press(key);
+        expect(await inside(), `${key} left the filter sheet (press ${i + 1})`);
+      }
+    }
+    await k.keyboard.press("Escape");
+    await k.waitForTimeout(500);
+    expect(
+      await k.evaluate(() => /^Filter/.test(document.activeElement?.textContent?.trim() ?? "") && document.activeElement.tagName === "BUTTON"),
+      "focus did not return to Filter",
+    );
     await k.close();
   });
 

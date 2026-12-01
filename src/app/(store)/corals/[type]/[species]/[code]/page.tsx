@@ -10,11 +10,11 @@ import { Shelf, SpecimenCard } from "@/components/store/cards";
 import { WordsIn } from "@/components/motion/Text";
 import { StatusFlip } from "@/components/motion/StatusFlip";
 import { fulfilment, policies } from "@/config/placeholders";
-import { coralSiblings, getCoral, moreCorals } from "@/modules/storefront/corals";
+import { coralSiblings, getCoral, getCoralType, moreCorals } from "@/modules/storefront/corals";
 import { resolveCoralPage } from "@/modules/storefront/coral-page";
 import { coralNavLabel, specimenHref } from "@/modules/storefront/map";
 import { JsonLd } from "@/components/store/JsonLd";
-import { breadcrumbJsonLd, coralJsonLd, pageMetadata } from "@/modules/storefront/seo";
+import { breadcrumbJsonLd, coralDescription, coralJsonLd, pageMetadata } from "@/modules/storefront/seo";
 import { DescriptionBlocks } from "@/components/store/DescriptionBlocks";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: { params: Promise<{ code: str
   return s
     ? pageMetadata({
         title: `${s.species} ${s.code}`,
-        description: `${s.species} (${s.scientificName}). Unique specimen ${s.code}.`,
+        description: coralDescription(s),
         path: specimenHref(s),
         photo: s.photo,
       })
@@ -74,6 +74,9 @@ export default async function SpecimenPage({ params }: { params: Params }) {
     .map((part) => `${part}. `)
     .join("");
   const canBuy = s.status === "AVAILABLE";
+  // A coral in a hidden coral type still opens by direct link, but the type's own page is a 404: its crumb is plain text.
+  const typeListed = (await getCoralType(s.type)) !== null;
+  const typeCrumb = coralNavLabel(s.typeLabel);
 
   return (
     <>
@@ -82,16 +85,20 @@ export default async function SpecimenPage({ params }: { params: Params }) {
           coralJsonLd(s, specimenHref(s)),
           breadcrumbJsonLd([
             { name: "Home", path: "/" },
-            { name: coralNavLabel(s.typeLabel), path: `/corals/${s.type}` },
+            ...(typeListed ? [{ name: typeCrumb, path: `/corals/${s.type}` }] : []),
             { name: s.species, path: specimenHref(s) },
           ]),
         ]}
       />
       <div className="container-wide pt-20 pb-16 lg:pt-24">
         <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
-          <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">
-            {coralNavLabel(s.typeLabel)}
-          </Link>
+          {typeListed ? (
+            <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">
+              {typeCrumb}
+            </Link>
+          ) : (
+            <span>{typeCrumb}</span>
+          )}
           <ChevronRight className="size-3.5" aria-hidden />
           <span>{s.subType}</span>
         </nav>
@@ -210,15 +217,17 @@ export default async function SpecimenPage({ params }: { params: Params }) {
           </Shelf>
         </div>
       )}
-      <div className="border-t border-line bg-surface">
-        <Shelf title={`More ${s.typeLabel}.`} tagline="You may also like.">
-          {more.map((x) => (
-            <li key={x.code}>
-              <SpecimenCard s={x} />
-            </li>
-          ))}
-        </Shelf>
-      </div>
+      {more.length > 0 && (
+        <div className="border-t border-line bg-surface">
+          <Shelf title={`More ${s.typeLabel}.`} tagline="You may also like.">
+            {more.map((x) => (
+              <li key={x.code}>
+                <SpecimenCard s={x} />
+              </li>
+            ))}
+          </Shelf>
+        </div>
+      )}
 
       {/* Mobile purchase bar */}
       {canBuy && (
