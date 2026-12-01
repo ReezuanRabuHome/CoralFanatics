@@ -84,6 +84,8 @@ export function categoryTree(rows: CategoryNode[]) {
 
   return {
     get: (id: string) => byId.get(id),
+    /** The categories directly under this one, in the admin's order. */
+    children: (id: string): CategoryNode[] => [...(children.get(id) ?? [])].sort(bySortOrder),
     subtree,
     /** Hidden itself, or under a hidden category: left out of menus and listings. */
     hidden: (id: string) => chain(id).some((c) => c.status === "HIDDEN"),
@@ -109,6 +111,12 @@ export function categoryTree(rows: CategoryNode[]) {
       return section === "fish" || section === "invertebrates" ? childOf(top("marine-life"), section) : top(section);
     },
   };
+}
+
+/** The categories directly under `root` that aren't hidden, in the admin's order; none when there is no root. */
+export function listedChildren(tree: CategoryTree, root: CategoryNode | undefined): CategoryNode[] {
+  if (!root) return [];
+  return tree.children(root.id).filter((c) => !tree.hidden(c.id));
 }
 
 // ── Values ──

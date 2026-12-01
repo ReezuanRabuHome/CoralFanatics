@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { CoralListing } from "@/components/store/CoralListing";
 import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
+import { JsonLd } from "@/components/store/JsonLd";
+import { breadcrumbJsonLd, pageMetadata } from "@/modules/storefront/seo";
 import { coralNavLabel } from "@/modules/storefront/map";
 import { getCoralType, listCoralTypes, listCorals } from "@/modules/storefront/corals";
 
@@ -11,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ type: string }> }): Promise<Metadata> {
   const t = await getCoralType((await params).type);
-  return t ? { title: t.title, description: t.blurb } : {};
+  return t ? pageMetadata({ title: t.title, description: t.blurb, path: `/corals/${t.slug}` }) : {};
 }
 
 export default async function CoralTypePage({
@@ -29,6 +31,14 @@ export default async function CoralTypePage({
 
   return (
     <div className="bg-surface">
+      <JsonLd
+        data={[
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: coralNavLabel(meta.label), path: `/corals/${meta.slug}` },
+          ]),
+        ]}
+      />
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-8 lg:mb-10">
           <h1 className="t-section">

@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: { default: "Admin", template: "%s · Admin · Coral Fanatics" } };
+export const metadata: Metadata = {
+  title: { default: "Admin", template: "%s · Admin · Coral Fanatics" },
+  // Never indexed, whatever SITE_INDEXABLE says.
+  robots: { index: false, follow: false },
+};
 
 /** Every admin page sits on the storefront's Deep sea surface (rev 4.3 tokens). */
 export default function AdminRootLayout({ children }: { children: React.ReactNode }) {

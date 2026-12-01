@@ -14,8 +14,8 @@ import { formatPriceShort } from "@/lib/money";
  * reduced motion.
  * With no coral on sale that has a photo, the same opening shows the shop's own line and a static photo.
  */
-export function LightsOnHero({ piece }: { piece: SpecimenView | null }) {
-  if (!piece) return <QuietHero />;
+export function LightsOnHero({ piece, shopHref }: { piece: SpecimenView | null; shopHref: string }) {
+  if (!piece) return <QuietHero shopHref={shopHref} />;
   const words = piece.species.split(" ");
   const all = /corals$/i.test(piece.typeLabel) ? `All ${piece.typeLabel}` : `All ${piece.typeLabel} corals`;
   return (
@@ -67,7 +67,7 @@ export function LightsOnHero({ piece }: { piece: SpecimenView | null }) {
 }
 
 /** The opening when no coral on sale has a photo yet: same layout and motion, no specimen. */
-function QuietHero() {
+function QuietHero({ shopHref }: { shopHref: string }) {
   return (
     <section data-surface="actinic" className="lights-on relative overflow-hidden pt-12">
       <div aria-hidden className="led" />
@@ -84,7 +84,7 @@ function QuietHero() {
           </h1>
           <p className="meta t-sub max-w-[34ch] text-fg-2">Every coral is photographed here and sold as that exact piece.</p>
           <div className="btns mt-2 flex flex-wrap items-center gap-3">
-            <Link href="/corals/sps" className="btn btn-primary btn-lg">
+            <Link href={shopHref} className="btn btn-primary btn-lg">
               Shop corals
             </Link>
           </div>

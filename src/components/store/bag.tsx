@@ -310,25 +310,55 @@ function BagDrawer() {
   const waiting = status === "loading" && count > lines.reduce((n, l) => n + l.qty, 0);
   const failed = status === "error";
 
+  const panel = useRef<HTMLElement>(null);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    // A modal: focus moves into the bag, Tab stays inside it, Escape closes it, and focus goes back to
+    // what opened it. The page behind doesn't scroll.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    panel.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        return;
+      }
+      if (e.key !== "Tab" || !panel.current) return;
+      const focusable = Array.from(
+        panel.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex='-1'])"),
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === panel.current || !panel.current.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !panel.current.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [open, setOpen]);
 
   return (
-    <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open}>
+    // Closed, the drawer is out of the tab order and hidden from screen readers (inert), so nothing focusable hides behind aria-hidden.
+    <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open} inert={!open}>
       <div className={`absolute inset-0 bg-black/55 transition-opacity duration-250 ${open ? "opacity-100" : "opacity-0"}`} onClick={() => setOpen(false)} />
       <aside
+        ref={panel}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Your bag"
-        className={`absolute top-0 right-0 flex h-full w-full max-w-[420px] flex-col bg-surface-2 shadow-2xl transition-transform duration-250 ease-[var(--ease-reef)] ${open ? "translate-x-0" : "translate-x-full"}`}
+        className={`absolute top-0 right-0 flex h-full w-full max-w-[420px] flex-col bg-surface-2 shadow-2xl outline-none transition-transform duration-250 ease-[var(--ease-reef)] ${open ? "translate-x-0" : "translate-x-full"}`}
       >
         <header className="flex h-16 items-center justify-between border-b border-line px-5">
           <h2 className="t-h3">Your bag</h2>

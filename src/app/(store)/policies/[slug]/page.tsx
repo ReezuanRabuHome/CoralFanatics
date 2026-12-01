@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/modules/storefront/seo";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { fulfilment, policies, store } from "@/config/placeholders";
@@ -52,7 +53,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const p = pages[(await params).slug];
-  return p ? { title: p.title.replace(/\.$/, "") } : {};
+  return p ? pageMetadata({ title: p.title.replace(/\.$/, ""), description: p.intro, path: `/policies/${(await params).slug}` }) : {};
 }
 
 export default async function PolicyPage({ params }: { params: Promise<{ slug: string }> }) {

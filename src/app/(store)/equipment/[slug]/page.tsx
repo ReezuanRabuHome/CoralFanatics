@@ -1,6 +1,10 @@
-import { ProductDetailPage } from "@/components/store/ProductPages";
+import { ProductDetailPage, productMetadata } from "@/components/store/ProductPages";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
+  return productMetadata("equipment", (await params).slug);
+}
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

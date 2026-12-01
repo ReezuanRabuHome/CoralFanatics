@@ -15,6 +15,9 @@ import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
 import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
 import { fulfilment, policies } from "@/config/placeholders";
+import { JsonLd } from "@/components/store/JsonLd";
+import { breadcrumbJsonLd, pageMetadata, productJsonLd } from "@/modules/storefront/seo";
+import type { Metadata } from "next";
 
 export const sectionMeta: Record<Section, { title: string; blurb: string; crumb: string }> = {
   fish: { title: "Marine fish", blurb: "Reef fish from beginner-friendly gobies to tangs.", crumb: "Marine Fish" },
@@ -30,11 +33,33 @@ const siblings: Record<Section, Section[]> = {
   additives: ["equipment", "additives"],
 };
 
+export function listingMetadata(section: Section): Metadata {
+  const meta = sectionMeta[section];
+  return pageMetadata({ title: meta.title, description: meta.blurb, path: sectionHref[section] });
+}
+
+/** The product page's title, description, canonical address and photo; nothing for a product shoppers can't see. */
+export async function productMetadata(section: Section, slug: string): Promise<Metadata> {
+  const p = await getProduct(section, slug);
+  if (!p) return {};
+  const about = p.description.replace(/\s+/g, " ").trim();
+  const description = (p.brand ? `${p.brand} ${p.name}. ` : `${p.name}. `) + (about ? about.slice(0, 150) : "Sold by Coral Fanatics, Singapore.");
+  return pageMetadata({ title: p.brand ? `${p.brand} ${p.name}` : p.name, description, path: productHref(p), photo: p.photo });
+}
+
 export async function ProductListingPage({ section }: { section: Section }) {
   const meta = sectionMeta[section];
   const all = await listProducts(section);
   return (
     <div className="bg-surface">
+      <JsonLd
+        data={[
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: meta.crumb, path: sectionHref[section] },
+          ]),
+        ]}
+      />
       <div className="container-wide pt-24 pb-24 lg:pt-28">
         <header className="mb-8 lg:mb-10">
           <h1 className="t-section">
@@ -103,6 +128,16 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
 
   return (
     <>
+      <JsonLd
+        data={[
+          productJsonLd(p, productHref(p)),
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: meta.crumb, path: sectionHref[section] },
+            { name: p.name, path: productHref(p) },
+          ]),
+        ]}
+      />
       <div className="container-wide pt-20 pb-16 lg:pt-24">
         <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
           <Link href={sectionHref[section]} className="hover:text-fg hover:underline">

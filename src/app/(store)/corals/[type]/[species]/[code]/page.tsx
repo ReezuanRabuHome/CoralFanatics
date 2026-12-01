@@ -12,7 +12,9 @@ import { StatusFlip } from "@/components/motion/StatusFlip";
 import { fulfilment, policies } from "@/config/placeholders";
 import { coralSiblings, getCoral, moreCorals } from "@/modules/storefront/corals";
 import { resolveCoralPage } from "@/modules/storefront/coral-page";
-import { coralNavLabel } from "@/modules/storefront/map";
+import { coralNavLabel, specimenHref } from "@/modules/storefront/map";
+import { JsonLd } from "@/components/store/JsonLd";
+import { breadcrumbJsonLd, coralJsonLd, pageMetadata } from "@/modules/storefront/seo";
 import { DescriptionBlocks } from "@/components/store/DescriptionBlocks";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
@@ -22,7 +24,14 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
   const s = await getCoral((await params).code);
-  return s ? { title: `${s.species} ${s.code}`, description: `${s.species} (${s.scientificName}). Unique specimen ${s.code}.` } : {};
+  return s
+    ? pageMetadata({
+        title: `${s.species} ${s.code}`,
+        description: `${s.species} (${s.scientificName}). Unique specimen ${s.code}.`,
+        path: specimenHref(s),
+        photo: s.photo,
+      })
+    : {};
 }
 
 const statusCopy = {
@@ -68,6 +77,16 @@ export default async function SpecimenPage({ params }: { params: Params }) {
 
   return (
     <>
+      <JsonLd
+        data={[
+          coralJsonLd(s, specimenHref(s)),
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: coralNavLabel(s.typeLabel), path: `/corals/${s.type}` },
+            { name: s.species, path: specimenHref(s) },
+          ]),
+        ]}
+      />
       <div className="container-wide pt-20 pb-16 lg:pt-24">
         <nav aria-label="Breadcrumb" className="t-small mb-6 flex items-center gap-1 text-fg-2">
           <Link href={`/corals/${s.type}`} className="hover:text-fg hover:underline">

@@ -23,6 +23,21 @@ export const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+/**
+ * SITE_INDEXABLE decides whether search engines may index the shop (default: no). The same words are read by
+ * src/env.ts, which also refuses anything else; this file can't import it (next.config.ts loads it as plain
+ * JavaScript), so a unit test checks that both agree.
+ */
+export const isIndexable = (raw) =>
+  ["true", "1", "yes", "on"].includes(
+    String(raw ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+
+/** The admin and the checkout stay out of search engines even when the shop itself is indexable. */
+export const privateRobotsHeader = { key: "X-Robots-Tag", value: "noindex, nofollow" };
+
 export const securityHeaders = [
   { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "Strict-Transport-Security", value: "max-age=15552000" },
@@ -31,6 +46,6 @@ export const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-  // Phase 1 prototype: keep every page out of search engines (remove at launch).
-  { key: "X-Robots-Tag", value: "noindex, nofollow" },
+  // Until launch, keep every page out of search engines (SITE_INDEXABLE=true turns this off).
+  ...(isIndexable(process.env.SITE_INDEXABLE) ? [] : [privateRobotsHeader]),
 ];

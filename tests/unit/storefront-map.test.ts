@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { specimens } from "@/data/sample";
 import { coralCopyFor } from "@/config/coral-copy";
 import { photoWidths } from "@/modules/media/widths";
-import { careFacts, categoryTree, daysListed, toSpecimenView, type CategoryNode, type SpecimenRow } from "@/modules/storefront/map";
+import { careFacts, categoryTree, daysListed, listedChildren, toSpecimenView, type CategoryNode, type SpecimenRow } from "@/modules/storefront/map";
 
 const at = (iso: string) => new Date(iso);
 
@@ -114,5 +114,23 @@ describe("storefront mapping", () => {
     expect(photoWidths(1000)).toEqual([400, 600, 1000]);
     // Narrower than every size (a tall, thin photo): the smallest, which the photo route serves from the full-size copy.
     expect(photoWidths(350)).toEqual([400]);
+  });
+});
+
+describe("listedChildren", () => {
+  test("gives no links when the shop has no top-level equipment category", () => {
+    expect(tree.sectionRoot("equipment")).toBeUndefined();
+    expect(listedChildren(tree, tree.sectionRoot("equipment"))).toEqual([]);
+  });
+
+  test("lists the visible categories under the root in the admin's order", () => {
+    const hidden = { ...cat("h", "e", "Old stock", "old-stock"), status: "HIDDEN" as const };
+    const t = categoryTree([
+      cat("e", null, "Equipment", "equipment"),
+      { ...cat("b", "e", "Lighting", "lighting"), sortOrder: 2 },
+      { ...cat("a", "e", "Filtration", "filtration"), sortOrder: 1 },
+      hidden,
+    ]);
+    expect(listedChildren(t, t.sectionRoot("equipment")).map((c) => c.name)).toEqual(["Filtration", "Lighting"]);
   });
 });

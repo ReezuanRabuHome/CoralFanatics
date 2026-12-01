@@ -7,11 +7,17 @@ import { MediaPhoto } from "@/components/MediaPhoto";
 import { listCoralTypes, newCorals } from "@/modules/storefront/corals";
 import { featuredProduct, listProducts } from "@/modules/storefront/products";
 import { loadCategoryTree } from "@/modules/storefront/visibility";
-import { fromPrice, productHref } from "@/modules/storefront/map";
+import { fromPrice, listedChildren, productHref } from "@/modules/storefront/map";
 import { formatPriceShort } from "@/lib/money";
 import { store } from "@/config/placeholders";
+import { pageMetadata } from "@/modules/storefront/seo";
 
 export const dynamic = "force-dynamic";
+
+export const metadata = pageMetadata({
+  description: "Discover exceptional corals, marine life and everything you need to build your own reef.",
+  path: "/",
+});
 
 /** The photo and line for each coral page's stop in the depth dive: decorative, so they stay static files. */
 const depthCopy: Record<string, { line: string; photo: string }> = {
@@ -65,19 +71,14 @@ export default async function HomePage() {
   // The equipment links follow the shop's own categories, in the admin's order, plus Additives.
   const equipmentRoot = tree.sectionRoot("equipment");
   const equipmentLinks: [string, string][] = [
-    ...tree
-      .subtree(equipmentRoot?.id ?? "")
-      .map((id) => tree.get(id)!)
-      .filter((c) => c.parentId === equipmentRoot?.id && !tree.hidden(c.id))
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
-      .map((c): [string, string] => [c.name, `/equipment?sub=${encodeURIComponent(c.name).replace(/%20/g, "+")}`]),
+    ...listedChildren(tree, equipmentRoot).map((c): [string, string] => [c.name, `/equipment?sub=${encodeURIComponent(c.name).replace(/%20/g, "+")}`]),
     ["Additives", "/additives"],
   ];
   const skimmer = featured;
 
   return (
     <>
-      <LightsOnHero piece={heroPiece} />
+      <LightsOnHero piece={heroPiece} shopHref={coralTypes[0] ? `/corals/${coralTypes[0].slug}` : "/new-arrivals"} />
 
       {rail.length > 0 && <CurrentRail items={rail} />}
 

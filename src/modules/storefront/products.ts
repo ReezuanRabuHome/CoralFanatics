@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { MAX_PHOTOS } from "@/modules/media/attach";
@@ -46,13 +47,13 @@ export async function newLivestock(take: number): Promise<ProductView[]> {
 }
 
 /** One product page, with all its photos; null unless shoppers can see it in this section. A hidden category's products still open. */
-export async function getProduct(section: Section, slug: string): Promise<ProductView | null> {
+export const getProduct = cache(async (section: Section, slug: string): Promise<ProductView | null> => {
   if (!/^[a-z0-9-]{1,120}$/.test(slug)) return null;
   const row = await prisma.product.findFirst({ where: { AND: [visibleProductWhere, { slug }] }, include: productInclude(MAX_PHOTOS) });
   if (!row) return null;
   const tree = await loadCategoryTree();
   return tree.section(row.categoryId) === section ? toProductView(row, section, tree) : null;
-}
+});
 
 /**
  * The home page's featured product: the newest published product marked featured that has a photo,

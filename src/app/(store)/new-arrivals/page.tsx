@@ -2,9 +2,14 @@ import type { Metadata } from "next";
 import { SpecimenCard, ProductCard } from "@/components/store/cards";
 import { newCorals } from "@/modules/storefront/corals";
 import { newLivestock } from "@/modules/storefront/products";
+import { pageMetadata } from "@/modules/storefront/seo";
 import { WordsIn } from "@/components/motion/Text";
 
-export const metadata: Metadata = { title: "New arrivals" };
+export const metadata: Metadata = pageMetadata({
+  title: "New arrivals",
+  description: "The newest corals and marine life in the shop. Every coral is the exact piece you'll receive.",
+  path: "/new-arrivals",
+});
 
 export const dynamic = "force-dynamic";
 

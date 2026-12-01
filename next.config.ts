@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { securityHeaders } from "./security-headers.mjs";
+import { isIndexable, privateRobotsHeader, securityHeaders } from "./security-headers.mjs";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -11,7 +11,13 @@ const nextConfig: NextConfig = {
   // Security headers on production builds (dev tooling needs eval, so not in `next dev`).
   ...(process.env.NODE_ENV === "production" && {
     async headers() {
-      return [{ source: "/:path*", headers: securityHeaders }];
+      return [
+        { source: "/:path*", headers: securityHeaders },
+        // When the shop is indexable the global header is gone, but these never are indexed.
+        ...(isIndexable(process.env.SITE_INDEXABLE)
+          ? ["/admin/:path*", "/api/:path*", "/checkout/:path*", "/order-lookup/:path*"].map((source) => ({ source, headers: [privateRobotsHeader] }))
+          : []),
+      ];
     },
   }),
 };

@@ -18,6 +18,10 @@ export function SearchBox({ initial }: { initial: string }) {
   const input = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [q, setQ] = useState(initial);
+  // What this box has put in the address and the page hasn't answered yet, oldest first. An answer that is
+  // one of these is the box's own doing; any other change of the address came from outside (a link in the
+  // header, the back button) and replaces what is typed.
+  const pushed = useRef<string[]>([]);
   const ready = useSyncExternalStore(
     noop,
     () => true,
@@ -29,10 +33,25 @@ export function SearchBox({ initial }: { initial: string }) {
     return () => clearTimeout(timer.current);
   }, []);
 
+  useEffect(() => {
+    const own = pushed.current.indexOf(initial);
+    if (own >= 0) {
+      pushed.current = pushed.current.slice(own + 1);
+      return;
+    }
+    pushed.current = [];
+    clearTimeout(timer.current);
+    setQ(initial);
+  }, [initial]);
+
   const go = (value: string, delay: number) => {
     clearTimeout(timer.current);
-    const url = value.trim() ? `/search?q=${encodeURIComponent(value)}` : "/search";
-    timer.current = setTimeout(() => router.replace(url, { scroll: false }), delay);
+    const next = value.trim() ? value : "";
+    const url = next ? `/search?q=${encodeURIComponent(next)}` : "/search";
+    timer.current = setTimeout(() => {
+      pushed.current.push(next);
+      router.replace(url, { scroll: false });
+    }, delay);
   };
   const change = (value: string) => {
     setQ(value);

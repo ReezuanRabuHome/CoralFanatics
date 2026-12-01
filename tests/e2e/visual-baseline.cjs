@@ -6,6 +6,12 @@
  *   MODE=baseline BASE_URL=http://localhost:3000 node tests/e2e/visual-baseline.cjs
  *   MODE=compare  BASE_URL=http://localhost:3000 node tests/e2e/visual-baseline.cjs
  *
+ * The first 18 shots were taken from the app as it was before the switch (the sample-data storefront). The
+ * new-arrivals shots were added with Phase 4 Task 5 and come from the approved Phase 1 design itself
+ * (tag Phase1-Approved, commit 6220c0c): a temporary worktree of that commit, built and served on another
+ * port (BASE_URL=http://localhost:3001 PAGES=new-arrivals MODE=baseline). The two share the sample data, so
+ * the page is the same one the other shots were taken from.
+ *
  * Needs a production build (`npm run build && npm start`) on a freshly prepared TEST database
  * (`DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup`).
  *
@@ -20,10 +26,12 @@
  *   price, a missing "New" dot, a dropped "Only 2 left" line or a slight colour drift all count.
  * - Inside each photo (the box of every shop photo, `img.img-fade`, measured on the new page), a photo
  *   has changed when its average colour moved by more than PHOTO_MAX_MEAN (2 levels) on any channel,
- *   or when more than PHOTO_MAX_SHARE (3%) of its pixels moved by more than PHOTO_TOLERANCE (48). A
+ *   or when more than PHOTO_MAX_SHARE (4%) of its pixels moved by more than PHOTO_TOLERANCE (48). A
  *   missing, swapped, recoloured, dimmed or re-cropped photo counts. Measured on the shop's own photos
  *   (next/image against the /media sizes, same browser): the new encoder moves the average by under
- *   0.5 levels and moves at most 1.3% of pixels by more than 48.
+ *   0.5 levels and moves at most 1.3% of pixels by more than 48. Re-measured on the /media slots (Phase 4 Task 5),
+ *   photos that did not change moved the average by at most 0.83 levels and 3.6% of pixels, so the share limit is 4%;
+ *   a swapped or placeholder photo moves the average by 3 to 170 levels and 55 to 97% of pixels.
  *   Text drawn over a photo (e.g. "Actual specimen") stays under the strict rule.
  * A page whose size changed is compared over the shared area; the rest counts as changed.
  *
@@ -62,7 +70,7 @@ const num = (name, fallback) => Number(process.env[name] || fallback);
 const STRICT_TOLERANCE = num("STRICT_TOLERANCE", 8);
 const STRICT_MAX_PIXELS = num("STRICT_MAX_PIXELS", 20);
 const PHOTO_TOLERANCE = num("PHOTO_TOLERANCE", 48);
-const PHOTO_MAX_SHARE = num("PHOTO_MAX_SHARE", 0.03);
+const PHOTO_MAX_SHARE = num("PHOTO_MAX_SHARE", 0.04);
 const PHOTO_MAX_MEAN = num("PHOTO_MAX_MEAN", 2);
 const MAX_HEIGHT = 9000;
 const ATTEMPTS = num("ATTEMPTS", 4);
@@ -84,6 +92,7 @@ const pages = [
   ["equipment-listing", "/equipment"],
   ["skimmer-page", "/equipment/nyos-quantum-protein-skimmer"],
   ["search", "/search?q=acro"],
+  ["new-arrivals", "/new-arrivals"],
   ["bag", CORAL, { bag: true }],
 ];
 

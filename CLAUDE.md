@@ -4,9 +4,9 @@ Premium custom e-commerce site for **Coral Fanatics**, a marine reef aquarium sh
 The developer works with Claude Code; the shop owner is the client. **Read `docs/HANDOVER.md` first** for current status, open items and next steps.
 
 ## Current stage
-**Phase 3 Parts 1 and 2 built, awaiting the owner's sign-off.** Part 1: corals (categories with coral ID codes, species, the livestock board, the new-coral flow, photos, statuses with Owner-only undo). Part 2: counted products (products list with bulk actions, product editor with sizes, brands, stock with adjust/count/receive/history, low-stock line on Overview, unique fish and inverts with FSH/INV codes). Phase 4 (storefront reads the database) is planned in `docs/superpowers/plans/2026-12-01-phase4-storefront.md`. Design: `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
+**Phase 4 built, awaiting the owner's sign-off: the storefront reads the database.** Corals, products, bag, home, new arrivals and search are live from PostgreSQL (`src/modules/storefront/`); the shop no longer reads `src/data/sample.ts` (the seed and the prototype admin order screens still do). Phase 3 is built and awaiting sign-off too: corals (categories with coral ID codes, species, the livestock board, new-coral flow, photos, statuses with Owner-only undo) and counted products (products list, editor with sizes, brands, stock with adjust/count/receive/history, unique fish and inverts). Indexing is off until launch: `SITE_INDEXABLE` (default `false`) drives `robots.txt`, `X-Robots-Tag` and the pages' robots metadata. Phase 4 design: `docs/superpowers/specs/2026-12-01-phase4-storefront-design.md`; plan: `docs/superpowers/plans/2026-12-01-phase4-storefront.md`. Phase 3 design: `docs/superpowers/specs/2026-11-30-phase3-catalogue-design.md`. The owner signed off the Phase 1 design on 30 Nov 2026 (commit `6220c0c`, tag `Phase1-Approved`).
 Design: `docs/superpowers/specs/2026-11-30-phase2-foundations-design.md`; plan: `docs/superpowers/plans/2026-11-30-phase2-foundations.md`.
-The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. The storefront keeps sample data until Phase 4.
+The Cloudflare preview branch `claude/coral-fanatics-planning-6vlqq6` is **frozen** at the approved design until Phase 7: never push to it. 
 
 ## Commands
 ```bash
@@ -15,7 +15,7 @@ npm run db:migrate       # apply/create migrations (dev DB); db:deploy applies o
 npm run dev              # local dev, http://localhost:3000
 npm run build && npm start
 npm run typecheck
-BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 41 shopper checks, needs Playwright
+BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 55 shopper checks incl. axe, JSON-LD, sitemap, live status; needs Playwright and e2e:setup first (it marks a coral sold as Staff)
 npm test                 # unit tests (Vitest): permission matrix, guards, env, motion helpers
 npm run test:integration # real PostgreSQL (DATABASE_URL_TEST, name must end in _test): constraints, seed, auth, limiter, users
 npm run lint && npm run format:check
@@ -25,6 +25,7 @@ DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup   # test DB + test users for t
 BASE_URL=http://localhost:3000 node tests/e2e/admin-journeys.cjs   # admin checks (server started with DATABASE_URL=$DATABASE_URL_TEST)
 BASE_URL=http://localhost:3000 node tests/e2e/livestock-journeys.cjs   # coral checks on iPad + phone (BROWSER=webkit for Safari's engine)
 BASE_URL=http://localhost:3000 node tests/e2e/products-journeys.cjs   # product editor, brands, products list, stock, receive, history on iPad + phone (BROWSER=webkit for Safari's engine)
+MODE=compare BASE_URL=http://localhost:3000 node tests/e2e/visual-baseline.cjs   # look check: shop pages against docs/design/phase4-baseline/ (MODE=baseline retakes it); local only, fonts differ in CI
 BASE_URL=http://localhost:3000 OUT=docs/design/phase3 node tests/e2e/phase3-screenshots.cjs   # Phase 3 Part 1 screens (desktop, iPad, phone) + iPad recording
 BASE_URL=http://localhost:3000 OUT=docs/design/phase3-part2 node tests/e2e/phase3-part2-screenshots.cjs   # Part 2 screens + iPad recording (receive a delivery, count a size); re-run e2e:setup first
 BASE_URL=http://localhost:3000 OUT=docs/design/admin-rev4 node tests/e2e/admin-screenshots.cjs   # admin screens, desktop + phone
@@ -44,7 +45,7 @@ Prisma refuses `migrate reset` from an AI agent without the user's explicit cons
 - Admin tables with Excel-style filters: address parsing `src/modules/shared/table-query.ts` (ranges `from~to`, lists `a,b`, Singapore days), components `src/components/admin/table/`, Excel writer `src/lib/xlsx.ts` (exceljs, server only; text is never written as a formula)
 - `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions, photo storage)
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (address, hours, fees, policies, siteUrl)
-- `src/data/sample.ts`: SAMPLE products/specimens/orders the storefront still reads (moves to the database in Phase 4; the seed mirrors it)
+- `src/data/sample.ts`: SAMPLE products/specimens/orders the seed mirrors and the prototype admin order screens read (the shop reads the database since Phase 4)
 - `src/lib/motion.ts`, `src/lib/{decode,depth,hold}.ts` + `src/components/motion/`, `src/components/home/`, `src/components/story/`: the eight rev 4 motions
 - `src/app/globals.css`: design tokens. Storefront uses rev 4 "Actinic" semantic tokens (`surface`, `fg`, `accent`…) inside `.surface-actinic` / `.surface-reading`; the admin uses the same tokens (rev 2 literal tokens remain only for legacy classes)
 - Design rev 4 spec: `docs/superpowers/specs/2026-11-30-actinic-restyle-design.md`; rev 3 reference screenshots in `docs/design/rev3-reference/`

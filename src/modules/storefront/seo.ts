@@ -1,0 +1,120 @@
+/**
+ * What search engines and link previews are told about the shop (Phase 4 spec, decision 15): canonical
+ * addresses, Open Graph, JSON-LD and robots. Pure functions with no database access, so they are
+ * unit-tested directly. Addresses are built from `siteUrl` (src/config/placeholders.ts).
+ */
+import type { Metadata, MetadataRoute } from "next";
+import { siteUrl } from "@/config/placeholders";
+import { mediaUrl, photoWidths } from "@/modules/media/widths";
+import type { PhotoRef, ProductView, SpecimenStatus, SpecimenView } from "./types";
+
+/** The full address of a path on the shop. */
+export const absoluteUrl = (path: string) => `${siteUrl.replace(/\/+$/, "")}${path}`;
+
+/** The photo link previews show: the largest size up to 1600 px wide, as a full address. */
+export function openGraphImage(photo: PhotoRef | undefined): string | undefined {
+  if (!photo) return undefined;
+  const widths = photoWidths(photo.width);
+  const best = [...widths].reverse().find((w) => w <= 1600) ?? widths[0]!;
+  return absoluteUrl(mediaUrl(photo.keyBase, best, "jpg"));
+}
+
+const DEFAULT_TITLE = "Coral Fanatics · Corals, marine life and reef essentials in Singapore";
+
+/** Title, description, canonical address and Open Graph for a shop page. */
+export function pageMetadata(o: { title?: string; description: string; path: string; photo?: PhotoRef }): Metadata {
+  const image = openGraphImage(o.photo);
+  return {
+    ...(o.title ? { title: o.title } : {}),
+    description: o.description,
+    alternates: { canonical: absoluteUrl(o.path) },
+    openGraph: {
+      title: o.title ?? DEFAULT_TITLE,
+      description: o.description,
+      url: absoluteUrl(o.path),
+      siteName: "Coral Fanatics",
+      locale: "en_SG",
+      type: "website",
+      ...(image ? { images: [{ url: image, width: o.photo!.width, height: o.photo!.height, alt: o.photo!.alt }] } : {}),
+    },
+  };
+}
+
+// ── JSON-LD ──
+
+/** Money in a structured-data price: integer cents as a decimal string, "85.00". */
+export const decimalPrice = (cents: number) => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+
+/**
+ * JSON for a <script type="application/ld+json">. `<` is written as <, so a name containing
+ * "</script>" can't end the script early. The result is still the same JSON.
+ */
+export const jsonLdString = (data: unknown) => JSON.stringify(data).replace(/</g, "\\u003c");
+
+const availabilityOf = (status: SpecimenStatus) =>
+  status === "AVAILABLE" ? "https://schema.org/InStock" : status === "RESERVED" ? "https://schema.org/OutOfStock" : "https://schema.org/SoldOut";
+
+/** Product with one Offer for a unique coral. AVAILABLE is InStock, RESERVED is OutOfStock, SOLD is SoldOut. */
+export function coralJsonLd(c: SpecimenView, path: string) {
+  const images = c.photos.map((p) => openGraphImage(p)).filter(Boolean);
+  return {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: c.species,
+    sku: c.code,
+    description: `${c.species} (${c.scientificName}). Unique specimen ${c.code}.`,
+    ...(images.length ? { image: images } : {}),
+    offers: {
+      "@type": "Offer",
+      url: absoluteUrl(path),
+      priceCurrency: "SGD",
+      price: decimalPrice(c.priceCents),
+      availability: availabilityOf(c.status),
+      itemCondition: "https://schema.org/NewCondition",
+    },
+  };
+}
+
+/** Product with an Offer for each size: InStock when the size has stock, otherwise OutOfStock. */
+export function productJsonLd(p: ProductView, path: string) {
+  const images = p.photos.map((x) => openGraphImage(x)).filter(Boolean);
+  return {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: p.name,
+    ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
+    ...(p.description ? { description: p.description.slice(0, 300) } : {}),
+    ...(images.length ? { image: images } : {}),
+    offers: p.variants.map((v) => ({
+      "@type": "Offer",
+      name: v.name,
+      url: absoluteUrl(path),
+      priceCurrency: "SGD",
+      price: decimalPrice(v.priceCents),
+      availability: v.stock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+      itemCondition: "https://schema.org/NewCondition",
+    })),
+  };
+}
+
+/** Breadcrumb trail, first to last; each item is a name and a path on the shop. */
+export function breadcrumbJsonLd(items: { name: string; path: string }[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: items.map((it, i) => ({ "@type": "ListItem", position: i + 1, name: it.name, item: absoluteUrl(it.path) })),
+  };
+}
+
+// ── Robots ──
+
+/** robots.txt: everything is off limits until launch (SITE_INDEXABLE=true), and the sitemap is named once it is on. */
+export function robotsFor(indexable: boolean): MetadataRoute.Robots {
+  return indexable
+    ? { rules: [{ userAgent: "*", allow: "/", disallow: ["/admin", "/api", "/checkout", "/order-lookup"] }], sitemap: absoluteUrl("/sitemap.xml") }
+    : { rules: [{ userAgent: "*", disallow: "/" }] };
+}
+
+/** The layout's robots metadata. */
+export const robotsMetadata = (indexable: boolean): NonNullable<Metadata["robots"]> =>
+  indexable ? { index: true, follow: true } : { index: false, follow: false };

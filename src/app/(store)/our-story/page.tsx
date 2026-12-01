@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/modules/storefront/seo";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Photo } from "@/components/Photo";
 import { DiveTorch } from "@/components/story/DiveTorch";
 import { store } from "@/config/placeholders";
 
-export const metadata: Metadata = { title: "Our story" };
+export const metadata: Metadata = pageMetadata({
+  title: "Our story",
+  description: "A reef shop in Singapore for hobbyists who care about every piece in their tank.",
+  path: "/our-story",
+});
 
 export default function OurStoryPage() {
   return (

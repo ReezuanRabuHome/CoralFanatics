@@ -3,11 +3,21 @@
  * species, scientific name, ID (typing "0146" finds CF-SPS-0146), type or colour, or a product's name,
  * scientific name, brand or category. The box (SearchBox) keeps the address up to date as you type.
  */
+import type { Metadata } from "next";
+import { absoluteUrl } from "@/modules/storefront/seo";
 import { ProductCard, SpecimenCard } from "@/components/store/cards";
 import { search } from "@/modules/storefront/search";
 import { SearchBox } from "./SearchBox";
 
 export const dynamic = "force-dynamic";
+
+/** Result pages change with every word typed, so they stay out of search engines even once the shop is indexable. */
+export const metadata: Metadata = {
+  title: "Search",
+  description: "Search corals, marine life and equipment, or a specimen ID.",
+  alternates: { canonical: absoluteUrl("/search") },
+  robots: { index: false, follow: true },
+};
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const raw = (await searchParams).q;

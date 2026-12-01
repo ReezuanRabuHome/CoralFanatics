@@ -6,7 +6,9 @@
  * Requires Playwright with Chromium available (`require("playwright")`).
  * Exits non-zero if any check fails.
  */
+const { readFileSync } = require("node:fs");
 const { chromium, devices } = require("playwright");
+const { AxeBuilder } = require("@axe-core/playwright");
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 
 const results = [];
@@ -173,6 +175,27 @@ function expect(cond, msg) {
     await d.getByRole("button", { name: "Clear search" }).click();
     await d.getByText("Popular searches").waitFor();
     await d.waitForURL((u) => u.pathname === "/search" && u.search === "", { timeout: 8000 });
+  });
+
+  await check("The search box follows the address when it changes from outside the box", async () => {
+    await d.goto(BASE + "/search?q=lime", { waitUntil: "load" });
+    await d.locator("[data-hydrates][data-ready]").waitFor();
+    const box = d.getByPlaceholder(/Search corals/);
+    expect((await box.inputValue()) === "lime", `box says "${await box.inputValue()}"`);
+    await d.getByText("Lime Acropora").first().waitFor();
+    // The header's search link goes to /search with no words: the box must empty, not keep "lime".
+    await d.getByRole("banner").getByRole("link", { name: "Search" }).click();
+    await d.waitForURL((u) => u.pathname === "/search" && u.search === "", { timeout: 8000 });
+    await d.waitForFunction(() => document.querySelector("input")?.value === "", null, { timeout: 5000 });
+    await d.getByText("Popular searches").waitFor();
+    // Typing still works after that, and the answer to what was typed doesn't wipe the box.
+    await box.pressSequentially("hammer", { delay: 80 });
+    await d.waitForURL((u) => u.searchParams.get("q") === "hammer", { timeout: 8000 });
+    await d.getByText("Hammer Coral").first().waitFor({ timeout: 8000 });
+    expect((await box.inputValue()) === "hammer", `box says "${await box.inputValue()}"`);
+    // The back button is also a change from outside: it returns to the earlier address, with its words.
+    await d.goBack();
+    await d.waitForFunction(() => document.querySelector("input")?.value === "lime", null, { timeout: 5000 });
   });
 
   await check("Just landed rail drifts, and pauses on hover (desktop)", async () => {
@@ -681,6 +704,167 @@ function expect(cond, msg) {
     await o.getByRole("button", { name: /^Pay/ }).waitFor();
     expect((await o.evaluate(() => window.__sawEmpty)) === false, "the empty-bag page showed while the bag was loading");
     await c.close();
+  });
+
+  /* ───────── Search engines, accessibility and live status (Phase 4 Task 5) ───────── */
+  await check("JSON-LD is present and valid JSON", async () => {
+    const read = async (path) => {
+      await d.goto(BASE + path, { waitUntil: "load" });
+      const texts = await d.locator('script[type="application/ld+json"]').evaluateAll((els) => els.map((e) => e.textContent));
+      return texts.map((t) => JSON.parse(t));
+    };
+    const coral = await read("/corals/sps/lime-acropora/cf-sps-0146");
+    const product = coral.find((x) => x["@type"] === "Product");
+    expect(
+      product && product.offers.priceCurrency === "SGD" && product.offers.price === "150.00",
+      `coral Product/Offer: ${JSON.stringify(product && product.offers)}`,
+    );
+    expect(/^https:\/\/schema\.org\/(InStock|OutOfStock|SoldOut)$/.test(product.offers.availability), `availability ${product.offers.availability}`);
+    expect(
+      coral.some((x) => x["@type"] === "BreadcrumbList" && x.itemListElement.length === 3),
+      "coral breadcrumb list missing",
+    );
+    const fish = await read("/marine-life/fish/regal-blue-tang");
+    const tang = fish.find((x) => x["@type"] === "Product");
+    expect(
+      tang && tang.offers.length > 0 && tang.offers.every((o) => o.priceCurrency === "SGD" && /^\d+\.\d{2}$/.test(o.price)),
+      "product offers missing or not decimal SGD",
+    );
+    expect(
+      fish.some((x) => x["@type"] === "BreadcrumbList"),
+      "product breadcrumb list missing",
+    );
+    for (const path of ["/corals/sps", "/equipment"]) {
+      expect(
+        (await read(path)).some((x) => x["@type"] === "BreadcrumbList"),
+        `${path}: breadcrumb list missing`,
+      );
+    }
+    // The page also carries a canonical address and an Open Graph image from the photo.
+    await d.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+    expect(
+      (await d.locator('link[rel="canonical"]').getAttribute("href")) === "https://coralfanatics.com.sg/corals/sps/lime-acropora/cf-sps-0146",
+      "canonical missing or wrong",
+    );
+    expect(
+      /^https:\/\/coralfanatics\.com\.sg\/media\/.+\.jpg$/.test(await d.locator('meta[property="og:image"]').getAttribute("content")),
+      "og:image is not the photo",
+    );
+  });
+
+  await check("robots.txt and the sitemap follow the indexing setting", async () => {
+    const robots = await d.request.get(BASE + "/robots.txt");
+    expect(/Disallow: \/\s*$/m.test(await robots.text()), "robots.txt does not disallow everything");
+    const home = await d.goto(BASE + "/", { waitUntil: "load" });
+    expect(/noindex/.test(home.headers()["x-robots-tag"] || ""), "X-Robots-Tag missing");
+    expect(/noindex/.test(await d.locator('meta[name="robots"]').getAttribute("content")), "robots meta is not noindex");
+    expect(/Prototype · test data/.test(await d.locator("[data-prototype-marker]").innerText()), "marker text");
+    const map = await (await d.request.get(BASE + "/sitemap.xml")).text();
+    expect(map.includes("/corals/sps/walt-disney-acropora/cf-sps-0141") && map.includes("/equipment/reef-salt-mix"), "sitemap misses what is on sale");
+    expect(!map.includes("cf-sps-0131"), "sitemap lists a sold coral");
+  });
+
+  await check("Axe finds no serious or critical issues", async () => {
+    // Reduced motion, so nothing is caught half-way through a fade.
+    const a = await (await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })).newPage();
+    watch(a);
+    const problems = [];
+    for (const path of [
+      "/",
+      "/corals/sps",
+      "/corals/sps/lime-acropora/cf-sps-0146",
+      "/marine-life/fish/regal-blue-tang",
+      "/equipment/reef-salt-mix",
+      "/equipment",
+      "/new-arrivals",
+      "/search?q=acro",
+    ]) {
+      await a.goto(BASE + path, { waitUntil: "networkidle" });
+      await a.waitForTimeout(500);
+      const { violations } = await new AxeBuilder({ page: a }).analyze();
+      for (const v of violations.filter((x) => x.impact === "serious" || x.impact === "critical")) {
+        // The one accepted exception: the quiet "Photo placeholder" label shown where a coral has no photo yet
+        // (color-contrast, white at 35% on near-black). Raising it would change the approved look, so it is
+        // listed in docs/design-issues-for-review.md (Storefront, item 15). Every other rule still applies to it.
+        const nodes = v.nodes.filter((n) => !(v.id === "color-contrast" && />Photo placeholder<\/span>/.test(n.html)));
+        if (nodes.length === 0) continue;
+        problems.push(
+          `${path}: ${v.id} (${v.impact}) on ${nodes
+            .slice(0, 3)
+            .map((n) => n.target.join(" "))
+            .join(" | ")}`,
+        );
+      }
+    }
+    await a.close();
+    expect(problems.length === 0, problems.join("\n"));
+  });
+
+  await check("Add to bag works with the keyboard alone", async () => {
+    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    watch(k);
+    await k.goto(BASE + "/corals/sps/walt-disney-acropora/cf-sps-0141", { waitUntil: "load" });
+    await k.locator("[data-hydrates][data-ready], main").first().waitFor();
+    let reached = false;
+    for (let i = 0; i < 60 && !reached; i++) {
+      await k.keyboard.press("Tab");
+      reached = await k.evaluate(() => document.activeElement?.tagName === "BUTTON" && /^Add to bag/.test(document.activeElement.textContent.trim()));
+    }
+    expect(reached, "Tab never reached Add to bag");
+    await k.keyboard.press("Enter");
+    const drawer = k.getByRole("dialog", { name: "Your bag" });
+    await drawer.waitFor();
+    await drawer.getByText("Walt Disney Acropora").waitFor();
+    // Focus is inside the drawer, and Escape closes it.
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "focus stayed behind the drawer");
+    await k.keyboard.press("Escape");
+    await k.waitForTimeout(400);
+    expect((await k.locator("[aria-hidden=true] [role=dialog][aria-label='Your bag']").count()) === 1, "Escape did not close the drawer");
+    await k.close();
+  });
+
+  await check("A coral marked sold in the admin shows Sold on the shop", async () => {
+    const { password } = JSON.parse(readFileSync(".e2e/totp.json", "utf8"));
+    const shop = await (await browser.newContext({ ...devices["iPhone 13"] })).newPage();
+    watch(shop);
+    const coral = "/corals/sps/fox-flame-acropora/cf-sps-0143";
+    await shop.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
+    await shop.getByRole("button", { name: "Add to bag" }).first().click();
+    await shop.getByRole("dialog", { name: "Your bag" }).getByRole("link", { name: "Checkout" }).waitFor();
+    await shop.goto(BASE + coral, { waitUntil: "load" });
+    await shop.getByRole("button", { name: "Add to bag" }).last().click();
+    await shop.getByRole("dialog", { name: "Your bag" }).getByText("Fox Flame Acropora").waitFor();
+    expect((await shop.locator('[data-status-flip][data-status="AVAILABLE"]').count()) > 0, "coral is not on sale to begin with");
+
+    // Staff mark it sold in the admin, in their own browser.
+    const staff = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    watch(staff);
+    await staff.goto(BASE + "/admin/sign-in");
+    await staff.getByLabel("Email").fill("staff@e2e.test");
+    await staff.getByLabel("Password").fill(password);
+    await staff.getByRole("button", { name: "Sign in" }).click();
+    await staff.waitForURL(BASE + "/admin");
+    await staff.goto(BASE + "/admin/livestock/CF-SPS-0143");
+    await staff.getByRole("button", { name: "Mark sold in store" }).click();
+    const dialog = staff.getByRole("dialog");
+    await dialog.getByLabel("Price paid (S$)").fill("90");
+    await dialog.getByRole("button", { name: "Mark sold" }).click();
+    await staff.getByTestId("coral-status").filter({ hasText: "Sold" }).waitFor();
+    await staff.close();
+
+    // The shop shows it at once: Sold, no Add button, and the bag drops it with a note.
+    await shop.goto(BASE + coral, { waitUntil: "load" });
+    await shop.locator('[data-status-flip][data-status="SOLD"]').first().waitFor();
+    expect((await shop.getByRole("button", { name: "Add to bag" }).count()) === 0, "a sold coral still offers Add to bag");
+    expect(await shop.getByText("This piece has found a new home.").isVisible(), "sold explanation missing");
+    const looked = shop.waitForResponse((r) => r.url().includes("/api/bag/resolve"));
+    await shop.getByRole("button", { name: /^Bag/ }).click();
+    await looked;
+    const drawer = shop.getByRole("dialog", { name: "Your bag" });
+    await drawer.getByText("1 item is no longer available and was removed.").waitFor({ timeout: 3000 });
+    await drawer.getByText("Yellow Watchman Goby").waitFor();
+    expect((await drawer.getByText("Fox Flame Acropora").count()) === 0, "the sold coral is still in the bag");
+    await shop.close();
   });
 
   await check("No JavaScript errors during the journeys", async () => {

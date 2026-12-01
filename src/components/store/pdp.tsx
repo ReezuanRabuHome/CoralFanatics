@@ -62,7 +62,7 @@ export function CopyId({ id }: { id: string }) {
         setOk(true);
         setTimeout(() => setOk(false), 1500);
       }}
-      aria-label={`Copy specimen ID ${id}`}
+      aria-label={`Specimen ${id}, copy the ID`}
     >
       Specimen {id}
       {ok ? <Check className="size-3.5 text-accent" /> : <Copy className="size-3.5" />}

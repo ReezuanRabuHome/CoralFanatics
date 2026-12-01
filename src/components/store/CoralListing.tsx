@@ -133,7 +133,7 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
       )}
 
       {/* Filter panel: side sheet on desktop, bottom sheet on mobile */}
-      <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open}>
+      <div className={`fixed inset-0 z-[60] ${open ? "" : "pointer-events-none"}`} aria-hidden={!open} inert={!open}>
         <div className={`absolute inset-0 bg-black/50 transition-opacity duration-300 ${open ? "opacity-100" : "opacity-0"}`} onClick={() => setOpen(false)} />
         <div
           role="dialog"
