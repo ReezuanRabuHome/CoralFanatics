@@ -84,7 +84,7 @@ export function ReturnStatus({
     const r = await retryPaymentAction(number).catch(() => null);
     if (r?.ok) return window.location.assign(r.checkoutUrl);
     setBusy(false);
-    if (r && r.error === "This checkout has ended. Please check your bag and try again.") return setStatus("expired");
+    if (r && !r.ok && r.code === "CHECKOUT_ENDED") return setStatus("expired");
     setError(r ? r.error : "We couldn't reach the shop. Check your connection and try again.");
   }
 
@@ -133,6 +133,13 @@ export function ReturnStatus({
             onRetry={retry}
           />
         </div>
+        {/* A way out if HitPay never answers (a cancel or Back at HitPay may send nothing): checkout shows this hold
+            again, with Pay now and Cancel. */}
+        <p className="mt-6">
+          <Link href="/checkout" className="link text-[17px]" data-back-to-checkout="">
+            Back to checkout
+          </Link>
+        </p>
       </div>
     </div>
   );

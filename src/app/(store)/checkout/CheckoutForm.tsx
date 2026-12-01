@@ -126,7 +126,9 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
     const r = await cancelOrderAction(hold.number).catch(() => null);
     setHoldBusy(false);
     if (!r) return setHoldError(OFFLINE);
-    if (!r.ok && r.error === "This order has already been paid.") return router.push(`/checkout/confirmation?order=${encodeURIComponent(hold.number)}`);
+    if (!r.ok && r.code === "ALREADY_PAID") return router.push(`/checkout/confirmation?order=${encodeURIComponent(hold.number)}`);
+    // Refused (too many tries, or this device lost the order's cookie): the hold is still there, so say why and stay.
+    if (!r.ok) return setHoldError(r.error);
     closeHold();
   }, [hold, closeHold, router]);
 
@@ -185,7 +187,8 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
       setError(OFFLINE);
       return;
     }
-    attemptKey.current = null;
+    // An answer settles the attempt, except "too many tries" and "still starting": pressing again repeats it.
+    if (r.ok || (r.code !== "TOO_MANY" && r.code !== "STILL_STARTING")) attemptKey.current = null;
     if (!r.ok) {
       setPaying(false);
       setError(r.error);

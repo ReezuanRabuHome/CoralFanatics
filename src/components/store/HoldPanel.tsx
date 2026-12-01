@@ -148,6 +148,11 @@ export function HoldPanel({
             ? "Under two minutes left. Finish paying to keep these items."
             : "Nobody else can buy these items while you pay.";
 
+  // What screen readers hear: the same words, but never the ticking time, so the polite live region speaks once per
+  // change of state (not every second). The visible sentence (with the time) is hidden from them; the countdown
+  // itself is on screen above it.
+  const spoken = !ended && mode === "failed" ? "Payment didn't go through. Your items are still held." : message;
+
   const panel = (
     <div
       ref={dialog}
@@ -181,8 +186,11 @@ export function HoldPanel({
             className={`absolute inset-0 origin-left rounded-full bg-warn transition-opacity duration-500 ${warning ? "opacity-100" : "opacity-0"}`}
           />
         </div>
-        <p aria-live="polite" data-hold-message className="t-small mt-3 min-h-[2.6em] text-fg-2">
+        <p aria-hidden="true" data-hold-message className="t-small mt-3 min-h-[2.6em] text-fg-2">
           {message}
+        </p>
+        <p aria-live="polite" data-hold-live className="sr-only">
+          {spoken}
         </p>
       </div>
 

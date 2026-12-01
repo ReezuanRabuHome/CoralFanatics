@@ -63,6 +63,11 @@ async function startFakeHitPay(base) {
       const { requests } = await (await fetch(url + "/test/requests")).json();
       return requests.filter((r) => r.method === "POST" && r.path === "/v1/payment-requests");
     },
+    /** The payment request ids the shop has closed (DELETE), in order. */
+    async closed() {
+      const { requests } = await (await fetch(url + "/test/requests")).json();
+      return requests.filter((r) => r.method === "DELETE").map((r) => decodeURIComponent(r.path.split("/").pop()));
+    },
     stop: () =>
       new Promise((resolve) => {
         if (child.exitCode !== null) return resolve();

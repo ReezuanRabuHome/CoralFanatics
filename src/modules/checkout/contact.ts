@@ -12,3 +12,12 @@ export function normalisePhone(raw: string): string | null {
 }
 
 export const isPostalCode = (s: string): boolean => /^\d{6}$/.test(s);
+
+/**
+ * Codes on checkout refusals, so pages act on what happened rather than on the words shown (the words can change).
+ * - TOO_MANY, STILL_STARTING: the attempt didn't settle; pressing again repeats the same attempt (same key).
+ * - BAG_CHANGED: a reused key with a different bag; the page starts a new attempt.
+ * - ALREADY_PAID, CHECKOUT_ENDED: the order is paid, or its hold has ended.
+ * - NO_ORDER: no order cookie for that order on this device. NOT_FOUND: order lookup found nothing.
+ */
+export type CheckoutCode = "TOO_MANY" | "STILL_STARTING" | "BAG_CHANGED" | "ALREADY_PAID" | "CHECKOUT_ENDED" | "NO_ORDER" | "NOT_FOUND";

@@ -43,6 +43,11 @@ const paymentRequests = async () =>
     (await (await fetch(server.url + "/test/requests")).json()) as { requests: { method: string; path: string; form?: Record<string, string> }[] }
   ).requests.filter((r) => r.method === "POST" && r.path === "/v1/payment-requests");
 
+const deletes = async () =>
+  ((await (await fetch(server.url + "/test/requests")).json()) as { requests: { method: string; path: string }[] }).requests
+    .filter((r) => r.method === "DELETE")
+    .map((r) => decodeURIComponent(r.path.split("/").pop()!));
+
 beforeAll(async () => {
   server = await fake.start({ port: FAKE.port, salt: "unused", apiKey: FAKE.apiKey });
 });
@@ -196,7 +201,7 @@ describe("order lookup", () => {
     expect(paid.ok && paid.order.status).toBe("Paid, being prepared");
 
     // A wrong email, an unknown number, or junk: the same words, whichever field was wrong.
-    const miss = { ok: false, error: "We couldn't find that order." };
+    const miss = { ok: false, error: "We couldn't find that order.", code: "NOT_FOUND" };
     expect(await lookupOrderAction({ number: a.number, email: "someone@example.com" })).toEqual(miss);
     expect(await lookupOrderAction({ number: "CF-99999", email: "shopper@example.com" })).toEqual(miss);
     expect(await lookupOrderAction({ number: "", email: "" })).toEqual(miss);
@@ -208,6 +213,7 @@ describe("order lookup", () => {
     expect(await lookupOrderAction({ number: a.number, email: "shopper@example.com" })).toEqual({
       ok: false,
       error: "Too many attempts. Please wait 15 minutes and try again.",
+      code: "TOO_MANY",
     });
     // Another visitor is unaffected.
     jar.ip = "198.51.100.31";
@@ -227,7 +233,7 @@ describe("Try again and cancel", () => {
 
     await db.payment.update({ where: { id: o.payments[0]!.id }, data: { status: "FAILED" } });
     jar.cookie = undefined;
-    const noCookie = { ok: false, error: "We couldn't find that order on this device. Use order lookup." };
+    const noCookie = { ok: false, error: "We couldn't find that order on this device. Use order lookup.", code: "NO_ORDER" };
     expect(await retryPaymentAction(a.number)).toEqual(noCookie);
     jar.cookie = a.cookie;
     expect(await retryPaymentAction("CF-99999")).toEqual(noCookie);
@@ -256,21 +262,25 @@ describe("Try again and cancel", () => {
     jar.ip = "198.51.100.42";
     await db.payment.updateMany({ where: { orderId: o.id }, data: { status: "FAILED" } });
     await db.order.update({ where: { id: o.id }, data: { reservationExpiresAt: new Date(Date.now() - 1000) } });
-    expect(await retryPaymentAction(a.number)).toEqual({ ok: false, error: "This checkout has ended. Please check your bag and try again." });
+    expect(await retryPaymentAction(a.number)).toEqual({
+      ok: false,
+      error: "This checkout has ended. Please check your bag and try again.",
+      code: "CHECKOUT_ENDED",
+    });
     await db.order.update({ where: { id: o.id }, data: { status: "CONFIRMED", paymentStatus: "PAID" } });
-    expect(await retryPaymentAction(a.number)).toEqual({ ok: false, error: "This order has already been paid." });
+    expect(await retryPaymentAction(a.number)).toEqual({ ok: false, error: "This order has already been paid.", code: "ALREADY_PAID" });
     expect(await paymentRequests()).toHaveLength(2);
 
     // Limited to 5 a minute per visitor, counting refusals.
     jar.ip = "198.51.100.41";
     for (let i = 0; i < 5; i++) await retryPaymentAction("CF-99999");
-    expect(await retryPaymentAction(a.number)).toEqual({ ok: false, error: "Too many attempts. Please wait a minute and try again." });
+    expect(await retryPaymentAction(a.number)).toEqual({ ok: false, error: "Too many attempts. Please wait a minute and try again.", code: "TOO_MANY" });
   });
 
   test("cancelling releases the shopper's own hold, and only with the cookie", async () => {
     const a = await placed([coralLine(), saltLine(3)]);
     jar.ip = "198.51.100.50";
-    expect(await cancelOrderAction(a.number)).toEqual({ ok: false, error: "We couldn't find that order on this device. Use order lookup." });
+    expect(await cancelOrderAction(a.number)).toEqual({ ok: false, error: "We couldn't find that order on this device. Use order lookup.", code: "NO_ORDER" });
     expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "RESERVED" });
 
     jar.cookie = a.cookie;
@@ -285,7 +295,7 @@ describe("Try again and cancel", () => {
     const b = await placed([coralLine()]);
     await db.order.update({ where: { number: b.number }, data: { status: "CONFIRMED", paymentStatus: "PAID" } });
     jar.cookie = b.cookie;
-    expect(await cancelOrderAction(b.number)).toEqual({ ok: false, error: "This order has already been paid." });
+    expect(await cancelOrderAction(b.number)).toEqual({ ok: false, error: "This order has already been paid.", code: "ALREADY_PAID" });
     expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "RESERVED" });
   });
 });
@@ -399,5 +409,60 @@ describe("the bag while an order is held", () => {
     jar.cookie = a.cookie;
     expect(await cancelOrderAction(a.number)).toEqual({ ok: true });
     expect((await bag()).lines).toHaveLength(2);
+  });
+});
+
+describe("old HitPay pages are closed", () => {
+  test("cancel and Try again close the order's earlier HitPay request; a failed close never blocks the shopper", async () => {
+    jar.ip = "198.51.100.70";
+    const a = await placed([coralLine()]);
+    const first = await db.payment.findFirstOrThrow({ where: { order: { number: a.number } } });
+    // Try again after a failure: the failed request is closed at HitPay before a new one is opened.
+    await db.payment.update({ where: { id: first.id }, data: { status: "FAILED" } });
+    jar.cookie = a.cookie;
+    const again = await retryPaymentAction(a.number);
+    expect(again.ok).toBe(true);
+    expect(await deletes()).toEqual([first.providerPaymentRequestId]);
+    // HitPay (the fake) now refuses to take money on the closed page.
+    const pay = await fetch(`${server.url}/checkout/${first.providerPaymentRequestId}/pay`, { method: "POST", redirect: "manual" });
+    expect(pay.status).toBe(409);
+    // Cancel closes the open one.
+    const second = await db.payment.findFirstOrThrow({ where: { order: { number: a.number }, status: "PENDING" } });
+    expect(await cancelOrderAction(a.number)).toEqual({ ok: true });
+    expect(await deletes()).toEqual([first.providerPaymentRequestId, second.providerPaymentRequestId]);
+    expect(await db.order.findUniqueOrThrow({ where: { number: a.number } })).toMatchObject({ status: "CANCELLED" });
+
+    // HitPay down: the cancel still releases the hold, and the failure is only logged (no email or key in it).
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const b = await placed([coralLine()]);
+      await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "down" }) });
+      jar.cookie = b.cookie;
+      expect(await cancelOrderAction(b.number)).toEqual({ ok: true });
+      expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "AVAILABLE" });
+      const logged = error.mock.calls.flat().join(" ");
+      expect(logged).toContain(`${b.number}: closing the HitPay request failed`);
+      expect(logged).not.toContain("shopper@example.com");
+      expect(logged).not.toContain("fake-api-key");
+    } finally {
+      error.mockRestore();
+      await fetch(server.url + "/test/mode", { method: "POST", body: JSON.stringify({ mode: "ok" }) });
+    }
+  });
+});
+
+describe("the bag route and odd cookies", () => {
+  test("a malformed order cookie is ignored, never a server error", async () => {
+    for (const cookie of ["cf_order=%E0%A4%A", "cf_order=%", "cf_order", "=x; cf_order=%ZZ"]) {
+      const res = await bagRoute(
+        new Request("http://shop.test/api/bag/resolve", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": `192.0.2.${++ipCounter % 250}`, cookie },
+          body: JSON.stringify({ lines: [coralLine()] }),
+        }),
+      );
+      expect(res.status, cookie).toBe(200);
+      expect(((await res.json()) as { lines: unknown[] }).lines).toHaveLength(1);
+    }
   });
 });

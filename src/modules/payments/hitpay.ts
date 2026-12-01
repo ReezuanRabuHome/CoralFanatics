@@ -30,7 +30,7 @@ export function formatSgtExpiry(d: Date): string {
   return new Date(d.getTime() + 8 * 3_600_000).toISOString().slice(0, 19).replace("T", " ");
 }
 
-async function call(method: "GET" | "POST", path: string, body: URLSearchParams | undefined, opts: RequestOptions): Promise<unknown> {
+async function call(method: "GET" | "POST" | "DELETE", path: string, body: URLSearchParams | undefined, opts: RequestOptions): Promise<unknown> {
   const key = "apiKey" in opts ? opts.apiKey : env.HITPAY_API_KEY;
   if (!key) throw new PaymentStartError("HitPay is not configured (HITPAY_API_KEY is missing)");
   const base = (opts.baseUrl ?? env.HITPAY_API_BASE).replace(/\/+$/, "");
@@ -87,4 +87,13 @@ export async function getPaymentRequest(
   }
   if (!rid || !status) throw new PaymentStartError("HitPay sent a reply we could not use");
   return { id: rid, status, amountCents, referenceNumber: asString(json?.reference_number) };
+}
+
+/**
+ * Closes a payment request at HitPay (`DELETE /v1/payment-requests/{id}`), so its page can no longer take money.
+ * Used when the shopper cancels or tries again with a new request. A short timeout by default: the caller treats a
+ * failure as "logged, carry on".
+ */
+export async function cancelPaymentRequest(id: string, opts: RequestOptions = {}): Promise<void> {
+  await call("DELETE", `/v1/payment-requests/${encodeURIComponent(id)}`, undefined, { timeoutMs: 3_000, ...opts });
 }

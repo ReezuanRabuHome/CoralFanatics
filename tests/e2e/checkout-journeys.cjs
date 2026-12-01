@@ -76,6 +76,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   const fresh = async (opts) => {
     const context = await browser.newContext({ ...opts, extraHTTPHeaders: { "x-forwarded-for": `10.77.0.${++visitor}` } });
     const page = await context.newPage();
+    page.visitorIp = `10.77.0.${visitor}`;
     pages.push(page);
     // 404s are expected here (the order status without its cookie); Safari's engine words aborted fetches its own way.
     const benign = (t) => /401|403|404|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
@@ -194,6 +195,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await payAtHitPay(p, panel);
     await confirmationFor(p, number);
     await p.getByRole("heading", { name: "Thank you, Alex" }).waitFor();
+    expect(/^Order confirmed/.test(await p.title()), `tab title is "${await p.title()}"`);
     const body = await p.locator("main").innerText();
     for (const text of ["Walt Disney Acropora", "CF-SPS-0141", "Total paid", money(16_000), "Collection", "coral@example.com"])
       expect(body.includes(text), `confirmation is missing "${text}"`);
@@ -301,6 +303,12 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await eventually("the failed-payment message", async () =>
       /^Payment didn.t go through\. Your items are still held for \d\d:\d\d\.$/.test(await message.innerText()),
     );
+    // Screen readers hear a still sentence, not the ticking time.
+    const live = p.locator("[data-hold-live]");
+    const heard = await live.innerText();
+    await sleep(1500);
+    expect(heard === "Payment didn't go through. Your items are still held." && (await live.innerText()) === heard, `the live region says "${heard}"`);
+    expect((await message.getAttribute("aria-hidden")) === "true", "the timed sentence is read out too");
     expect((await q(`SELECT status::text FROM "Specimen" WHERE code = 'CF-SPS-0142'`))[0].status === "RESERVED", "the coral isn't still held");
     const first = (await fake.paymentRequests()).filter((r) => r.form.reference_number === number);
     expect(first.length === 1, `${first.length} payment requests before Try again`);
@@ -308,6 +316,14 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await p.waitForURL(/:4010\/checkout\/fake_/);
     const again = (await fake.paymentRequests()).filter((r) => r.form.reference_number === number);
     expect(again.length === 2, `${again.length} payment requests after Try again`);
+    // The failed page was closed at HitPay, so only the new one can take money.
+    const firstId = (
+      await q(
+        `SELECT p."providerPaymentRequestId" AS id FROM "Payment" p JOIN "Order" o ON o.id = p."orderId" WHERE o.number = $1 ORDER BY p."createdAt" LIMIT 1`,
+        [number],
+      )
+    )[0].id;
+    expect((await fake.closed()).includes(firstId), "the failed HitPay request wasn't closed");
     await p.getByRole("button", { name: "Pay", exact: true }).click();
     await confirmationFor(p, number);
     const payments = await q(`SELECT p.status::text FROM "Payment" p JOIN "Order" o ON o.id = p."orderId" WHERE o.number = $1 ORDER BY p."createdAt"`, [
@@ -334,9 +350,12 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     expect(/We couldn.t find that order\./.test(miss), `miss says "${miss}"`);
     await p.fill("#number", "CF-99999");
     await p.fill("#email", paidCoral.email);
+    // Wait for the second answer itself (the first miss's words are still on screen until it comes).
+    const answered = p.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/order-lookup");
     await p.getByRole("button", { name: "Check order" }).click();
+    await answered;
     await p.getByRole("button", { name: "Check order" }).waitFor(); // back from "Checking…"
-    await eventually("the same miss words", async () => (await alert.innerText()) === miss);
+    expect((await alert.innerText()) === miss, "the second miss has other words");
     // The right pair, in other letters and with spaces, finds it.
     await p.fill("#number", ` ${paidCoral.number.toLowerCase()} `);
     await p.fill("#email", paidCoral.email.toUpperCase());
@@ -455,6 +474,28 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     expect((await q(`SELECT count(*)::int AS n FROM "Order" WHERE "contactEmail" = 'lost@example.com'`))[0].n === 1, "a second order was made");
   });
 
+  await check("Too many tries keeps the attempt: pressing Pay again later repeats the same one", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/additives/coral-frag-glue", { name: "Coral Frag Glue" });
+    await toCheckout(p);
+    await fillContact(p, { email: "busy@example.com", name: "Goh Ah Kow" });
+    const keys = [];
+    await p.route("**/checkout", async (route) => {
+      if (route.request().method() === "POST") keys.push(JSON.parse(route.request().postData() || "[]")[0]?.idempotencyKey);
+      return route.continue();
+    });
+    // This visitor has used up the minute's checkout attempts.
+    const key = `checkout:${p.visitorIp}`;
+    await q(`INSERT INTO "RequestLimit" ("key", "windowStart", "count") VALUES ($1, $2::timestamp, 10)`, [key, new Date().toISOString().replace("Z", "")]);
+    await p.getByRole("button", { name: /^Pay S\$/ }).click();
+    await p.getByRole("alert").filter({ hasText: "Too many attempts" }).waitFor();
+    await q(`DELETE FROM "RequestLimit" WHERE "key" = $1`, [key]);
+    const { panel } = await placeOrder(p);
+    expect(keys.length === 2 && keys[0] && keys[0] === keys[1], `keys were ${JSON.stringify(keys)}`);
+    await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+    await panel.waitFor({ state: "detached" });
+  });
+
   /* ───────── Back from HitPay without paying ───────── */
   await check("Back from HitPay without paying: checkout shows the same hold again, and the bag keeps its items", async () => {
     const p = await fresh(phone);
@@ -492,6 +533,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     for (const path of [`/checkout/return?order=${paidCoral.number}`, `/checkout/confirmation?order=${paidCoral.number}`, "/checkout/confirmation"]) {
       await p.goto(BASE + path, { waitUntil: "load" });
       await p.locator("[data-not-on-device]").waitFor();
+      expect(!/confirmed/i.test(await p.title()), `${path} is titled "${await p.title()}"`);
       expect((await p.locator("[data-not-on-device]").innerText()) === "We couldn’t find that order on this device. Use order lookup.", "wording");
       const body = await p.locator("main").innerText();
       expect(!body.includes("Walt Disney") && !body.includes("S$160") && !body.includes("coral@example.com"), `${path} shows something of the order`);
@@ -519,6 +561,8 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       await payAtHitPay(p, panel);
       await p.waitForURL(new RegExp(`/checkout/return\\?order=${number}`));
       await p.locator('[data-hold-mode="confirming"]').waitFor();
+      // A way out if HitPay never answers: checkout shows this hold again, with Cancel.
+      expect((await p.locator("[data-back-to-checkout]").getAttribute("href")) === "/checkout", "no Back to checkout link");
       expect((await p.locator("[data-hold-message]").innerText()) === "Confirming your payment…", "confirming words");
       await p.clock.fastForward(65_000);
       await p.locator('[data-hold-mode="received"]').waitFor({ timeout: 20_000 });
@@ -535,7 +579,10 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   /* ───────── The hold running out ───────── */
   await check("Hold expiry with HOLD_MINUTES=1 releases the coral", async () => {
     const { p, panel, number, ends } = await expiry;
-    await p.getByText("The hold ended and the items are back on sale.").waitFor({ timeout: Math.max(5_000, ends - Date.now() + 15_000) });
+    await p
+      .locator("[data-hold-message]")
+      .filter({ hasText: "The hold ended and the items are back on sale." })
+      .waitFor({ timeout: Math.max(5_000, ends - Date.now() + 15_000) });
     expect((await panel.locator("[data-status-flip]").getAttribute("data-status")) === "AVAILABLE", "the panel didn't flip the coral back");
     // The worker releases it (every 2 seconds here): the shop offers it again.
     await eventually("the worker's release", async () => (await orderRow(number)).status === "EXPIRED", 20_000);

@@ -1,8 +1,9 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { createPaymentRequest, getPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
+import { cancelPaymentRequest, createPaymentRequest, getPaymentRequest, PaymentStartError } from "@/modules/payments/hitpay";
 import { limitRequest } from "@/modules/auth/rate-limit";
 import type { PhotoRef } from "@/modules/storefront/types";
+import type { CheckoutCode } from "./contact";
 import { ALREADY_PAID, ascending, CHECKOUT_ENDED, orderFromAccessCookie, PAYMENT_FAILED, releaseOrder } from "./service";
 
 /**
@@ -245,7 +246,22 @@ export async function heldOrderView(cookie: string | null | undefined): Promise<
 
 // ── Try again and cancel ──
 
-type Done<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
+type Done<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string; code?: CheckoutCode };
+
+const noOrder = { ok: false as const, error: NO_ORDER_HERE, code: "NO_ORDER" as const };
+const alreadyPaid = { ok: false as const, error: ALREADY_PAID, code: "ALREADY_PAID" as const };
+const ended = { ok: false as const, error: CHECKOUT_ENDED, code: "CHECKOUT_ENDED" as const };
+
+/** Closes an earlier HitPay request so its page can't take money any more. Best effort: a failure is logged, never shown. */
+async function closeAtHitPay(number: string, requestId: string): Promise<void> {
+  try {
+    await cancelPaymentRequest(requestId);
+  } catch (e) {
+    console.error(
+      `[checkout] ${number}: closing the HitPay request failed: ${e instanceof PaymentStartError ? e.message : e instanceof Error ? e.name : "unknown error"}`,
+    );
+  }
+}
 
 /**
  * Try again after a failed or cancelled payment: a new HitPay payment request for the same order, while its hold
@@ -258,7 +274,7 @@ export async function retryPayment(
   ctx: { ip: string; origin: string },
 ): Promise<Done<{ checkoutUrl: string; holdEndsAt: Date }>> {
   const access = await orderFromAccessCookie(cookie, number);
-  if (!access) return { ok: false, error: NO_ORDER_HERE };
+  if (!access) return noOrder;
   const o = await prisma.order.findUnique({
     where: { id: access.id },
     select: {
@@ -273,12 +289,14 @@ export async function retryPayment(
       payments: latestPayment,
     },
   });
-  if (!o) return { ok: false, error: NO_ORDER_HERE };
-  if (isPaid(o)) return { ok: false, error: ALREADY_PAID };
+  if (!o) return noOrder;
+  if (isPaid(o)) return alreadyPaid;
   const holdEndsAt = o.reservationExpiresAt;
-  if (o.status !== "PENDING_PAYMENT" || !holdEndsAt || holdEndsAt.getTime() - Date.now() < RETRY_MIN_LEFT_MS) return { ok: false, error: CHECKOUT_ENDED };
+  if (o.status !== "PENDING_PAYMENT" || !holdEndsAt || holdEndsAt.getTime() - Date.now() < RETRY_MIN_LEFT_MS) return ended;
   const latest = o.payments[0];
   if (latest?.status === "PENDING" && latest.checkoutUrl) return { ok: true, checkoutUrl: latest.checkoutUrl, holdEndsAt };
+  // The request being replaced failed or was cancelled at HitPay; close it there too, so only the new page can take money.
+  if (latest && latest.status !== "COMPLETED") await closeAtHitPay(o.number, latest.providerPaymentRequestId);
 
   let payment: { id: string; url: string };
   try {
@@ -319,19 +337,26 @@ export async function retryPayment(
       });
     return stillHeld;
   });
-  if (!held) return { ok: false, error: CHECKOUT_ENDED };
+  if (!held) return ended;
   return { ok: true, checkoutUrl: payment.url, holdEndsAt };
 }
 
 /** The shopper cancels their own unpaid order from the hold panel: its corals and stock go back on sale at once. */
 export async function cancelOrder(number: string, cookie: string | null | undefined): Promise<Done> {
   const access = await orderFromAccessCookie(cookie, number);
-  if (!access) return { ok: false, error: NO_ORDER_HERE };
-  const o = await prisma.order.findUnique({ where: { id: access.id }, select: { status: true, paymentStatus: true } });
-  if (!o) return { ok: false, error: NO_ORDER_HERE };
-  if (isPaid(o)) return { ok: false, error: ALREADY_PAID };
+  if (!access) return noOrder;
+  const o = await prisma.order.findUnique({
+    where: { id: access.id },
+    select: { status: true, paymentStatus: true, payments: { ...latestPayment, take: undefined } },
+  });
+  if (!o) return noOrder;
+  if (isPaid(o)) return alreadyPaid;
   // A no-op when the order was already released; never releases a paid order (decided on the locked order row).
   await releaseOrder(access.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" });
+  // Then the open HitPay page is closed, so the shopper can't pay for an order they cancelled (best effort).
+  // Open requests, and the latest one if it failed (Try again closes the ones it replaces, so earlier ones are done).
+  const open = o.payments.filter((p, i) => p.status === "CREATED" || p.status === "PENDING" || (i === 0 && p.status === "FAILED"));
+  for (const p of open) await closeAtHitPay(access.number, p.providerPaymentRequestId);
   return { ok: true };
 }
 

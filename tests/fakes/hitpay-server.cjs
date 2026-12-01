@@ -6,7 +6,8 @@
  *              HITPAY_WEBHOOK_SALT=... HITPAY_API_KEY=... node tests/fakes/hitpay-server.cjs
  * In-process:  const { url, close } = await require("./hitpay-server.cjs").start({ port, appWebhookUrl, salt, apiKey })
  *
- * API:     POST /v1/payment-requests (form), GET /v1/payment-requests/:id   (header X-BUSINESS-API-KEY, 401 if wrong)
+ * API:     POST /v1/payment-requests (form), GET and DELETE /v1/payment-requests/:id   (header X-BUSINESS-API-KEY, 401 if wrong).
+ *          After a DELETE the request is closed: its page's buttons answer 409 and take no money.
  * Pages:   GET /checkout/:id (Pay, Fail, Cancel) -> POST /checkout/:id/{pay|fail|cancel} sends a signed event to the app, then 302s to
  *          redirect_url?reference=<id>&status=<completed|failed|canceled>
  * Testing: GET /test/requests, POST /test/reset, POST /test/mode {"mode":"ok"|"down"|"slow"}
@@ -168,6 +169,12 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
         return json(res, 201, { ...p, url: `http://${req.headers.host}/checkout/${id}` });
       }
       const m = path.match(/^\/v1\/payment-requests\/([^/]+)$/);
+      if (m && req.method === "DELETE") {
+        const p = payments.get(decodeURIComponent(m[1]));
+        if (!p) return json(res, 404, { message: "Not found" });
+        p.deleted = true;
+        return json(res, 200, { id: p.id, deleted: true });
+      }
       if (m && req.method === "GET") {
         const p = payments.get(decodeURIComponent(m[1]));
         if (!p) return json(res, 404, { message: "Not found" });
@@ -182,6 +189,7 @@ function start({ port = 0, appWebhookUrl, salt, apiKey } = {}) {
       if (!p) return res.writeHead(404).end("Unknown payment request");
       if (!c[2] && req.method === "GET") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page(p));
       if (c[2] && req.method === "POST") {
+        if (p.deleted) return res.writeHead(409, { "content-type": "text/plain" }).end("This payment request was cancelled by the shop.");
         const outcome = OUTCOMES[c[2]];
         p.status = outcome.status;
         await sendEvent(p, outcome);

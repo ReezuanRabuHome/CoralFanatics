@@ -9,8 +9,8 @@ import { createPaymentRequest, PaymentStartError } from "@/modules/payments/hitp
 import { parse, Refusal, refuse } from "@/modules/shared/service";
 import { MAX_BAG_LINES, MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
 import { categoryTree } from "@/modules/storefront/map";
-import { visibleProductWhere, visibleSpecimenWhere } from "@/modules/storefront/visibility";
-import { PHONE_MESSAGE, POSTAL_MESSAGE } from "./contact";
+import { isVisibleSpecimen, visibleProductWhere } from "@/modules/storefront/visibility";
+import { PHONE_MESSAGE, POSTAL_MESSAGE, type CheckoutCode } from "./contact";
 import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
 
 /**
@@ -148,7 +148,7 @@ export type GoneItems = { codes: string[]; variants: { variantId: string; availa
 /** `totalCents` is the server's total (what HitPay is asked for), so the hold panel shows the amount the shopper will pay. */
 export type PlacedOrder = { number: string; checkoutUrl: string; holdEndsAt: Date; totalCents: number; accessToken: string | null };
 /** `code: "BAG_CHANGED"`: the idempotency key was reused for a different request; the page makes a new key and tries again. */
-export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems; code?: "BAG_CHANGED" };
+export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems; code?: CheckoutCode };
 export const BAG_CHANGED = "Your bag changed. Please try again.";
 
 type GoneLine = { key: string; message: string } & ({ code: string } | { variantId: string; available: number });
@@ -229,15 +229,22 @@ export async function priceOrder(
   const { codes, qty, keys } = mergeLines(lines);
   const variantIds = [...qty.keys()];
   const productSelect = { name: true, isLivestock: true, categoryId: true, maxPerOrder: true, collectionOnly: true, images: firstImage };
-  const [tree, corals, sellableCorals, sizes] = await Promise.all([
+  const [tree, corals, sizes] = await Promise.all([
     tx.category
       .findMany({ select: { id: true, parentId: true, name: true, slug: true, status: true, specimenCode: true, description: true, sortOrder: true } })
       .then(categoryTree),
     tx.specimen.findMany({
       where: { code: { in: codes } },
-      select: { id: true, code: true, priceCents: true, status: true, productId: true, product: { select: productSelect }, images: firstImage },
+      select: {
+        id: true,
+        code: true,
+        priceCents: true,
+        status: true,
+        productId: true,
+        product: { select: { ...productSelect, status: true } },
+        images: firstImage,
+      },
     }),
-    tx.specimen.findMany({ where: { AND: [visibleSpecimenWhere, { status: "AVAILABLE", code: { in: codes } }] }, select: { id: true } }),
     tx.productVariant.findMany({
       where: { id: { in: variantIds } },
       select: {
@@ -257,14 +264,16 @@ export async function priceOrder(
       (p) => p.id,
     ),
   );
-  const sellable = new Set(sellableCorals.map((s) => s.id));
 
   const found = new Map<string, PricedItem>();
   const missing = new Map<string, GoneLine>();
   for (const code of codes) {
     const s = corals.find((c) => c.code === code);
     const key = `s:${code}`;
-    if (s && sellable.has(s.id) && tree.coralType(s.product.categoryId)) {
+    // Sellable and the reason it isn't are both decided from this one row (one read), so a coral taken by
+    // another checkout a moment ago always reads "just bought", never "no longer available". Visibility is the
+    // shop's own rule (visibleSpecimenWhere), applied to the row: isVisibleSpecimen.
+    if (s && s.status === "AVAILABLE" && isVisibleSpecimen(s) && tree.coralType(s.product.categoryId)) {
       found.set(key, {
         key,
         kind: "specimen",
@@ -518,12 +527,12 @@ async function replay(key: string, hash: string): Promise<PlaceOrderResult | nul
     if (!o) return null;
     if (o.requestHash !== hash) return { ok: false, error: BAG_CHANGED, code: "BAG_CHANGED" };
     if (o.status === "CANCELLED") return { ok: false, error: PAYMENT_FAILED };
-    if (o.status === "CONFIRMED" || o.status === "COMPLETED") return { ok: false, error: ALREADY_PAID };
-    if (o.status !== "PENDING_PAYMENT") return { ok: false, error: CHECKOUT_ENDED };
+    if (o.status === "CONFIRMED" || o.status === "COMPLETED") return { ok: false, error: ALREADY_PAID, code: "ALREADY_PAID" };
+    if (o.status !== "PENDING_PAYMENT") return { ok: false, error: CHECKOUT_ENDED, code: "CHECKOUT_ENDED" };
     const url = o.payments[0]?.checkoutUrl;
     if (url && o.reservationExpiresAt)
       return { ok: true, number: o.number, checkoutUrl: url, holdEndsAt: o.reservationExpiresAt, totalCents: o.totalCents, accessToken: null };
-    if (waited >= REPLAY_WAIT_MS) return { ok: false, error: STILL_STARTING };
+    if (waited >= REPLAY_WAIT_MS) return { ok: false, error: STILL_STARTING, code: "STILL_STARTING" };
     await sleep(250);
   }
 }
@@ -654,7 +663,7 @@ async function startPayment(
     return { ok: false, error: PAYMENT_FAILED };
   }
   // The hold ended while HitPay was answering (only possible with a very short hold).
-  if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED };
+  if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED, code: "CHECKOUT_ENDED" };
   return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, totalCents, accessToken: token };
 }
 

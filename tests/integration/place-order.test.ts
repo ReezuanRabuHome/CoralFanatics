@@ -32,7 +32,8 @@ vi.mock("@/env", async (importOriginal) => {
 });
 
 import { checkoutDates } from "@/modules/checkout/rules";
-import { placeOrder, releaseOrder, orderFromAccessCookie, type PlaceOrderInput } from "@/modules/checkout/service";
+import { placeOrder, priceOrder, releaseOrder, orderFromAccessCookie, type PlaceOrderInput } from "@/modules/checkout/service";
+import { isVisibleSpecimen, visibleSpecimenWhere } from "@/modules/storefront/visibility";
 import { placeOrderAction } from "@/modules/checkout/actions";
 
 const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
@@ -175,6 +176,84 @@ describe("placeOrder", () => {
     expect((await db.orderSequence.findUniqueOrThrow({ where: { id: 1 } })).nextValue).toBe(10_002);
     expect(await db.orderItem.count()).toBe(1);
     expect(await paymentRequests()).toHaveLength(1);
+  });
+
+  test("a coral's sellability and the reason it can't be had come from one read of its row", async () => {
+    // Each state of the coral, priced on its own: the message follows the row as read.
+    const words = async () => (await db.$transaction((tx) => priceOrder(tx, [coralLine()], "COLLECTION"))).unavailable.map((u) => u.message);
+    expect(await words()).toEqual([]);
+    const held = await placeOrder(order([coralLine()]), CTX);
+    if (!held.ok) throw new Error(held.error);
+    expect(await words()).toEqual(["CF-SPS-0142 was just bought by someone else."]);
+    await releaseOrder(held.number, "Hold expired", { type: "SYSTEM" });
+    await db.specimen.update({
+      where: { code: f.coral },
+      data: { status: "SOLD", soldAt: new Date(), soldChannel: "IN_STORE", soldPriceCents: 12_000 },
+    });
+    expect(await words()).toEqual(["CF-SPS-0142 was just bought by someone else."]);
+    await db.specimen.update({ where: { code: f.coral }, data: { status: "AVAILABLE", soldAt: null, soldChannel: null, soldPriceCents: null } });
+    await db.specimen.create({
+      data: {
+        code: "CF-SPS-0150",
+        productId: (await db.product.findUniqueOrThrow({ where: { slug: "fox-flame-acropora" } })).id,
+        priceCents: 1,
+        status: "DRAFT",
+      },
+    });
+    await db.product.update({ where: { slug: "fox-flame-acropora" }, data: { status: "ARCHIVED" } });
+    expect(await words()).toEqual(["CF-SPS-0142 is no longer available."]);
+
+    // The row rule (isVisibleSpecimen) is the shop's own rule (visibleSpecimenWhere): the same corals pass both.
+    for (const archived of [true, false]) {
+      if (!archived) await db.product.update({ where: { slug: "fox-flame-acropora" }, data: { status: "PUBLISHED" } });
+      const rows = await db.specimen.findMany({ select: { id: true, status: true, product: { select: { status: true } } } });
+      const byWhere = new Set((await db.specimen.findMany({ where: visibleSpecimenWhere, select: { id: true } })).map((r) => r.id));
+      expect(rows.length).toBe(2);
+      for (const r of rows) expect(isVisibleSpecimen(r), `${r.status}/${r.product.status}`).toBe(byWhere.has(r.id));
+    }
+  });
+
+  test("a coral sold by someone else in the middle of pricing is never called 'no longer available'", async () => {
+    // Another checkout's sale commits right after pricing reads the coral (read committed: later reads in the same
+    // transaction would see it). Whatever pricing decides must come from that one read, so the coral is still priced
+    // as on sale here, and the conditional UPDATE that follows is what turns it into "just bought".
+    // The first coral read is answered, then the sale commits; any other coral read waits for the sale first.
+    let injected = false;
+    let calls = 0;
+    let sold!: () => void;
+    const saleDone = new Promise<void>((r) => (sold = r));
+    const priced = await db.$transaction(async (tx) => {
+      const spied = new Proxy(tx, {
+        get(t, k) {
+          if (k !== "specimen") return t[k as keyof typeof t];
+          return new Proxy(t.specimen, {
+            get(sp, m) {
+              if (m !== "findMany") return sp[m as keyof typeof sp];
+              return async (...args: unknown[]) => {
+                const first = ++calls === 1;
+                if (!first) await saleDone;
+                const rows = await (sp.findMany as (...a: unknown[]) => Promise<unknown>)(...args);
+                if (first) {
+                  await db.specimen.update({
+                    where: { code: f.coral },
+                    data: { status: "SOLD", soldAt: new Date(), soldChannel: "IN_STORE", soldPriceCents: 1 },
+                  });
+                  injected = true;
+                  sold();
+                }
+                return rows;
+              };
+            },
+          });
+        },
+      }) as typeof tx;
+      return priceOrder(spied, [coralLine()], "COLLECTION");
+    });
+    expect(injected).toBe(true);
+    expect(priced.unavailable.map((u) => u.message)).toEqual([]);
+    expect(priced.items.map((i) => i.key)).toEqual([`s:${f.coral}`]);
+    // And the whole checkout, now that it is sold, says it was just bought.
+    expect(await placeOrder(order([coralLine()]), CTX)).toMatchObject({ ok: false, error: "CF-SPS-0142 was just bought by someone else." });
   });
 
   test("twenty orders of 1 against a stock of 5: exactly five win, stock is never oversold", async () => {
@@ -425,7 +504,11 @@ describe("placeOrder", () => {
     expect(c.options).toEqual({ httpOnly: true, sameSite: "lax", secure: false, path: "/", maxAge: 7 * 24 * 60 * 60 });
     expect(await orderFromAccessCookie(c.value)).toMatchObject({ number: "CF-10001" });
     for (let i = 0; i < 9; i++) await placeOrderAction({});
-    expect(await placeOrderAction(order([variantLine(f.salt)]))).toEqual({ ok: false, error: "Too many attempts. Please wait a minute and try again." });
+    expect(await placeOrderAction(order([variantLine(f.salt)]))).toEqual({
+      ok: false,
+      error: "Too many attempts. Please wait a minute and try again.",
+      code: "TOO_MANY",
+    });
     expect(await db.order.count()).toBe(1);
   });
   test("a lost response retried after the window has closed still gets its order", async () => {

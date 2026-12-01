@@ -12,7 +12,12 @@ import { ORDER_COOKIE } from "@/modules/checkout/service";
 import { NotOnThisDevice } from "../NotOnThisDevice";
 import { ClearPaidLines } from "./ClearPaidLines";
 
-export const metadata: Metadata = { title: "Order confirmed" };
+/** The tab title follows what the page shows: "Order confirmed" only for a confirmed order. */
+export async function generateMetadata({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }): Promise<Metadata> {
+  const { order: asked } = await searchParams;
+  const order = await confirmationView((await cookies()).get(ORDER_COOKIE)?.value, typeof asked === "string" ? asked : undefined);
+  return { title: order?.state === "paid" ? "Order confirmed" : order?.state === "received" ? "Payment received" : "Your order" };
+}
 
 /**
  * The order confirmation: the real order, read on the server, shown only to the browser holding its `cf_order`

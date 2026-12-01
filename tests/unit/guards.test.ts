@@ -175,13 +175,13 @@ describe("guards", () => {
       reason: "Guest checkout places an order without an account; limited to 10 attempts a minute per visitor, prices and stock read on the server.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`checkout:\$\{ip\}`, 10, 60_000\)\)\.ok\) return/,
+        /if \(!\(await limitRequest\(`checkout:\$\{ip\}`, 10, 60_000\)\)\.ok\)\s+return/,
         /placeOrder\(input, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
         /httpOnly: true/,
       ],
       alsoCheck: {
         "src/modules/checkout/service.ts": [
-          /visibleSpecimenWhere/,
+          /if \(s && s\.status === "AVAILABLE" && isVisibleSpecimen\(s\) && tree\.coralType\(s\.product\.categoryId\)\)/,
           /visibleProductWhere/,
           /"status" = 'AVAILABLE'/,
           /"onHand" - "reserved" >= \$\{s\.qty\}/,
@@ -197,14 +197,14 @@ describe("guards", () => {
         /if \(!\(await limitRequest\(`lookup:\$\{ip\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
         /return lookupOrder\(input\)/,
       ],
-      alsoCheck: { "src/modules/checkout/lookup.ts": [/timingSafeEqual\(sha256\(email\)/, /return \{ ok: false, error: NOT_FOUND \}/] },
+      alsoCheck: { "src/modules/checkout/lookup.ts": [/timingSafeEqual\(sha256\(email\)/, /return \{ ok: false, error: NOT_FOUND, code: "NOT_FOUND" \}/] },
     },
     // Try again after a failed payment: only with the order's cookie, only while the hold lasts.
     "src/modules/checkout/actions.ts#retryPaymentAction": {
       reason: "Try again opens a new HitPay request for the shopper's own held order; needs its cf_order cookie, 5 a minute per visitor.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`retry:\$\{ip\}`, 5, 60_000\)\)\.ok\) return/,
+        /if \(!\(await limitRequest\(`retry:\$\{ip\}`, 5, 60_000\)\)\.ok\)\s+return/,
         /retryPayment\(String\(number \?\? ""\), \(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
       ],
     },
@@ -213,7 +213,7 @@ describe("guards", () => {
       reason: "The shopper cancels their own unpaid order from the hold panel; needs its cf_order cookie, 20 a minute per visitor.",
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`cancel:\$\{ip\}`, 20, 60_000\)\)\.ok\) return/,
+        /if \(!\(await limitRequest\(`cancel:\$\{ip\}`, 20, 60_000\)\)\.ok\)\s+return/,
         /cancelOrder\(String\(number \?\? ""\), \(await cookies\(\)\)\.get\(ORDER_COOKIE\)\?\.value\)/,
       ],
     },

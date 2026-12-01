@@ -81,14 +81,14 @@ function steps(o: Row): { label: string; done: boolean }[] {
   ];
 }
 
-export async function lookupOrder(input: unknown): Promise<{ ok: true; order: OrderSummary } | { ok: false; error: string }> {
+export async function lookupOrder(input: unknown): Promise<{ ok: true; order: OrderSummary } | { ok: false; error: string; code: "NOT_FOUND" }> {
   const parsed = schema.safeParse(input);
   // Bad input does the same work as a real miss: one lookup and one comparison.
   const number = parsed.success ? parsed.data.number : "CF-00000";
   const email = parsed.success ? parsed.data.email : "";
   const o = await prisma.order.findUnique({ where: { number }, select: { id: true, contactEmail: true } });
   const matched = timingSafeEqual(sha256(email), sha256(o?.contactEmail.toLowerCase() ?? "\u0000no order")) && parsed.success && !!o;
-  if (!matched || !o) return { ok: false, error: NOT_FOUND };
+  if (!matched || !o) return { ok: false, error: NOT_FOUND, code: "NOT_FOUND" };
 
   const full = await prisma.order.findUniqueOrThrow({
     where: { id: o.id },

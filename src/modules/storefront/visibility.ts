@@ -20,6 +20,13 @@ export const visibleSpecimenWhere: Prisma.SpecimenWhereInput = {
   product: { status: { not: "ARCHIVED" } },
 };
 
+/**
+ * The same rule as visibleSpecimenWhere, for a coral row already read (its own status and its species' status).
+ * Checkout decides from the one row it read, so "sellable" and "why not" can never come from two different moments.
+ */
+export const isVisibleSpecimen = (s: { status: string; product: { status: string } }): boolean =>
+  ["AVAILABLE", "RESERVED", "SOLD"].includes(s.status) && s.product.status !== "ARCHIVED";
+
 export const visibleProductWhere: Prisma.ProductWhereInput = {
   status: "PUBLISHED",
   inventoryModel: "QUANTITY",

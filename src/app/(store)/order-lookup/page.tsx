@@ -21,7 +21,7 @@ export default function OrderLookupPage() {
     () => false,
   );
   const [found, setFound] = useState<OrderSummary | null>(null);
-  const [miss, setMiss] = useState<string | null>(null);
+  const [miss, setMiss] = useState<{ text: string; notFound: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -33,7 +33,9 @@ export default function OrderLookupPage() {
     const r = await lookupOrderAction({ number: String(data.get("number") ?? ""), email: String(data.get("email") ?? "") }).catch(() => null);
     setBusy(false);
     if (r?.ok) return setFound(r.order);
-    setMiss(r ? r.error : "We couldn't reach the shop. Check your connection and try again.");
+    setMiss(
+      r ? { text: r.error, notFound: r.code === "NOT_FOUND" } : { text: "We couldn't reach the shop. Check your connection and try again.", notFound: false },
+    );
   }
 
   return (
@@ -58,7 +60,7 @@ export default function OrderLookupPage() {
             </div>
             {miss && (
               <p role="alert" className="t-small text-[#f5a090]">
-                {miss === "We couldn't find that order." ? <>We couldn&rsquo;t find that order. Check the number in your confirmation email.</> : miss}
+                {miss.notFound ? <>{miss.text} Check the number in your confirmation email.</> : miss.text}
               </p>
             )}
             <button className="btn btn-primary btn-lg w-full" disabled={busy}>
