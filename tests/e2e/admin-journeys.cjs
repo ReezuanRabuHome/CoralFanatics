@@ -197,10 +197,9 @@ async function signIn(page, email, { code } = {}) {
     expect((await ownerPage.locator("[data-revenue]").count()) > 0, "no revenue for owner");
   });
 
-  // The order screens became real in Phase 6 (no marker); they stay in the Deep sea check below.
+  // The order and customer screens became real in Phase 6 (no marker); they stay in the Deep sea check below.
   const screens = [
     ["/admin", 6],
-    ["/admin/customers", 6],
     ["/admin/reports", 6],
     ["/admin/settings", 6],
     ["/admin/system", 7],
@@ -216,11 +215,17 @@ async function signIn(page, email, { code } = {}) {
   });
 
   await check("Admin screens are Deep sea throughout (no leftover white panels)", async () => {
+    // A customer's page: the first one in the list (ids aren't fixed).
+    await ownerPage.goto(BASE + "/admin/customers");
+    const customer = await ownerPage.locator("main [data-customer-id] a").first().getAttribute("href");
+    expect(customer && customer.startsWith("/admin/customers/"), `no customer link on /admin/customers: ${customer}`);
     for (const [path] of [
       ...screens,
       ["/admin/orders"],
       ["/admin/orders/CF-10042"],
       ["/admin/orders/CF-10042/packing-slip"],
+      ["/admin/customers"],
+      [customer],
       ["/admin/livestock"],
       ["/admin/livestock/CF-SPS-0142"],
       ["/admin/livestock/new"],

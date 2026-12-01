@@ -7,12 +7,6 @@ import { requirePermission } from "@/modules/auth/session";
 
 /** Admin screens designed in Deliverable 6 and scheduled for Phase 2–6. */
 const sections: Record<string, { title: string; what: string[]; permission: Permission; phase: 3 | 6 | 7 }> = {
-  customers: {
-    title: "Customers",
-    permission: "customers.view",
-    phase: 6,
-    what: ["Customer records and order history", "Internal notes", "PDPA data export and anonymisation"],
-  },
   reports: {
     title: "Reports",
     permission: "reports.view",

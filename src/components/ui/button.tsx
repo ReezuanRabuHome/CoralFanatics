@@ -13,6 +13,8 @@ const buttonVariants = cva(
         quiet: "bg-surface-3 text-fg hover:bg-line",
         ghost: "text-fg-2 hover:bg-surface-3 hover:text-fg",
         danger: "border border-warn bg-transparent text-fg hover:bg-[color-mix(in_oklab,var(--color-warn)_18%,transparent)]",
+        /** The one red primary in the admin: confirming an action that can't be undone (Anonymise customer). */
+        destructive: "bg-danger text-danger-fg hover:bg-[color-mix(in_oklab,var(--color-danger)_85%,var(--color-fg))]",
       },
       size: { sm: "h-8 px-3 text-[13px]", md: "h-10 px-4 text-[14px]", lg: "h-12 px-5 text-[15px]" },
     },

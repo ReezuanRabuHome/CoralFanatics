@@ -17,9 +17,11 @@ const PAID_ORDERS = {
   slip: { method: "DELIVERY", corals: 1, sizes: [3], name: "Journey Packer", phone: "+65 9123 4504" },
   review: { method: "COLLECTION", corals: 0, sizes: [1], name: "Journey Reviewer", phone: "+65 9123 4505", review: "Paid twice: check HitPay" },
   refund: { method: "COLLECTION", corals: 0, sizes: [2], name: "Journey Refunder", phone: "+65 9123 4506" },
+  // Already collected: the customer has no open order, so the Owner can anonymise them (customers journey).
+  leaver: { method: "COLLECTION", corals: 0, sizes: [1], name: "Journey Leaver", phone: "+65 9123 4507", collected: true },
 } as const satisfies Record<
   string,
-  { method: "COLLECTION" | "DELIVERY"; corals: number; sizes: readonly number[]; name: string; phone: string; review?: string }
+  { method: "COLLECTION" | "DELIVERY"; corals: number; sizes: readonly number[]; name: string; phone: string; review?: string; collected?: boolean }
 >;
 export type PaidOrderKey = keyof typeof PAID_ORDERS;
 
@@ -83,6 +85,7 @@ async function paidOrder(
   const subtotal = corals.reduce((n, c) => n + c.priceCents, 0) + sizes.reduce((n, s) => n + s.qty * s.item.variant.priceCents, 0);
   const fee = delivery ? 1500 : 0;
   const review = "review" in spec ? spec.review : null;
+  const collected = "collected" in spec && spec.collected;
   const order = await tx.order.create({
     data: {
       number,
@@ -90,8 +93,9 @@ async function paidOrder(
       contactEmail: email,
       contactName: spec.name,
       contactPhone: spec.phone,
-      status: "CONFIRMED",
+      status: collected ? "COMPLETED" : "CONFIRMED",
       paymentStatus: "PAID",
+      fulfilmentStatus: collected ? "COLLECTED" : "UNFULFILLED",
       fulfilmentMethod: spec.method,
       scheduledDate: today,
       scheduledWindow: "12:00 – 16:00",
@@ -213,6 +217,12 @@ async function paidOrder(
         createdAt: now,
       },
       { orderId: order.id, field: "PAYMENT", fromValue: "PENDING", toValue: "PAID", actorType: "WEBHOOK", note: "Paid through HitPay", createdAt: now },
+      ...(collected
+        ? [
+            { orderId: order.id, field: "FULFILMENT" as const, fromValue: "UNFULFILLED", toValue: "COLLECTED", actorType: "SYSTEM" as const, createdAt: now },
+            { orderId: order.id, field: "ORDER" as const, fromValue: "CONFIRMED", toValue: "COMPLETED", actorType: "SYSTEM" as const, createdAt: now },
+          ]
+        : []),
     ],
   });
   await tx.auditLog.create({

@@ -89,6 +89,8 @@
   --color-focus: #9fc0ff;
   --color-gold-text: #ebc455; /* top menu words (client request) */
   --color-attention: #f5c46a; /* admin "needs review" and "in checkout" words and panels: 4.5:1+ on surface and surface-2 */
+  --color-danger: #ff6b6b; /* the one red button: Anonymise customer (navy text on it, 6:1+) */
+  --color-danger-fg: #0a1733;
 
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans); /* admin headings (unchanged) */
@@ -123,6 +125,8 @@
   --color-focus: #9fc0ff;
   --color-gold-text: #ebc455; /* top menu words (client request) */
   --color-attention: #f5c46a; /* admin "needs review" and "in checkout" words and panels: 4.5:1+ on surface and surface-2 */
+  --color-danger: #ff6b6b; /* the one red button: Anonymise customer (navy text on it, 6:1+) */
+  --color-danger-fg: #0a1733;
   color-scheme: dark;
 }
 /* Client request (30 Nov): every page is dark navy, checkout included. The reading
@@ -145,6 +149,8 @@
   --color-focus: #9fc0ff;
   --color-gold-text: #ebc455; /* top menu words (client request) */
   --color-attention: #f5c46a; /* admin "needs review" and "in checkout" words and panels: 4.5:1+ on surface and surface-2 */
+  --color-danger: #ff6b6b; /* the one red button: Anonymise customer (navy text on it, 6:1+) */
+  --color-danger-fg: #0a1733;
   color-scheme: dark;
 }
 /* Dark ground behind the page when the browser overscrolls on actinic pages. */
@@ -170,6 +176,8 @@ html:has(body .surface-actinic[data-surface]) {
     --color-accent: #000;
     --color-accent-fg: #fff;
     --color-attention: #000;
+    --color-danger: #000;
+    --color-danger-fg: #fff;
     color-scheme: light;
   }
 }

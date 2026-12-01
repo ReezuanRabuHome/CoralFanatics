@@ -23,6 +23,8 @@ const pairs = [
   ["field", "surface-2", 3],
   ["attention", "surface", 4.5],
   ["attention", "surface-2", 4.5],
+  ["danger-fg", "danger", 4.5],
+  ["danger", "surface-2", 3],
 ];
 
 function block(selector) {

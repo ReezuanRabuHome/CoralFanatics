@@ -1,6 +1,7 @@
 /**
  * Order journeys (Phase 6): the orders list and its tabs, the order page (advance, cancel, refund, review), the
- * packing slip and the export, on iPad and phone. Tasks 3 and 5 add their journeys to this file.
+ * packing slip and the export, on iPad and phone; the customers list and page, and the Owner's PDPA tools (Task 3).
+ * Task 5 adds its journeys to this file.
  *
  *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup
  *   npm run build && DATABASE_URL=$DATABASE_URL_TEST npm start
@@ -446,6 +447,119 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     }
   });
 
+  // ── Customers and the PDPA tools (Task 3) ──
+  /** A customer's row in the list as shown (the table row on wide screens, the card on a phone and iPad). */
+  const customerRow = (page, name) => page.locator("[data-customer-id]").filter({ visible: true }).filter({ hasText: name });
+  /** Opens a customer's page from the list, found by name. */
+  async function openCustomer(page, name) {
+    await go(page, `${BASE}/admin/customers?q=${encodeURIComponent(name)}`);
+    await customerRow(page, name).getByRole("link", { name }).click();
+    await page.waitForURL(/\/admin\/customers\/[^/?]+$/);
+    await page.getByRole("heading", { level: 1, name }).waitFor();
+    await settled(page);
+  }
+
+  await check("Customers: Staff see name and phone only", async () => {
+    await go(staff, BASE + "/admin/customers");
+    await staff.getByRole("heading", { level: 1, name: "Customers" }).waitFor();
+    const list = await staff.locator("main").innerText();
+    expect(list.includes("Journey Packer") && list.includes("+65 9123 4504"), "the list doesn't show the customer's name and phone");
+    expect(!list.includes("@e2e.test"), "Staff see customer emails in the list");
+    expect((await staff.getByRole("link", { name: "Export to Excel" }).count()) === 0, "Staff are offered the customer export");
+    await noSidewaysScroll(staff, "customers list on iPad");
+    await openCustomer(staff, "Journey Packer");
+    const text = await staff.locator("main").innerText();
+    expect(!text.includes("@e2e.test"), "Staff see the customer's email on their page");
+    expect(!text.includes("10 Bayfront Avenue"), "Staff see the customer's addresses on their page");
+    expect((await staff.getByRole("region", { name: "Privacy (PDPA)" }).count()) === 0, "Staff are offered the PDPA tools");
+    expect((await staff.getByRole("button", { name: "Anonymise" }).count()) === 0, "Staff are offered Anonymise");
+    // Their orders link to the order page.
+    await staff.getByRole("list", { name: "Orders" }).getByRole("link", { name: ORDERS.slip }).click();
+    await staff.waitForURL(new RegExp(`/admin/orders/${ORDERS.slip}$`));
+  });
+
+  await check("Owner anonymises a customer after typing their email", async () => {
+    // A customer with an open order: refused, in plain words.
+    await openCustomer(owner, "Journey Packer");
+    const pdpa = owner.getByRole("region", { name: "Privacy (PDPA)" });
+    await pdpa.getByText("One order is still open.", { exact: false }).waitFor();
+    await pdpa.getByRole("button", { name: "Anonymise" }).click();
+    let dialog = owner.getByRole("dialog");
+    await dialog.getByLabel("Type their email to confirm").fill("journey-slip@e2e.test");
+    await dialog.getByRole("button", { name: "Anonymise customer" }).click();
+    await dialog.getByText("Wait until open orders are finished or cancelled.").waitFor();
+    await dialog.getByRole("button", { name: "Keep customer" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const packer = (await db.query(`SELECT "contactName" FROM "Order" WHERE number = $1`, [ORDERS.slip])).rows[0];
+    expect(packer.contactName === "Journey Packer", `the refused customer's order now names ${packer.contactName}`);
+
+    // A customer whose order is finished: export their data, then anonymise.
+    const n = ORDERS.leaver;
+    await openCustomer(owner, "Journey Leaver");
+    const id = owner.url().split("/").pop();
+    const [download] = await Promise.all([owner.waitForEvent("download"), owner.getByRole("link", { name: "Export data" }).click()]);
+    expect(
+      download.suggestedFilename() === `coral-fanatics-customer-${id}-${new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)}.json`,
+      `file name ${download.suggestedFilename()}`,
+    );
+    mkdirSync("test-results", { recursive: true });
+    const file = `test-results/${BROWSER}-customer-data.json`;
+    await download.saveAs(file);
+    const raw = readFileSync(file, "utf8");
+    const data = JSON.parse(raw);
+    expect(data.customer.email === "journey-leaver@e2e.test" && data.orders.map((o) => o.number).join() === n, "the export isn't this customer's");
+    const others = [...new Set(raw.match(/[a-z0-9.-]+@e2e\.test/g))].filter((e) => e !== "journey-leaver@e2e.test");
+    expect(others.length === 0, `the export names other people: ${others.join(", ")}`);
+    // An email still waiting to go: anonymise cancels it.
+    const queued = (
+      await db.query(`INSERT INTO "EmailOutbox" (id, "to", template, payload) VALUES ($1, $2, 'order-cancelled', $3) RETURNING id`, [
+        `e2e-${Date.now()}`,
+        "journey-leaver@e2e.test",
+        JSON.stringify({ number: n, customer: { name: "Journey Leaver", email: "journey-leaver@e2e.test" } }),
+      ])
+    ).rows[0].id;
+
+    await owner.getByRole("region", { name: "Privacy (PDPA)" }).getByRole("button", { name: "Anonymise" }).click();
+    dialog = owner.getByRole("dialog");
+    await dialog.getByText("This can't be undone.", { exact: false }).waitFor();
+    await dialog.getByText("Their orders, with the items, amounts, payments", { exact: false }).waitFor();
+    // The one red button on the screen: navy text on red, not gold.
+    const confirm = dialog.getByRole("button", { name: "Anonymise customer" });
+    const colours = await confirm.evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
+    expect(colours[0] === "rgb(255, 107, 107)", `the Anonymise customer button is ${colours[0]}`);
+    const email = dialog.getByLabel("Type their email to confirm");
+    await email.fill("journey-leaver@e2e.tes");
+    await confirm.click();
+    await dialog.getByText("Type the customer's email exactly as it is shown.").waitFor();
+    await email.fill("Journey-Leaver@E2E.test");
+    await confirm.click();
+    await dialog.waitFor({ state: "detached" });
+    await owner.getByRole("heading", { level: 1, name: "Anonymised customer" }).waitFor();
+    await owner.getByRole("status").filter({ hasText: "Customer anonymised." }).waitFor();
+    await settled(owner);
+    const page = await owner.locator("main").innerText();
+    expect(!page.includes("Journey Leaver") && !page.includes("journey-leaver@e2e.test") && !page.includes("9123 4507"), "the page still shows personal data");
+    expect((await owner.getByRole("button", { name: "Anonymise" }).count()) === 0, "Anonymise is still offered");
+    await noSidewaysScroll(owner, "anonymised customer on iPad");
+
+    const order = (await db.query(`SELECT "contactName", "contactEmail", "contactPhone", "totalCents" FROM "Order" WHERE number = $1`, [n])).rows[0];
+    expect(
+      order.contactName === "Anonymised customer" && order.contactEmail === `anon-${id}@invalid` && order.contactPhone === null,
+      `the order still holds ${JSON.stringify(order)}`,
+    );
+    expect(order.totalCents > 0, "the order's money is gone");
+    const mail = (await db.query(`SELECT status::text, "to", payload FROM "EmailOutbox" WHERE id = $1`, [queued])).rows[0];
+    expect(
+      mail.status === "CANCELLED" && mail.to === "anonymised" && JSON.stringify(mail.payload) === JSON.stringify({ number: n }),
+      `the queued email is ${JSON.stringify(mail)}`,
+    );
+
+    // Still in the list, with the order count.
+    await go(owner, `${BASE}/admin/customers?q=${encodeURIComponent("Anonymised customer")}`);
+    const row = owner.locator(`[data-customer-id="${id}"]`).filter({ visible: true });
+    expect((await row.innerText()).includes("Anonymised customer"), "the anonymised customer isn't in the list");
+  });
+
   await check("Phone: no sideways scroll", async () => {
     const p = await fresh(phone);
     await signIn(p, "staff@e2e.test");
@@ -464,6 +578,11 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     await p.getByRole("dialog").getByRole("button", { name: "Close" }).click();
     await go(p, `${BASE}/admin/orders/${ORDERS.slip}/packing-slip`);
     await noSidewaysScroll(p, "packing slip on a phone");
+    await go(p, BASE + "/admin/customers");
+    expect((await customerRow(p, "Journey Packer").count()) === 1, "the phone list doesn't show the customer");
+    await noSidewaysScroll(p, "customers list on a phone");
+    await openCustomer(p, "Journey Packer");
+    await noSidewaysScroll(p, "customer page on a phone");
   });
 
   await check("No JavaScript errors", async () => {
