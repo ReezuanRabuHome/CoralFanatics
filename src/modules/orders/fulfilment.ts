@@ -1,0 +1,84 @@
+import { can, type Permission, type Role } from "@/modules/auth/permissions";
+
+/**
+ * The order rules the screens and the service share (Deliverable 6 §6, Phase 6 spec Goal 3 and Decision 1).
+ * Pure: no database, no framework.
+ *
+ * Fulfilment moves one step at a time along the order's own path; cancelling is a separate action, never a step.
+ *   Collection: Unfulfilled → Preparing → Ready for collection → Collected
+ *   Delivery:   Unfulfilled → Preparing → Out for delivery → Delivered
+ */
+
+export type FulfilmentMethod = "COLLECTION" | "DELIVERY";
+export type FulfilmentStatus = "UNFULFILLED" | "PREPARING" | "READY_FOR_COLLECTION" | "OUT_FOR_DELIVERY" | "COLLECTED" | "DELIVERED" | "CANCELLED";
+export type PaymentStatus = "UNPAID" | "PENDING" | "PAID" | "FAILED" | "EXPIRED" | "REFUNDED" | "PARTIALLY_REFUNDED";
+export type OrderStatus = "PENDING_PAYMENT" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "EXPIRED";
+
+export const FULFILMENT_STATUSES: readonly FulfilmentStatus[] = [
+  "UNFULFILLED",
+  "PREPARING",
+  "READY_FOR_COLLECTION",
+  "OUT_FOR_DELIVERY",
+  "COLLECTED",
+  "DELIVERED",
+  "CANCELLED",
+];
+export const PAYMENT_STATUSES: readonly PaymentStatus[] = ["UNPAID", "PENDING", "PAID", "FAILED", "EXPIRED", "REFUNDED", "PARTIALLY_REFUNDED"];
+export const METHODS: readonly FulfilmentMethod[] = ["COLLECTION", "DELIVERY"];
+
+const PATH: Record<FulfilmentMethod, readonly FulfilmentStatus[]> = {
+  COLLECTION: ["UNFULFILLED", "PREPARING", "READY_FOR_COLLECTION", "COLLECTED"],
+  DELIVERY: ["UNFULFILLED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"],
+};
+
+/** Fulfilment that is still to do (the "To fulfil" tab). */
+export const OPEN_FULFILMENT: readonly FulfilmentStatus[] = ["UNFULFILLED", "PREPARING", "READY_FOR_COLLECTION", "OUT_FOR_DELIVERY"];
+
+/** The one step after `status` on the method's path, or null (finished, cancelled, or another method's step). */
+export function nextFulfilment(method: FulfilmentMethod, status: FulfilmentStatus): FulfilmentStatus | null {
+  const path = PATH[method];
+  const i = path.indexOf(status);
+  return i >= 0 && i < path.length - 1 ? path[i + 1]! : null;
+}
+
+/** The step before `to` on the method's path, or null when `to` isn't a step an order can be advanced to. */
+export function previousFulfilment(method: FulfilmentMethod, to: FulfilmentStatus): FulfilmentStatus | null {
+  const path = PATH[method];
+  const i = path.indexOf(to);
+  return i > 0 ? path[i - 1]! : null;
+}
+
+export const canAdvance = (method: FulfilmentMethod, from: FulfilmentStatus, to: FulfilmentStatus): boolean => nextFulfilment(method, from) === to;
+
+/** Money came in (and may have gone back): such an order is cancelled by the Owner only. */
+export const isPaidStatus = (s: PaymentStatus): boolean => s === "PAID" || s === "PARTIALLY_REFUNDED" || s === "REFUNDED";
+
+/** The permission cancelling needs: the Owner's `orders.cancelPaid` once money came in, otherwise `orders.fulfil`. */
+export const cancelPermission = (paymentStatus: PaymentStatus): Permission => (isPaidStatus(paymentStatus) ? "orders.cancelPaid" : "orders.fulfil");
+
+/** Whether a role may cancel an order with this payment status (the screens ask; the service checks with `can`). */
+export function canCancel({ paymentStatus, role }: { paymentStatus: PaymentStatus; role: Role }): boolean {
+  return can({ id: "-", role, status: "ACTIVE", grantedPermissions: [] }, cancelPermission(paymentStatus));
+}
+
+export const FULFILMENT_LABEL: Record<FulfilmentStatus, string> = {
+  UNFULFILLED: "Unfulfilled",
+  PREPARING: "Preparing",
+  READY_FOR_COLLECTION: "Ready for collection",
+  OUT_FOR_DELIVERY: "Out for delivery",
+  COLLECTED: "Collected",
+  DELIVERED: "Delivered",
+  CANCELLED: "Cancelled",
+};
+
+export const PAYMENT_LABEL: Record<PaymentStatus, string> = {
+  UNPAID: "Unpaid",
+  PENDING: "Pending",
+  PAID: "Paid",
+  FAILED: "Failed",
+  EXPIRED: "Expired",
+  REFUNDED: "Refunded",
+  PARTIALLY_REFUNDED: "Partially refunded",
+};
+
+export const METHOD_LABEL: Record<FulfilmentMethod, string> = { COLLECTION: "Collection", DELIVERY: "Delivery" };

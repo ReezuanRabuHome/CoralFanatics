@@ -15,6 +15,9 @@ import { isValidRecipient, type EmailTransport } from "@/modules/email/transport
  * A failure adds one to `attempts`, records the error's name and a short message, and tries again after 1, 5, 15 and
  * 60 minutes. The fifth failure marks the row FAILED. An address that isn't an email address, and a row that can't be
  * rendered, fail at once: retrying can't help.
+ *
+ * An email about an order whose customer was anonymised (PDPA, Phase 6) is never sent: the row is marked CANCELLED
+ * and its address and payload are cut down to the order number, so nothing personal stays in a row that won't go out.
  */
 
 export const OUTBOX_BATCH = 20;
@@ -24,7 +27,9 @@ const LEASE_MINUTES = 10;
 
 type Claimed = { id: string; to: string; template: string; payload: unknown; attempts: number };
 
-export type OutboxRun = { sent: number; failed: number; retrying: number };
+export type OutboxRun = { sent: number; failed: number; retrying: number; cancelled: number };
+
+export const ANONYMISED_NOTE = "Customer anonymised; not sent";
 
 /** The error's class and a short message, with no stack and no long text. Transports never put secrets in either. */
 const describe = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : "unknown error").replace(/\s+/g, " ").slice(0, 200);
@@ -39,10 +44,30 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
       ORDER BY "sendAfter", id LIMIT ${OUTBOX_BATCH} FOR UPDATE SKIP LOCKED)
     RETURNING id, "to", template, payload, attempts`;
 
-  const run: OutboxRun = { sent: 0, failed: 0, retrying: 0 };
+  // The orders in this batch whose customer has been anonymised (one query for the batch).
+  const numbers = [
+    ...new Set(rows.flatMap((r) => (typeof (r.payload as OrderEmailPayload)?.number === "string" ? [(r.payload as OrderEmailPayload).number] : []))),
+  ];
+  const anonymised = new Set(
+    numbers.length
+      ? (await prisma.order.findMany({ where: { number: { in: numbers }, customer: { anonymisedAt: { not: null } } }, select: { number: true } })).map(
+          (o) => o.number,
+        )
+      : [],
+  );
+
+  const run: OutboxRun = { sent: 0, failed: 0, retrying: 0, cancelled: 0 };
   for (const row of rows) {
     const payload = row.payload as OrderEmailPayload;
     const order = typeof payload?.number === "string" ? payload.number : "unknown order";
+    if (anonymised.has(order)) {
+      run.cancelled++;
+      await prisma.emailOutbox.updateMany({
+        where: { id: row.id, status: "PENDING" },
+        data: { status: "CANCELLED", to: "anonymised", payload: { number: order }, lastError: ANONYMISED_NOTE },
+      });
+      continue;
+    }
     const fail = async (error: string) => {
       run.failed++;
       console.error(`[worker] email ${row.template} for ${order} failed for good: ${error}`);

@@ -723,6 +723,8 @@ enum EmailStatus {
   PENDING
   SENT
   FAILED
+  /// Never sent on purpose: the order's customer was anonymised before the worker reached it.
+  CANCELLED
 }
 
 model AuditLog {

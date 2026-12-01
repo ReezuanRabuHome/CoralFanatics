@@ -18,9 +18,11 @@ export type Permission =
   | "orders.view"
   | "orders.fulfil"
   | "orders.refund"
+  | "orders.cancelPaid"
   | "customers.view"
   | "customers.viewFull"
   | "customers.export"
+  | "customers.pdpa"
   | "reports.view"
   | "settings.manage"
   | "users.manage"
@@ -50,16 +52,18 @@ const BASE: Record<Role, readonly Permission[]> = {
     "orders.view",
     "orders.fulfil",
     "orders.refund",
+    "orders.cancelPaid",
     "customers.view",
     "customers.viewFull",
     "customers.export",
+    "customers.pdpa",
     "reports.view",
     "settings.manage",
     "users.manage",
     "audit.view",
     "system.view",
   ],
-  // No financial actions, no settings, no customer export; users only when the Owner grants it.
+  // No financial actions (cancelling a paid order, refunds), no settings, no customer export or PDPA tools; users only when the Owner grants it.
   DEVELOPER: [
     "dashboard.view",
     "dashboard.revenue",

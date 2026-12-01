@@ -24,9 +24,11 @@ const expected: Record<Permission, [boolean, boolean, boolean]> = {
   "orders.view": [true, true, true],
   "orders.fulfil": [true, true, true],
   "orders.refund": [false, true, false],
+  "orders.cancelPaid": [false, true, false],
   "customers.view": [true, true, true],
   "customers.viewFull": [true, true, false],
   "customers.export": [false, true, false],
+  "customers.pdpa": [false, true, false],
   "reports.view": [true, true, false],
   "settings.manage": [false, true, false],
   "users.manage": [false, true, false],
@@ -71,6 +73,12 @@ describe("permission matrix", () => {
   test("a developer manages users only when granted", () => {
     expect(can(user("DEVELOPER"), "users.manage")).toBe(false);
     expect(can(user("DEVELOPER", { grantedPermissions: ["users.manage"] }), "users.manage")).toBe(true);
+  });
+
+  test("no one can be granted the Owner's money and PDPA actions", () => {
+    for (const role of ["DEVELOPER", "STAFF"] as const)
+      for (const p of ["orders.cancelPaid", "orders.refund", "customers.pdpa"] as const)
+        expect(can(user(role, { grantedPermissions: [p] }), p), `${role} ${p}`).toBe(false);
   });
 
   test("staff cannot be granted user management", () => {

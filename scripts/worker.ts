@@ -34,7 +34,7 @@ async function steps(transport: ReturnType<typeof transportFromEnv>, clock: () =
   }
   try {
     const r = await sendDueEmails(clock(), transport);
-    parts.push(`emails sent ${r.sent}, retrying ${r.retrying}, failed ${r.failed}`);
+    parts.push(`emails sent ${r.sent}, retrying ${r.retrying}, failed ${r.failed}${r.cancelled ? `, ${r.cancelled} skipped (customer anonymised)` : ""}`);
   } catch (e) {
     console.error(`[worker] email run failed: ${name(e)}`);
   }

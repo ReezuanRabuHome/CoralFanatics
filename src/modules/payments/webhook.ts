@@ -321,8 +321,8 @@ async function tellOwner(tx: Tx, o: LockedOrder, reason: string, e: HitPayEvent,
   });
 }
 
-/** The order as the emails show it, read inside this transaction (lines: corals first by code, then sizes by name). */
-async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<OrderEmailPayload> {
+/** The order as the emails show it, read inside this transaction (lines: corals first by code, then sizes by name). The orders service uses it too. */
+export async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<OrderEmailPayload> {
   const full = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
     include: {

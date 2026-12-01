@@ -682,12 +682,15 @@ export type ReleaseActor = { type: ActorType; userId?: string };
  * It acts only while the order is PENDING_PAYMENT and not PAID, decided on the locked order row, so against the
  * payment webhook exactly one of "paid" and "released" wins. A second call is a no-op ({ released: false }).
  * It succeeds on archived sizes and species: a customer's hold is never stranded.
+ *
+ * `inTransaction` (staff cancelling from the admin, Phase 6) runs last, in the same transaction and still under the
+ * order row lock, with the order as it was locked; whatever it throws rolls the whole release back.
  */
 export async function releaseOrder(
   orderNumber: string,
   reason: string,
   actor: ReleaseActor,
-  opts: { status?: "EXPIRED" | "CANCELLED" } = {},
+  opts: { status?: "EXPIRED" | "CANCELLED"; inTransaction?: (tx: Tx, order: { id: string; paymentStatus: string }) => Promise<void> } = {},
 ): Promise<{ released: boolean }> {
   const to = opts.status ?? "EXPIRED";
   const userId = actor.type === "USER" ? (actor.userId ?? null) : null;
@@ -750,6 +753,7 @@ export async function releaseOrder(
           data: { orderId: o.id, field: "PAYMENT", fromValue: o.paymentStatus, toValue: "EXPIRED", actorType: actor.type, userId, note: reason },
         });
       await tx.payment.updateMany({ where: { orderId: o.id, status: { in: ["CREATED", "PENDING"] } }, data: { status: "EXPIRED" } });
+      if (opts.inTransaction) await opts.inTransaction(tx, { id: o.id, paymentStatus: o.paymentStatus });
       return { released: true };
     }, TX),
   );

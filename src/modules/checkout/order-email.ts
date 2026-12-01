@@ -1,5 +1,6 @@
 /**
- * The order emails the payment webhook queues in EmailOutbox and the worker sends (Phase 5 spec, decision 8).
+ * The order emails the payment webhook (Phase 5 spec, decision 8) and the orders service (Phase 6) queue in
+ * EmailOutbox and the worker sends.
  * Pure (no database, no secrets, no "server-only"), so the worker can import it under tsx.
  *
  * The payload holds everything the templates show, taken in the same transaction that marked the order paid,
@@ -11,7 +12,18 @@ export const ORDER_CONFIRMATION_TEMPLATE = "order-confirmation";
 export const ORDER_NEW_OWNER_TEMPLATE = "order-new-owner";
 /** To the customer when their payment arrived after the hold ended and some items had sold: it will be refunded. */
 export const ORDER_PAID_LATE_TEMPLATE = "order-paid-late";
-export type OrderEmailTemplate = typeof ORDER_CONFIRMATION_TEMPLATE | typeof ORDER_NEW_OWNER_TEMPLATE | typeof ORDER_PAID_LATE_TEMPLATE;
+/** To the customer when staff advance the order (Phase 6), unless they tick "Don't email the customer". */
+export const READY_FOR_COLLECTION_TEMPLATE = "ready-for-collection";
+export const OUT_FOR_DELIVERY_TEMPLATE = "out-for-delivery";
+/** To the customer when staff cancel the order (Phase 6). `paidCents` says what was paid (0: nothing was charged). */
+export const ORDER_CANCELLED_TEMPLATE = "order-cancelled";
+export type OrderEmailTemplate =
+  | typeof ORDER_CONFIRMATION_TEMPLATE
+  | typeof ORDER_NEW_OWNER_TEMPLATE
+  | typeof ORDER_PAID_LATE_TEMPLATE
+  | typeof READY_FOR_COLLECTION_TEMPLATE
+  | typeof OUT_FOR_DELIVERY_TEMPLATE
+  | typeof ORDER_CANCELLED_TEMPLATE;
 
 export type OrderEmailItem = {
   /** The product or species name. */
@@ -60,7 +72,10 @@ export type OrderEmailPayload = {
    * reason. Absent on the new-order and confirmation emails.
    */
   reviewFor?: string;
-  /** What this payment actually took, in cents (null when HitPay's amount couldn't be read); absent means the order total. */
+  /**
+   * What this payment actually took, in cents (null when HitPay's amount couldn't be read); absent means the order total.
+   * On the cancelled email: everything paid on the order (0 when nothing was charged).
+   */
   paidCents?: number | null;
 };
 

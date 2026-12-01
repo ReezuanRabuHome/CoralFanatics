@@ -1,9 +1,12 @@
 import { store } from "@/config/placeholders";
 import { formatPrice } from "@/lib/money";
 import {
+  ORDER_CANCELLED_TEMPLATE,
   ORDER_CONFIRMATION_TEMPLATE,
   ORDER_NEW_OWNER_TEMPLATE,
   ORDER_PAID_LATE_TEMPLATE,
+  OUT_FOR_DELIVERY_TEMPLATE,
+  READY_FOR_COLLECTION_TEMPLATE,
   type OrderEmailAddress,
   type OrderEmailPayload,
   type OrderEmailTemplate,
@@ -11,8 +14,9 @@ import {
 
 /**
  * The order emails (Phase 5 spec, decision 8): the confirmation, the owner's new-order (or "needs a look") notice,
- * and the customer's note when a payment came too late and will be refunded. Pure: no database, no secrets, no "server-only", so the worker
- * and the tests can render without a server. Plain HTML with inline styles, no images, no links, no tracking, and a
+ * and the customer's note when a payment came too late and will be refunded; and, from Phase 6, the customer's
+ * "ready for collection", "out for delivery" and "cancelled" emails, queued when staff advance or cancel. Pure: no
+ * database, no secrets, no "server-only", so the worker and the tests can render without a server. Plain HTML with inline styles, no images, no links, no tracking, and a
  * text copy. Every customer-supplied string (name, address, note, item titles) goes through `esc` before it reaches
  * the HTML; the text copy is plain text and needs no escaping. Unconfirmed shop details print as they are in
  * placeholders.ts ("... to be confirmed"), so they stay identifiable.
@@ -194,12 +198,57 @@ function paidLate(p: OrderEmailPayload): RenderedEmail {
   return { subject: title, html, text };
 }
 
-export function renderEmail(template: OrderEmailTemplate, payload: OrderEmailPayload): RenderedEmail {
-  if (template === ORDER_CONFIRMATION_TEMPLATE) return confirmation(payload);
-  if (template === ORDER_NEW_OWNER_TEMPLATE) return ownerNew(payload);
-  if (template === ORDER_PAID_LATE_TEMPLATE) return paidLate(payload);
-  throw new Error(`Unknown email template: ${String(template).slice(0, 40)}`);
+/** The "questions" block every customer email ends with: the order number to quote and the shop's details. */
+const contactBlock = (p: OrderEmailPayload): Block => ({
+  heading: "Questions about your order",
+  lines: [`Contact us and quote ${p.number}.`, [`Phone: ${store.phone}`, `Email: ${store.email}`].join("\n"), store.name],
+});
+
+function readyForCollection(p: OrderEmailPayload): RenderedEmail {
+  const blocks: Block[] = [
+    { lines: [`Hi ${p.customer.name},`, `Your order ${p.number} is ready. Please bring your order number when you collect it.`] },
+    ...fulfilmentRows(p, "customer").map((r) => ({ heading: r.label, lines: [r.lines.join("\n")] })),
+    "items",
+    contactBlock(p),
+  ];
+  const title = `Your order ${p.number} is ready for collection`;
+  const { html, text } = layout(title, p, blocks);
+  return { subject: title, html, text };
 }
 
-export const isOrderEmailTemplate = (t: string): t is OrderEmailTemplate =>
-  t === ORDER_CONFIRMATION_TEMPLATE || t === ORDER_NEW_OWNER_TEMPLATE || t === ORDER_PAID_LATE_TEMPLATE;
+function outForDelivery(p: OrderEmailPayload): RenderedEmail {
+  const blocks: Block[] = [
+    { lines: [`Hi ${p.customer.name},`, `Your order ${p.number} has left the shop and is on its way to you.`] },
+    ...fulfilmentRows(p, "customer").map((r) => ({ heading: r.label, lines: [r.lines.join("\n")] })),
+    "items",
+    contactBlock(p),
+  ];
+  const title = `Your order ${p.number} is out for delivery`;
+  const { html, text } = layout(title, p, blocks);
+  return { subject: title, html, text };
+}
+
+function cancelled(p: OrderEmailPayload): RenderedEmail {
+  const paid = p.paidCents ?? 0;
+  const money = paid > 0 ? `We'll refund the ${formatPrice(paid)} you paid. Refunds go back to the way you paid.` : "It wasn't paid, so nothing was charged.";
+  const blocks: Block[] = [{ lines: [`Hi ${p.customer.name},`, `We have cancelled your order ${p.number}. ${money}`] }, "items", contactBlock(p)];
+  const title = `Your order ${p.number} has been cancelled`;
+  const { html, text } = layout(title, p, blocks);
+  return { subject: title, html, text };
+}
+
+const RENDER: Record<OrderEmailTemplate, (p: OrderEmailPayload) => RenderedEmail> = {
+  [ORDER_CONFIRMATION_TEMPLATE]: confirmation,
+  [ORDER_NEW_OWNER_TEMPLATE]: ownerNew,
+  [ORDER_PAID_LATE_TEMPLATE]: paidLate,
+  [READY_FOR_COLLECTION_TEMPLATE]: readyForCollection,
+  [OUT_FOR_DELIVERY_TEMPLATE]: outForDelivery,
+  [ORDER_CANCELLED_TEMPLATE]: cancelled,
+};
+
+export const isOrderEmailTemplate = (t: string): t is OrderEmailTemplate => Object.hasOwn(RENDER, t);
+
+export function renderEmail(template: OrderEmailTemplate, payload: OrderEmailPayload): RenderedEmail {
+  if (!isOrderEmailTemplate(template)) throw new Error(`Unknown email template: ${String(template).slice(0, 40)}`);
+  return RENDER[template](payload);
+}

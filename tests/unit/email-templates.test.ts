@@ -142,6 +142,43 @@ describe("email templates", () => {
     expect(late.html).toContain("We&#39;ll refund your payment.");
   });
 
+  test("ready for collection: where and when to collect, the items, and the shop's details", () => {
+    const p = payload({ fulfilment: { method: "COLLECTION", date: "2026-12-03", window: "12:00 – 16:00" }, customerNote: "<b>side door</b>" });
+    const m = renderEmail("ready-for-collection", p);
+    expect(m.subject).toBe("Your order CF-10043 is ready for collection");
+    for (const part of [m.html, m.text]) {
+      expect(part).toContain("CF-SPS-0142");
+      expect(part).toContain("3 Dec 2026");
+      expect(part).toContain(store.address);
+      expect(part).toContain(store.phone);
+    }
+    expect(m.text).toContain("Hi Sam Tan,");
+    expect(m.html).not.toContain("<b>side door</b>");
+    expect(m.html).not.toMatch(/<img|<script|<link/i);
+  });
+
+  test("out for delivery: the address it's going to", () => {
+    const m = renderEmail("out-for-delivery", payload({ customer: { name: "Sam <i>Tan</i>", email: "sam@example.com", phone: null } }));
+    expect(m.subject).toBe("Your order CF-10043 is out for delivery");
+    for (const part of [m.html, m.text]) {
+      expect(part).toContain("1 Orchard Road");
+      expect(part).toContain("238801");
+      expect(part).toContain("CF-SPS-0142");
+    }
+    expect(m.html).toContain("Sam &lt;i&gt;Tan&lt;/i&gt;");
+  });
+
+  test("cancelled: a paid order is told it will be refunded, an unpaid one that nothing was charged", () => {
+    const paid = renderEmail("order-cancelled", payload({ paidCents: 22_500 }));
+    expect(paid.subject).toBe("Your order CF-10043 has been cancelled");
+    expect(paid.text).toContain("We have cancelled your order CF-10043.");
+    expect(paid.text).toContain("We'll refund the S$225.00 you paid");
+    expect(paid.text).toContain(store.phone);
+    const unpaid = renderEmail("order-cancelled", payload({ paidCents: 0 }));
+    expect(unpaid.text).toContain("It wasn't paid, so nothing was charged.");
+    expect(unpaid.text).not.toContain("refund");
+  });
+
   test("an unknown template is refused", () => {
     expect(() => renderEmail("nope" as never, payload())).toThrow(/template/i);
   });

@@ -326,12 +326,12 @@ describe("email outbox", () => {
     const row = await queue();
     const future = await queue({ sendAfter: new Date(now.getTime() + 60_000) });
     const { sent, transport } = recording();
-    expect(await sendDueEmails(now, transport)).toEqual({ sent: 1, failed: 0, retrying: 0 });
+    expect(await sendDueEmails(now, transport)).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 0 });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ id: row.id, to: "sam@example.com", subject: "Your order CF-10043 is confirmed", order: "CF-10043" });
     expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "SENT", attempts: 0, lastError: null, sentAt: now });
     expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: future.id } })).toMatchObject({ status: "PENDING" });
-    expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 0, retrying: 0 });
+    expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 0, retrying: 0, cancelled: 0 });
   });
 
   test("emails retry with backoff and stop at five", async () => {
@@ -350,19 +350,19 @@ describe("email outbox", () => {
       [3, 15],
       [4, 60],
     ] as const) {
-      expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 0, retrying: 1 });
+      expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 0, retrying: 1, cancelled: 0 });
       const s = await state();
       expect(s).toMatchObject({ status: "PENDING", attempts, lastError: "EmailSendError: Resend answered 500" });
       expect(s.sendAfter).toEqual(new Date(now.getTime() + wait * 60_000));
       // Not due a second early.
-      expect(await sendDueEmails(new Date(s.sendAfter.getTime() - 1000), transport)).toEqual({ sent: 0, failed: 0, retrying: 0 });
+      expect(await sendDueEmails(new Date(s.sendAfter.getTime() - 1000), transport)).toEqual({ sent: 0, failed: 0, retrying: 0, cancelled: 0 });
       now = s.sendAfter;
     }
     expect(now).toEqual(at(1 + 5 + 15 + 60));
     // The fifth failure ends it.
-    expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 1, retrying: 0 });
+    expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 1, retrying: 0, cancelled: 0 });
     expect(await state()).toMatchObject({ status: "FAILED", attempts: 5 });
-    expect(await sendDueEmails(at(10_000), transport)).toEqual({ sent: 0, failed: 0, retrying: 0 });
+    expect(await sendDueEmails(at(10_000), transport)).toEqual({ sent: 0, failed: 0, retrying: 0, cancelled: 0 });
     error.mockRestore();
   });
 
@@ -371,7 +371,7 @@ describe("email outbox", () => {
     const row = await queue({ sendAfter: t0 });
     let fail = true;
     const { transport } = recording(() => (fail ? new Error("down") : null));
-    expect(await sendDueEmails(t0, transport)).toMatchObject({ retrying: 1 });
+    expect(await sendDueEmails(t0, transport)).toMatchObject({ retrying: 1, cancelled: 0 });
     fail = false;
     const later = new Date(t0.getTime() + 61_000);
     expect(await sendDueEmails(later, transport)).toMatchObject({ sent: 1 });
@@ -383,7 +383,7 @@ describe("email outbox", () => {
     const row = await queue({ to: "Email to be confirmed" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { sent, transport } = recording();
-    expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 1, retrying: 0 });
+    expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 1, retrying: 0, cancelled: 0 });
     expect(sent).toHaveLength(0);
     expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({
       status: "FAILED",
@@ -401,7 +401,7 @@ describe("email outbox", () => {
     const a = await queue({ template: "mystery" });
     const b = await db.emailOutbox.create({ data: { to: "sam@example.com", template: ORDER_CONFIRMATION_TEMPLATE, payload: { number: "CF-10044" } } });
     const { sent, transport } = recording();
-    expect(await sendDueEmails(new Date(), transport)).toEqual({ sent: 0, failed: 2, retrying: 0 });
+    expect(await sendDueEmails(new Date(), transport)).toEqual({ sent: 0, failed: 2, retrying: 0, cancelled: 0 });
     expect(sent).toHaveLength(0);
     for (const r of [a, b]) expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ status: "FAILED" });
     error.mockRestore();
