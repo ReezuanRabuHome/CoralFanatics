@@ -19,6 +19,7 @@ import { PrismaClient } from "../src/generated/prisma/client";
 import type { FulfilmentStatus, OrderStatus, PaymentStatus } from "../src/generated/prisma/enums";
 import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "./seed-data";
 import { limitConcurrency } from "../src/lib/queue";
+import { baseCategory } from "../src/modules/catalog/base-catalogue";
 import { processPhoto } from "../src/modules/media/process";
 import { mediaStorage, type MediaStorage } from "../src/modules/media/storage";
 
@@ -126,14 +127,20 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
     if (existing) return prisma.category.update({ where: { id: existing.id }, data });
     return prisma.category.create({ data: { ...data, slug, parentId } });
   }
-  const corals = await category("Corals", "corals", null, true, 1);
-  const marine = await category("Marine life", "marine-life", null, true, 2);
-  const equipment = await category("Equipment", "equipment", null, false, 3);
-  const additives = await category("Additives", "additives", null, false, 4);
+  // The groups and the sub-categories the shop links to come from the base catalogue (npm run catalogue:base), so
+  // the TEST shop and a real one have the same tree; TEST runs also put back a changed name or order.
+  const base = (parentId: string | null, ...path: string[]) => {
+    const c = baseCategory(...path);
+    return category(c.name, c.slug, parentId, c.isLivestock, c.sortOrder, c.specimenCode);
+  };
+  const corals = await base(null, "corals");
+  const marine = await base(null, "marine-life");
+  const equipment = await base(null, "equipment");
+  const additives = await base(null, "additives");
   // Coral categories carry the three-letter ID code. Mushrooms are a sub-category of Soft corals (SFT).
-  const sps = await category("SPS", "sps", corals.id, true, 0, "SPS");
-  const lps = await category("LPS", "lps", corals.id, true, 1, "LPS");
-  const sft = await category("Soft corals", "soft-corals", corals.id, true, 2, "SFT");
+  const sps = await base(corals.id, "corals", "sps");
+  const lps = await base(corals.id, "corals", "lps");
+  const sft = await base(corals.id, "corals", "soft-corals");
   const coralCats: Record<CoralType, { id: string }> = { sps, lps, mushrooms: sft };
   // Earlier seeds had Mushrooms directly under Corals with CF-MUS codes: remove those TEST leftovers.
   await prisma.specimen.deleteMany({ where: { code: { startsWith: "CF-MUS-" } } });
@@ -145,8 +152,8 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
     await prisma.category.delete({ where: { id: oldMushrooms.id } });
   }
   const sectionParent: Record<SampleProduct["section"], { id: string }> = {
-    fish: await category("Fish", "fish", marine.id, true, 1),
-    invertebrates: await category("Invertebrates", "invertebrates", marine.id, true, 2),
+    fish: await base(marine.id, "marine-life", "fish"),
+    invertebrates: await base(marine.id, "marine-life", "invertebrates"),
     equipment,
     additives,
   };

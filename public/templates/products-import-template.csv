@@ -1,4 +1,4 @@
 ﻿category path,name,brand,size,sku,price,compare at,stock,low stock at,description,livestock
-Equipment > Pumps,Wavemaker 4000,Sample Brand,,,129.00,149.00,4,1,"A quiet DC wavemaker, 4,000 L/h.",no
-Additives > Balling,Magnesium Supplement,Sample Brand,500 ml,,24.90,,10,3,Liquid magnesium for reef tanks.,no
-Additives > Balling,Magnesium Supplement,Sample Brand,1 L,,39.90,,6,2,Liquid magnesium for reef tanks.,no
+Equipment,Wavemaker 4000,Sample Brand,,,129.00,149.00,4,1,"A quiet DC wavemaker, 4,000 L/h.",no
+Additives,Magnesium Supplement,Sample Brand,500 ml,,24.90,,10,3,Liquid magnesium for reef tanks.,no
+Additives,Magnesium Supplement,Sample Brand,1 L,,39.90,,6,2,Liquid magnesium for reef tanks.,no
