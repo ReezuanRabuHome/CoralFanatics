@@ -1,8 +1,30 @@
 import { readFileSync } from "node:fs";
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+
+/**
+ * The race path: a save elsewhere takes a SKU between the commit's check and its write. The real writer runs, then
+ * (when `race.on`) the same transaction inserts a SKU it has just used, so PostgreSQL itself raises the unique clash.
+ */
+const race = vi.hoisted(() => ({ on: false }));
+vi.mock("@/modules/catalog/products", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/modules/catalog/products")>();
+  return {
+    ...real,
+    createImportedDrafts: async (...args: Parameters<typeof real.createImportedDrafts>) => {
+      const out = await real.createImportedDrafts(...args);
+      if (race.on) {
+        const [tx] = args;
+        const v = await tx.productVariant.findFirstOrThrow({ where: { sku: "PUMP-1" } });
+        await tx.productVariant.create({ data: { productId: v.productId, name: "Clash", sku: "PUMP-1", priceCents: 100 } });
+      }
+      return out;
+    },
+  };
+});
 
 const { seed } = await import("../../prisma/seed");
 const imp = await import("@/modules/catalog/import");
+const products = await import("@/modules/catalog/products");
 const { actorOf, createUser, db, resetData } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -172,6 +194,56 @@ describe("product import", () => {
     );
     expect(await counts()).toEqual(before);
     expect(await db.product.count({ where: { name: "Pump A" } })).toBe(0);
+  });
+
+  test("a SKU taken by a save elsewhere while importing refuses in words and writes nothing", async () => {
+    const file = csv("Equipment > Pumps,Pump A,,,PUMP-1,10,,1,,,no", "Equipment > Pumps,Pump B,,,,10,,1,,,no");
+    const before = await counts();
+    race.on = true;
+    try {
+      expect(fail(await imp.commitImport(actorOf(owner), file, "race.csv"))).toBe(
+        "Another change was saved while importing. Choose the file again to check it.",
+      );
+    } finally {
+      race.on = false;
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  test("the writer checks the permissions itself", async () => {
+    const input = [
+      {
+        categoryId: (await db.category.findFirstOrThrow({ where: { slug: "pumps" } })).id,
+        name: "Direct",
+        variants: [{ name: "One", priceCents: 100, lowStockThreshold: 0 }],
+      },
+    ];
+    await expect(db.$transaction((tx) => products.createImportedDrafts(tx, actorOf(staff), input, "Opening stock (import)"))).rejects.toThrow(
+      "You don't have permission to import products.",
+    );
+    expect(await db.product.count({ where: { name: "Direct" } })).toBe(0);
+  });
+
+  test("prices: thousands separators and spaces are fine, a minus is not", async () => {
+    const r = ok(
+      await imp.previewImport(
+        actorOf(owner),
+        csv(
+          'Equipment > Pumps,Pump A,,,,"1,299.00",,"1,000",,,no',
+          "Equipment > Pumps,Pump B,,,, 12.90 ,,1,,,no",
+          "Equipment > Pumps,Pump C,,,,-1,,1,,,no",
+          'Equipment > Pumps,Pump D,,,,"12,90",,1,,,no',
+          'Equipment > Pumps,Pump E,,,,"1,2999",,"10,00",,,no',
+        ),
+      ),
+    );
+    expect(r.rows.map((x) => [x.line, x.outcome, x.priceCents, x.stock, x.message])).toEqual([
+      [2, "new product", 129900, 1000, undefined],
+      [3, "new product", 1290, 1, undefined],
+      [4, "error", undefined, undefined, 'The price "-1" isn\'t a price in S$, like 12.90.'],
+      [5, "error", undefined, undefined, 'The price "12,90" isn\'t a price in S$, like 12.90.'],
+      [6, "error", undefined, undefined, 'The price "1,2999" isn\'t a price in S$, like 12.90. The stock "10,00" must be a whole number, 0 or more.'],
+    ]);
   });
 
   test("unknown category path is a row error", async () => {

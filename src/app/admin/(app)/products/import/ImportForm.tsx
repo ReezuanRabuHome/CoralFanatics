@@ -42,13 +42,18 @@ function Outcome({ row }: { row: ImportRow }) {
 
 /**
  * Choose a CSV file: the server checks every row and the preview lists what each would become. Nothing is written
- * until Import is pressed, and Import stays off while any row has an error. Import sends the same file again; the
- * server checks it all over again before writing.
+ * until Import is pressed, and Import stays off while any row has an error.
+ * The file's bytes are read once, when it is chosen, and the picker is cleared: choosing the same file again (fixed in
+ * Excel) always checks it afresh, and Import sends exactly the bytes that were checked, never a newer copy from disk.
+ * The server checks them all over again before writing.
  */
 export function ImportForm() {
   const ready = useHydrated();
   const input = useRef<HTMLInputElement>(null);
+  /** The bytes that were checked, as a file of their own (so a later edit on disk can't change what is imported). */
   const [file, setFile] = useState<File>();
+  /** Only the latest choice's answer counts, if a slow check for an earlier choice comes back after it. */
+  const latest = useRef(0);
   const [preview, setPreview] = useState<ImportPreview>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<"checking" | "importing">();
@@ -61,23 +66,35 @@ export function ImportForm() {
     return fd;
   };
 
-  async function check(f: File | undefined) {
-    setFile(f);
+  async function check(chosen: File | undefined) {
+    const turn = ++latest.current;
+    setFile(undefined);
     setPreview(undefined);
     setError(undefined);
     setDone(undefined);
     setOnlyErrors(false);
-    if (!f) return;
-    if (f.size > MAX_BYTES) return setError(TOO_BIG);
+    if (!chosen) return;
+    if (chosen.size > MAX_BYTES) return setError(TOO_BIG);
     setBusy("checking");
     try {
-      const r = await previewImportAction(form(f));
+      let snapshot: File;
+      try {
+        snapshot = new File([await chosen.arrayBuffer()], chosen.name, { type: chosen.type || "text/csv" });
+      } catch {
+        return setError("That file couldn't be read. Choose it again.");
+      } finally {
+        // Cleared once read, so choosing the same file again (after fixing it) starts a fresh check.
+        if (input.current) input.current.value = "";
+      }
+      const r = await previewImportAction(form(snapshot));
+      if (turn !== latest.current) return;
       if (!r.ok) return setError(r.error);
+      setFile(snapshot);
       setPreview({ rows: r.rows, ready: r.ready, summary: r.summary });
     } catch {
-      setError(ACTION_FAILED);
+      if (turn === latest.current) setError(ACTION_FAILED);
     } finally {
-      setBusy(undefined);
+      if (turn === latest.current) setBusy(undefined);
     }
   }
 
@@ -91,7 +108,6 @@ export function ImportForm() {
       setDone({ products: r.products, sizes: r.sizes });
       setPreview(undefined);
       setFile(undefined);
-      if (input.current) input.current.value = "";
     } catch {
       setError(ACTION_FAILED);
     } finally {
@@ -114,7 +130,9 @@ export function ImportForm() {
           onChange={(e) => check(e.currentTarget.files?.[0])}
           className="mt-1 block min-h-11 w-full max-w-md rounded-[6px] border border-field bg-surface-2 px-3 py-2 text-fg file:mr-3 file:h-9 file:rounded-[4px] file:border-0 file:bg-surface-3 file:px-3 file:font-semibold file:text-fg"
         />
-        <p className="mt-2 text-[14px] text-fg-2">Choosing a file checks it. Nothing is saved until you press Import.</p>
+        <p className="mt-2 text-[14px] text-fg-2">
+          Choosing a file checks it. Nothing is saved until you press Import. After fixing the file, choose it again.
+        </p>
       </Card>
 
       <div aria-live="polite" className="space-y-3">
@@ -135,7 +153,10 @@ export function ImportForm() {
         <Card aria-labelledby="import-preview" className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h2 id="import-preview" className="text-[17px] font-semibold">
+              <p className="text-[14px] text-fg-2" data-import-file>
+                Checked: <span className="break-all text-fg">{file?.name}</span>
+              </p>
+              <h2 id="import-preview" className="mt-0.5 text-[17px] font-semibold">
                 {summaryText(preview.summary)}
               </h2>
               <p className="mt-0.5 text-[14px] text-fg-2">

@@ -6,7 +6,7 @@ import type { Actor } from "@/modules/auth/session";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, Refusal, requireCan, run, type Result } from "@/modules/shared/service";
 import { slugify } from "./categories";
-import { audit, CHANGED, CORALS_ELSEWHERE, UNIQUE_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, TX, type Tx } from "./product-common";
+import { audit, CHANGED, CORALS_ELSEWHERE, UNIQUE_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, NO_IMPORT, TX, type Tx } from "./product-common";
 import { rollUpStock, type StockState } from "@/modules/inventory/stock";
 import type { ProductQuery, ProductSortKey, ProductType } from "./product-query";
 import { requireCodedCategory, requireSameGroup, uniqueCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
@@ -218,8 +218,11 @@ async function insertDraft(tx: Tx, actor: Actor, d: Fields, livestock: boolean, 
  * The CSV import's write (modules/catalog/import.ts), inside its one transaction: each product as a draft, through the
  * same checks and writes as the editor (category not Corals, brand held still, SKU rules, sizes' limits), with opening
  * stock as RECEIVED movements carrying `reason`. Writes no audit row: the import writes one for the whole file.
+ * Checks catalog.edit and catalog.price itself, like every other writer here, whatever its caller has checked.
  */
 export async function createImportedDrafts(tx: Tx, actor: Actor, products: unknown[], reason: string): Promise<{ sizes: number; openingStock: number }> {
+  await requireCan(actor, "catalog.edit", NO_IMPORT);
+  await requireCan(actor, "catalog.price", NO_IMPORT);
   const taken = await takenSkus(tx);
   let sizes = 0;
   let openingStock = 0;

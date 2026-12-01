@@ -746,8 +746,21 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     );
     await noSidewaysScroll(lister, "import page on iPad");
 
-    await lister.getByLabel("CSV file").setInputFiles("public/templates/products-import-template.csv");
-    await lister.getByRole("heading", { name: "2 new products with 3 sizes" }).waitFor();
+    // First the file with a mistake (a price with three decimals), then the same file name fixed: the picker is
+    // cleared after each check, so choosing "products.csv" again checks the new bytes.
+    const fixed = readFileSync("public/templates/products-import-template.csv");
+    const broken = Buffer.from(fixed.toString("utf8").replace("24.90", "24.999"), "utf8");
+    const picker = lister.getByLabel("CSV file");
+    await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: broken });
+    const firstPreview = lister.getByRole("region", { name: "2 new products with 2 sizes; 1 row has errors" });
+    await firstPreview.waitFor();
+    await firstPreview.locator("tr[data-import-line]").getByText('The price "24.999" isn\'t a price in S$, like 12.90.').waitFor();
+    expect(await lister.getByRole("button", { name: "Import", exact: true }).isDisabled(), "Import is on while a row has an error");
+    expect((await picker.inputValue()) === "", "the picker still holds the file after the check");
+    expect((await lister.locator("[data-import-file]").innerText()).trim() === "Checked: products.csv", "the checked file's name isn't shown");
+    await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: fixed });
+    await lister.getByRole("region", { name: "2 new products with 3 sizes" }).waitFor();
+    expect((await lister.locator("[data-import-file]").innerText()).trim() === "Checked: products.csv", "the checked file's name isn't shown");
     const outcomes = await lister.locator("tr[data-import-line] td:nth-child(2)").allInnerTexts();
     expect(outcomes.map((o) => o.trim()).join(",") === "New product,New product,New size", `outcomes: ${outcomes.join(", ")}`);
     // Nothing is written by the preview.

@@ -1,4 +1,5 @@
 import "server-only";
+import type { z } from "zod";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { parseDollars } from "@/lib/money";
@@ -6,7 +7,7 @@ import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { refuse, Refusal, requireCan, run, type Result } from "@/modules/shared/service";
 import { CsvError, parseCsvRows, type CsvRow } from "./csv";
-import { CORALS_ELSEWHERE, type Tx } from "./product-common";
+import { CORALS_ELSEWHERE, NO_IMPORT, type Tx } from "./product-common";
 import { createImportedDrafts, normSku, productFields, variantSchema } from "./products";
 import { suggestSku } from "./sku";
 
@@ -23,7 +24,7 @@ export const MAX_BYTES = 1_000_000;
 /** The size a product gets when its row leaves "size" empty. */
 export const DEFAULT_SIZE = "Standard";
 export const OPENING_NOTE = "Opening stock (import)";
-export const NO_IMPORT = "You don't have permission to import products.";
+export { NO_IMPORT };
 export const TOO_BIG = "The file is larger than 1 MB. Split it into smaller files.";
 export const NOT_UTF8 = "Save the file as CSV UTF-8 in Excel and try again.";
 const RACE = "Another change was saved while importing. Choose the file again to check it.";
@@ -114,21 +115,28 @@ async function snapshot(db: Tx | typeof prisma): Promise<Snapshot> {
 const firstIssue = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
   r.success ? null : (r.error?.issues[0]?.message ?? "This value isn't valid.");
 
-/** A price in S$ ("12.90", "12", "S$12.90") as cents, within the editor's limit. */
+/**
+ * Excel's thousands separators ("1,299.00", "S$1,000", "1,000") are dropped when the grouping is right (threes after
+ * the first group); anything else with a comma ("12,90", "1,2999") is left as typed, so it is refused.
+ */
+const ungroup = (raw: string) => (/^(S?\$)?\d{1,3}(,\d{3})+(\.\d+)?$/.test(raw) ? raw.replace(/,/g, "") : raw);
+
+/** A price in S$ ("12.90", "12", "S$12.90", "1,299.00") as cents, within the editor's limit. */
 function money(label: string, raw: string, errors: string[]): number | undefined {
-  const cents = parseDollars(raw);
+  const cents = parseDollars(ungroup(raw));
   if (cents === null) return void errors.push(`The ${label} "${raw}" isn't a price in S$, like 12.90.`);
   // Whole cents of 0 or more by now, so only the editor's top limit can fail.
   if (firstIssue(variantSchema.shape.priceCents.safeParse(cents))) return void errors.push(`The ${label} "${raw}" is too high.`);
   return cents;
 }
 
-/** A whole number, 0 or more, within the editor's limit. Empty is 0. */
-function whole(label: string, raw: string, errors: string[]): number {
+/** A whole number, 0 or more ("1,000" is fine), within the limit of the editor's own field for it. Empty is 0. */
+function whole(label: string, raw: string, field: z.ZodType, errors: string[]): number {
   if (raw === "") return 0;
-  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  const plain = ungroup(raw);
+  const n = /^\d+$/.test(plain) ? Number(plain) : NaN;
   if (Number.isNaN(n)) errors.push(`The ${label} "${raw}" must be a whole number, 0 or more.`);
-  else if (firstIssue(variantSchema.shape.lowStockThreshold.safeParse(n))) errors.push(`The ${label} "${raw}" is too high.`);
+  else if (firstIssue(field.safeParse(n))) errors.push(`The ${label} "${raw}" is too high.`);
   else return n;
   return 0;
 }
@@ -211,8 +219,8 @@ function readRow(row: CsvRow, snap: Snapshot): Parsed {
   if (!cell(5)) errors.push("Enter the price in S$, like 12.90.");
   else out.priceCents = money("price", cell(5), errors);
   if (cell(6)) out.compareAtPriceCents = money("compare-at price", cell(6), errors) ?? null;
-  out.stock = whole("stock", cell(7), errors);
-  out.lowStock = whole("low-stock number", cell(8), errors);
+  out.stock = whole("stock", cell(7), variantSchema.shape.openingStock, errors);
+  out.lowStock = whole("low-stock number", cell(8), variantSchema.shape.lowStockThreshold, errors);
 
   const descriptionIssue = firstIssue(productFields.shape.description.safeParse(out.description));
   if (descriptionIssue) errors.push(descriptionIssue);

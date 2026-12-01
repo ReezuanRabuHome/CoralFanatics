@@ -1,7 +1,7 @@
 /**
  * A small CSV reader (RFC 4180) for files saved by Excel, with no dependency:
  * - a byte order mark at the start is removed;
- * - rows end with CRLF or LF (mixed is fine); the line end after the last row is optional, and one empty line after it is ignored;
+ * - rows end with CRLF, LF or a lone CR (old Mac files; mixed is fine); the line end after the last row is optional, and one empty line after it is ignored;
  * - a field in double quotes can hold commas, line breaks and doubled quotes ("" is one quote);
  * - Excel's "sep=," first line is skipped;
  * - a quote that is opened and never closed is an error naming the line it opened on.
@@ -23,7 +23,7 @@ export type CsvRow = { line: number; cells: string[] };
 export function parseCsvRows(input: string): CsvRow[] {
   let text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
   let line = 1;
-  const sep = /^sep=,(\r\n|\n|$)/.exec(text);
+  const sep = /^sep=,(\r\n|\n|\r|$)/.exec(text);
   if (sep) {
     text = text.slice(sep[0].length);
     line = 2;
@@ -54,7 +54,8 @@ export function parseCsvRows(input: string): CsvRow[] {
         }
         continue;
       }
-      if (ch === "\n") line++;
+      // A line break inside quotes stays in the field; it still moves the line count on (CRLF counts once).
+      if (ch === "\n" || (ch === "\r" && text[i + 1] !== "\n")) line++;
       field += ch;
       i++;
       continue;
@@ -67,9 +68,9 @@ export function parseCsvRows(input: string): CsvRow[] {
       cells.push(field);
       field = "";
       i++;
-    } else if (ch === "\n" || (ch === "\r" && text[i + 1] === "\n")) {
+    } else if (ch === "\n" || ch === "\r") {
       endRow();
-      i += ch === "\r" ? 2 : 1;
+      i += ch === "\r" && text[i + 1] === "\n" ? 2 : 1;
       line++;
       rowLine = line;
     } else {

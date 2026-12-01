@@ -59,6 +59,16 @@ describe("parseCsv", () => {
     expect(parseCsv(',"",x\n')).toEqual([["", "", "x"]]);
   });
 
+  test("a lone CR (old Mac line ends) ends a row too, and counts as a line inside quotes", () => {
+    expect(parseCsv("a,b\r1,2\r3,4\r")).toEqual([
+      ["a", "b"],
+      ["1", "2"],
+      ["3", "4"],
+    ]);
+    expect(parseCsv('a\r"x\ry"')).toEqual([["a"], ["x\ry"]]);
+    expect(parseCsvRows('a\r"two\rlines"\rlast').map((r) => r.line)).toEqual([1, 2, 4]);
+  });
+
   test("Excel's sep=, first line is skipped", () => {
     expect(parseCsv("sep=,\r\na,b\r\n1,2\r\n")).toEqual([
       ["a", "b"],
