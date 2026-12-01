@@ -16,7 +16,7 @@
   alias dc='docker compose -f deploy/docker-compose.prod.yml'
   ```
 
-- The database container must be running (`dc ps` shows `db` healthy). On a new droplet, do steps 1 to 4 of the first deploy in [deploy](deploy.md) first, with the settings files from the password manager.
+- The database container must be running (`dc ps` shows `db` healthy). On a new droplet, do steps 1 to 4 of the first deploy in [deploy](deploy.md) first (the tools, the repository with its deploy key, the firewall's first part, the settings files from the password manager, the database).
 - Backups are named by the time they were taken, in UTC: `coralfanatics-20270105-191500Z.dump.age` is 5 Jan 2027, 19:15 UTC (6 Jan, 03:15 in Singapore). They are in `/var/backups/coralfanatics/daily/` (the newest 30) and `monthly/` (the newest 12).
 
 ## Steps: monthly restore test
@@ -78,7 +78,7 @@ Agree this with the owner first. Everything written after the backup was taken (
    dc run --rm worker npx prisma migrate deploy
    dc up -d app worker
    ```
-   On a new droplet, start everything instead (Caddy isn't running yet), then carry on with steps 6 to 8 of the first deploy in [deploy](deploy.md) (DNS, the firewall's second part, the visitor address check):
+   On a new droplet, start everything instead (Caddy isn't running yet), then carry on with steps 6 and 7 of the first deploy in [deploy](deploy.md) (Cloudflare and the DNS records, the firewall's second part), then the visitor-address check in step 8. Skip step 5b and the rest of step 8: the backup already has the product groups and the Owner.
    ```bash
    dc up -d
    ```

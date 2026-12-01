@@ -27,42 +27,62 @@ alias dc='docker compose -f deploy/docker-compose.prod.yml'
 
 Build on GitHub Actions or another computer, never on the droplet: a Next.js build can need more memory than the server has. The production compose file has no build section, so it can't build by accident. CI already builds both images on every push (job `image`), without publishing them.
 
+From a clean checkout of the commit you deploy:
+
 ```bash
-docker build --target app    -t coralfanatics-app:$(git rev-parse --short HEAD) .
-docker build --target worker -t coralfanatics-worker:$(git rev-parse --short HEAD) .
+docker build --platform linux/amd64 --target app    -t coralfanatics-app:$(git rev-parse --short HEAD) .
+docker build --platform linux/amd64 --target worker -t coralfanatics-worker:$(git rev-parse --short HEAD) .
+docker image inspect -f '{{.Architecture}}' coralfanatics-app:$(git rev-parse --short HEAD) coralfanatics-worker:$(git rev-parse --short HEAD)
 ```
 
-For the launch build only, add `--build-arg SITE_INDEXABLE=true` to the `app` build and set `SITE_INDEXABLE=true` in `.env.production`. The "keep out of search engines" header is fixed when the image is built, so both must change together.
+The last line must print `amd64` twice: the droplet is x86-64. An Apple Silicon Mac builds arm64 images unless told otherwise, and those stop on the droplet with "exec format error" (and would carry the wrong sharp build). The image tag is the short commit, and the server checks out that same commit, so its deploy files match the images.
+
+**Never ship a `.next/standalone` folder built on a dev machine.** A local `next build` copies `.env` into it. The images build the shop inside Docker, and `.dockerignore` keeps every `.env` file out.
+
+From the launch build on, every production app build adds `--build-arg SITE_INDEXABLE=true`, with `SITE_INDEXABLE=true` in `.env.production`. The "keep out of search engines" header is fixed when the image is built, so both must change together. Staging builds never add it.
 
 The base images are pinned to a minor version (`node:22.23-bookworm-slim`, `postgres:17.12`, `caddy:2.11`), so a rebuild for a rollback gets the same versions. Raise them on purpose, for example monthly with the security updates.
 
-Get the images to the server through the shop's GitHub container registry (GHCR, free for a private repository), or copy them directly: `docker save coralfanatics-app:<tag> coralfanatics-worker:<tag> | ssh <server> docker load`.
+Copying the images directly is the supported route: `docker save coralfanatics-app:<tag> coralfanatics-worker:<tag> | ssh <server> docker load`. If the shop later publishes them to its GitHub container registry (GHCR, free for a private repository), tag them on the server after `docker pull`, or compose looks for `coralfanatics-app` on Docker Hub and stops with "pull access denied":
+
+```bash
+docker tag ghcr.io/<org>/coralfanatics-app:<tag>    coralfanatics-app:<tag>
+docker tag ghcr.io/<org>/coralfanatics-worker:<tag> coralfanatics-worker:<tag>
+```
 
 ## First deploy
 
-1. On the server: Docker with the Compose plugin, `age` and (for off-site backups) `rclone`: `sudo apt install age rclone`. A 2 GB swap file. `ufw` allowing SSH (22) only from where you work.
-2. The firewall for the website: a **DigitalOcean Cloud Firewall** (free, in the DigitalOcean dashboard, outside the droplet) on the droplet, allowing 80 and 443 from Cloudflare's ranges only (https://www.cloudflare.com/ips/) once the DNS records are proxied, and 22 from where you work. `ufw` can't do this part: Docker's published ports bypass its rules, so with ufw alone the shop stays open to everyone.
+The steps match the [deploy runbook](../docs/runbooks/deploy.md), which has every command.
+
+1. On the server (Ubuntu 24.04 LTS, x86-64): Docker with the Compose plugin, `git`, `age` and (for off-site backups) `rclone`: `sudo apt install git age rclone`. `rclone version` must be v1.59 or later (the first with the `Cloudflare` provider; otherwise install a current one from rclone.org), and `age --version` must print a version. A 2 GB swap file. `ufw` allowing SSH (22) only from where you work, and SSH with keys only. Clone the private repository to `/opt/coralfanatics` with a read-only deploy key (GitHub, the repository's **Settings > Deploy keys**, "Allow write access" off), and check out the tag you deploy.
+2. The firewall, first part: a **DigitalOcean Cloud Firewall** (free, in the DigitalOcean dashboard, outside the droplet) on the droplet, allowing 22 from where you work and, for now, 80 and 443 from everywhere, so Let's Encrypt can reach Caddy for the first certificate. `ufw` can't do the website part: Docker's published ports bypass its rules, so with ufw alone the shop stays open to everyone.
 3. Settings, one file each (every file says what each line is):
    ```bash
    for f in .env.production db.env backup.env .env; do cp "deploy/$f.example" "deploy/$f"; done
    chmod 600 deploy/.env.production deploy/db.env deploy/backup.env
    ```
-   Fill in every empty value. The database password goes in `db.env` and again inside `DATABASE_URL` in `.env.production`. `.env` holds `CF_IMAGE_TAG`, the image tag to run.
+   Fill in every empty value. The database password goes in `db.env` and again inside `DATABASE_URL` in `.env.production`. `BETTER_AUTH_URL` is exactly `https://coralfanatics.com.sg` on production. `.env` holds `CF_IMAGE_TAG`, the image tag to run.
 4. Start the database: `dc up -d db`.
 5. Create the tables: `dc run --rm worker npx prisma migrate deploy`.
-6. Start everything: `dc up -d`. Caddy gets the certificate on its first start.
-7. Create the first Owner: `dc run --rm worker npm run admin:create-owner -- --email <the owner's email>`. It prints a one-time invite link.
-8. Check: `curl https://coralfanatics.com.sg/api/health` answers `{"db":"ok","outbox":0}`, and `dc ps` shows `app` as healthy.
+   - 5b. Create the shop's product groups: `dc run --rm worker npm run catalogue:base`. A fresh database has no product groups, and the admin can't create top-level ones. It adds the groups and the sub-categories the shop's menu links to, adds no products, and changes nothing that already exists.
+6. In Cloudflare, **SSL/TLS**: Custom, **Full (strict)**. Leave **Always Use HTTPS** off; Caddy redirects itself. Then point the domain and `www` at the droplet with proxied A records only (no AAAA), and start everything: `dc up -d`. Caddy gets the certificate on its first start. Check: `curl -fsS -o /dev/null -w '%{http_code}\n' https://coralfanatics.com.sg/api/health` prints `200`. A `301` or `308`, or "too many redirects" in a browser, means the SSL mode isn't Full (strict): Flexible (or Automatic, which can choose Flexible before the droplet has a certificate) sends plain HTTP to Caddy, which redirects it to HTTPS for ever.
+7. The firewall, second part: change the Cloud Firewall's 80 and 443 rules to Cloudflare's ranges only (https://www.cloudflare.com/ips/). Keep **Always Use HTTPS** off from now on: renewals use Let's Encrypt's plain-HTTP check, which arrives through Cloudflare. To turn it on, move to a Cloudflare Origin CA certificate first (the comment above the site block in the `Caddyfile`).
+8. Create the first Owner: `dc run --rm worker npm run admin:create-owner -- --email <the owner's email>`. It prints a one-time invite link. Then check the app sees visitors' own addresses (the session query in the runbook, step 8).
+
+Check: `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok","outbox":0}`, and `dc ps` shows `app` as healthy.
 
 The app and the worker stop with an error naming the line (the worker at start, the app on its first request, so its health check fails) when a setting they can't run without is blank: `DATABASE_URL`, `BETTER_AUTH_SECRET`, the HitPay key and salt with the live HitPay address, the Resend key and a real `EMAIL_FROM` with `EMAIL_TRANSPORT=resend`, the four R2 settings with `MEDIA_DRIVER=r2`, and a blank `EMAIL_TRANSPORT=` or `HITPAY_API_BASE=`. `dc logs app` shows which.
 
 ## Each new version
 
-1. Get the new images onto the server (above).
-2. Set the new tag in `deploy/.env` (`CF_IMAGE_TAG=<new tag>`). Every compose command stops with "set CF_IMAGE_TAG" while it is empty.
-3. Migrations first, as their own step: `dc run --rm worker npx prisma migrate deploy`. The app never migrates on start, so a failed migration leaves the running version untouched.
-4. `dc up -d app worker`.
-5. Check `/api/health` and the System page. To go back, set the previous tag in `deploy/.env` and run step 4 again (the rollback runbook covers migrations).
+1. Back up: `sudo deploy/backup.sh`.
+2. Get the new images onto the server (above). `docker image inspect -f '{{.Architecture}}' coralfanatics-app:<new tag> coralfanatics-worker:<new tag>` prints `amd64` twice.
+3. Note the tag now running: `grep CF_IMAGE_TAG deploy/.env`.
+4. Check out the release's files: `git fetch && git checkout <new tag>`, then `git diff --stat <old tag> <new tag> -- deploy/` lists the deploy files it changed. The settings files are git-ignored, so they're untouched. Compare their setting names with the new templates (the runbook's `diff` loop, routine deploy step 4) and add any new setting. If the `Caddyfile` changed, validate it: `dc run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`.
+5. Set the new tag in `deploy/.env` (`CF_IMAGE_TAG=<new tag>`). Every compose command stops with "set CF_IMAGE_TAG" while it is empty.
+6. Migrations first, as their own step: `dc run --rm worker npx prisma migrate deploy`. The app never migrates on start, so a failed migration leaves the running version untouched.
+7. `dc up -d app worker` (or `dc up -d` if the compose file changed). If the `Caddyfile` changed: `dc up -d --force-recreate --no-deps caddy`. Caddy reads the file only when its container is created.
+8. Check `/api/health` and the System page. To go back, check out the previous tag's commit, set the previous tag in `deploy/.env` and run step 7 again (the rollback runbook covers migrations).
 
 ## Health
 
@@ -82,7 +102,7 @@ Every night `backup.sh` dumps the database, encrypts it with `age` to the shop's
 
 1. On the owner's own computer (never the server): `age-keygen -o coralfanatics-backup-key.txt`. It prints the public key (`age1…`). Keep the key file offline (a USB stick in the shop and a copy in the password manager). Without it no backup can be read.
 2. Put the public key in `BACKUP_AGE_RECIPIENT` in `deploy/backup.env`.
-3. Off-site copies (optional, recommended): a private R2 bucket (for example `cf-backups`), the account ID in `BACKUP_R2_ACCOUNT_ID`, an R2 "Object Read & Write" token for that bucket only in `BACKUP_R2_ACCESS_KEY_ID` and `BACKUP_R2_SECRET_ACCESS_KEY`, and two lifecycle rules on the bucket: delete `daily/` objects after 31 days and `monthly/` objects after 366 days. A bucket lock rule (R2 > bucket > Settings) stops anyone with the token deleting them early.
+3. Off-site copies (optional, recommended): a private R2 bucket (for example `cf-backups`), the account ID in `BACKUP_R2_ACCOUNT_ID`, an R2 "Object Read & Write" token for that bucket only in `BACKUP_R2_ACCESS_KEY_ID` and `BACKUP_R2_SECRET_ACCESS_KEY`, and two lifecycle rules on the bucket: delete `daily/` objects after 31 days and `monthly/` objects after 366 days. Add two bucket lock rules (R2 > bucket > Settings), one per prefix, so a stolen server token can't delete the copies early: `daily/` locked for 30 days and `monthly/` for 365 days. Keep each lock at or under its lifecycle age: a lock longer than that (or one lock over the whole bucket for more than 31 days) stops the lifecycle rule deleting anything until the lock ends.
 4. It runs from **root's crontab**. The script runs `docker compose exec`, which needs root or the docker group (the same power as root), and root can write the backup folder and the log under `/var` without extra setup. A missing folder or log file under another user would make cron fail silently. Create both, readable by root only:
    ```bash
    sudo install -d -m 700 -o root -g root /var/backups/coralfanatics
@@ -127,6 +147,6 @@ The login and checkout limits count requests per visitor, so the app must see th
 - The `servers` block at the top of the `Caddyfile` is on by default. It believes `CF-Connecting-IP` only on requests that come from Cloudflare's own address ranges, so a visitor who connects directly and sends that header is ignored. It is safe before the DNS records are proxied too. Refresh the ranges from https://www.cloudflare.com/ips/ now and then.
 - Leave `TRUSTED_IP_HEADER` unset. The app then trusts only what Caddy sends. Setting it would make the app trust the header itself, which anyone who reaches the droplet directly can set.
 
-To keep everyone except Cloudflare away from the website, use the DigitalOcean Cloud Firewall (First deploy, step 2), not `ufw`.
+To keep everyone except Cloudflare away from the website, use the DigitalOcean Cloud Firewall (First deploy, steps 2 and 7), not `ufw`.
 
 The `Caddyfile` also has a commented-out check for Cloudflare Access on `/admin`. It only checks that Cloudflare's header is present, so it is documented, not enforced. The admin's own sign-in and two-factor are the lock.

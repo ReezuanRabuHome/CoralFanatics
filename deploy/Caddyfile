@@ -1,6 +1,8 @@
 # Caddy in front of the shop (deploy/docker-compose.prod.yml): HTTPS for the domain, then everything to the app.
 # The app sends its own security headers (security-headers.mjs); Caddy passes them through unchanged.
-# Check after any change: docker compose -f deploy/docker-compose.prod.yml exec caddy caddy validate --config /etc/caddy/Caddyfile
+# Check after any change, then recreate Caddy (it reads this file only when its container is created):
+#   docker compose -f deploy/docker-compose.prod.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+#   docker compose -f deploy/docker-compose.prod.yml up -d --force-recreate --no-deps caddy
 {
 	# The shop's address for Let's Encrypt expiry notices (placeholder until the shop's email is confirmed, placeholders.md Q15).
 	# email admin@coralfanatics.com.sg
@@ -19,9 +21,11 @@
 	# 443. ufw on the droplet can't do it: Docker's published ports bypass ufw's rules.
 }
 
-# The shop. Caddy gets and renews the certificate itself (Let's Encrypt). If Cloudflare's "Always Use HTTPS" stops the
-# certificate check, use a Cloudflare Origin CA certificate instead: put the two files next to this one, mount them in
-# the compose file and uncomment the tls line.
+# The shop. Caddy gets and renews the certificate itself (Let's Encrypt), through the plain-HTTP check that Cloudflare
+# passes on. Cloudflare's SSL/TLS mode must be Full (strict): with Flexible, Cloudflare sends plain HTTP, Caddy redirects
+# it to HTTPS and browsers loop ("too many redirects"). Keep Cloudflare's "Always Use HTTPS" off (Caddy redirects
+# itself): it stops the certificate check, so renewals fail silently. To turn it on, first switch to a Cloudflare Origin
+# CA certificate: put the two files next to this one, mount them in the compose file and uncomment the tls line.
 coralfanatics.com.sg {
 	# tls /etc/caddy/origin.pem /etc/caddy/origin-key.pem
 
@@ -44,6 +48,8 @@ coralfanatics.com.sg {
 		# One X-Forwarded-For entry: the visitor as Caddy sees them ({client_ip}: CF-Connecting-IP when the request came
 		# from Cloudflare, else the connecting address). Anything the visitor sent in that header is dropped.
 		header_up X-Forwarded-For {client_ip}
+		# The host the request came to, never one the visitor sent in X-Forwarded-Host (Next reads it).
+		header_up X-Forwarded-Host {host}
 	}
 }
 

@@ -71,7 +71,7 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
      - the shop's own HitPay account: live `HITPAY_API_KEY` and `HITPAY_WEBHOOK_SALT` on the server, `HITPAY_API_BASE=https://api.hit-pay.com`, and the webhook URL `https://coralfanatics.com.sg/api/webhooks/hitpay` registered in the HitPay dashboard (Developers > Webhook Endpoints);
      - the shop's real email address (`placeholders.md` Q15; until then new-order emails to the shop fail) and a sending address on the shop's domain (`EMAIL_FROM`, Q14);
      - production must run `EMAIL_TRANSPORT=resend` with the shop's `RESEND_API_KEY` (free tier, 3,000 emails a month), and the worker as its own service; with `log`, no customer ever receives an email;
-     - `SITE_INDEXABLE=true` before the launch build: rebuild the app image with `docker build --target app --build-arg SITE_INDEXABLE=true …` (the X-Robots-Tag header is fixed when the image is built) **and** set `SITE_INDEXABLE=true` in `deploy/.env.production` (robots.txt and the page metadata read it at run time); both, or the two disagree (`deploy/README.md`);
+     - `SITE_INDEXABLE=true` from the launch build on: build the launch app image, and every production app image after it, with `docker build --platform linux/amd64 --target app --build-arg SITE_INDEXABLE=true …` (the X-Robots-Tag header is fixed when the image is built) **and** set `SITE_INDEXABLE=true` in `deploy/.env.production` (robots.txt and the page metadata read it at run time); both, or the two disagree (`deploy/README.md`);
      - `npm start` (`next start`) prints `⚠ "next start" does not work with "output: standalone" configuration` once at start since Phase 7 prep: harmless, it serves the same build (the journeys and CI use it); production runs the image's `node server.js`;
      - subscribe the HitPay webhook to both the completed and the failed payment events (`payment_request.completed` and the failed one HitPay offers). With only completed, "failed" never arrives: the return page's "Payment didn't go through" and **Try again** are then exercised only by the fake, and real shoppers fall back to "Back to checkout";
      - check in the HitPay sandbox how HitPay adds its `reference` and `status` to the return address, which already has `?order=CF-…`. If it appends a second `?`, `order` would read `CF-10001?reference=…` and every return would show "No order to show";
@@ -106,6 +106,33 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **Training guide** (`docs/guide/`): daily tasks and owner tasks with the phase screenshots, also in the admin under **Help** for every role (the owner tasks only for the Owner).
    - **Rotating `BETTER_AUTH_SECRET`** signs everyone out **and** makes every two-factor setup unreadable (Better Auth encrypts the authenticator secret and backup codes with it), so each two-factor user needs `npm run admin:reset-two-factor` afterwards. Rotate it only if it leaked (`docs/runbooks/key-rotation.md`).
 
+## Security review findings (1 Dec 2026)
+The whole-app security review before go-live found no Critical or High issues. One line per finding, and where it stands. "Fixed in the launch fixes" means the code changes made with this list; confirm each against that work's own report before ticking it off. The launch checklist (`docs/launch-checklist.md`) carries every open item, marked **security gate** where it must be done before real orders.
+
+- **M1. One visitor could hold every coral** (no limit on open holds per visitor or email, 50 lines per order): fixed in the launch fixes (at most 2 orders waiting for payment per visitor and per email, at most 10 unique pieces per order), plus a Cloudflare rate-limit rule on checkout (checklist, security gate).
+- **M2a. Rotating IPv6 addresses got round every per-visitor limit:** fixed in the launch fixes (an IPv6 visitor is counted by their /64).
+- **M2b. No ceiling on failed sign-ins for one account:** fixed in the launch fixes (sign-in slows down after repeated failures for one email from any address, and the Owner gets an email; this is also Deliverable 9's lockout email, L16).
+- **M2c. Staff sign in with a password only by default:** Owner decision, recommended on (checklist, security gate).
+- **M2d. A Cloudflare rate-limit rule on sign-in:** on the checklist (security gate).
+- **L1. The CSP allows inline scripts** (`unsafe-inline`): on the checklist, *needs the developer*, v1.1 (nonces).
+- **L2. Gaps in the guard test** (server actions, route files and admin pages it doesn't find): fixed in the launch fixes.
+- **L3. "This account is disabled." told anyone that a disabled account exists:** fixed in the launch fixes (shown only after the right password, or never).
+- **L4. Staff with "Change prices" off could still set prices on new items:** fixed in the launch fixes.
+- **L5. Two very large photo uploads at once could run the app out of memory:** fixed in the launch fixes.
+- **L6. `/media` addresses with a query string got past Cloudflare's cache:** fixed in the launch fixes (answered as not found), plus a Cloudflare cache rule (checklist, security gate).
+- **L7. Failed sign-ins and rate-limit rows were never pruned:** fixed in the launch fixes (the worker prunes them). Unpaid orders' personal data is the PDPA item below.
+- **L8. A visitor's `X-Forwarded-Host` reached the app:** fixed in the launch fixes (`deploy/Caddyfile` sets it to the real host).
+- **L9. The droplet can be reached through someone else's Cloudflare account:** on the checklist (Authenticated Origin Pulls with the shop's own certificate, security gate).
+- **L10. The app connects to the database as its superuser:** on the checklist, *needs the developer*, v1.1. Not a settings change today: migrations and the app share one `DATABASE_URL`, and `restore.sh` restores without privileges.
+- **L11. Admin session tokens are stored as they are** (Better Auth's default): noted on the checklist; after a database or backup leak, sign everyone out.
+- **L12. The local development database listened on every network interface:** fixed in the launch fixes (local only).
+- **L13. The backup token can delete backups:** on the checklist (a bucket lock per prefix, `daily/` 30 days and `monthly/` 365 days, security gate).
+- **L14. `npm audit`: the `effect` advisory in the Prisma CLI:** not reachable with request data and not in the app image; recheck on the next Prisma update (checklist).
+- **L15. `/api/health` shows the email backlog, and order numbers are sequential:** accepted (the uptime check and the runbooks use the backlog number).
+- **L16. Deliverable 9 items not built:** the lockout email is M2b; the search limit and limits on the invite and reset pages are accepted for v1 (search queries are capped; the tokens can't be guessed).
+- **PDPA retention:** no end date for unpaid orders' personal data, sent email contents, failed sign-ins and sessions. Owner decision on the periods (checklist, section 3), then a worker job (*needs the developer*, v1.1).
+- **Launch gates added by the review** (all on the checklist): the HitPay signature scheme checked on a sandbox webhook; `BETTER_AUTH_URL` exactly `https://coralfanatics.com.sg`; the DigitalOcean Cloud Firewall; Authenticated Origin Pulls; Cloudflare's ranges refreshed in the Caddyfile; the Cloudflare rules; Staff two-factor; the photo bucket private with its own token; the backup bucket lock; `deploy/.env.production` at `chmod 600` with `TRUSTED_IP_HEADER` unset and a fresh `BETTER_AUTH_SECRET`; optionally Cloudflare Access on `/admin*`.
+
 ## Domain, DNS and hosting state (check these first)
 Details: `docs/planning/domain-and-dns.md`.
 - `coralfanatics.com.sg` is registered at **Vodien**, held by the owner. Check that the shop's UEN is on the registration.
@@ -124,13 +151,19 @@ Details: `docs/planning/domain-and-dns.md`.
      - answer `docs/planning/placeholders.md`, especially the shop's email (Q15) and the sending address (Q14), delivery, collection, livestock terms, address and hours; write the policies;
      - save the notification addresses in **Settings > Notifications**;
      - sign off the open questions in `docs/design-issues-for-review.md` and the Phase 3–6 screenshots;
-     - enter the products (CSV import) and corals with real photos; the live test payment and refund; Google Search Console and Business Profile.
+     - enter the products (CSV import) and corals with real photos; the live test payment and refund; Google Search Console and Business Profile;
+     - decide whether every Staff account must use two-factor login (recommended; **Users & roles**, **Require it**), and set how long personal data is kept (PDPA: unpaid orders, sent emails, failed sign-ins), for the privacy policy and a later worker job.
    - **The developer:**
      - code still to write: the worker heartbeat (shown on System and in `/api/health`, with an alert), plain-text meta descriptions for products (no `**` or link marks), a styled 500 page, the CDN purge on photo delete (or the manual purge), and the CSP line for Cloudflare Web Analytics if it's used;
      - decide how staging runs (the compose file serves one site on 80/443; a staging site block or a temporary second droplet);
      - the firewall in the right order: 22 and an open 80/443 first, then proxy the DNS records (orange cloud), start Caddy and check the certificate, and only then close 80/443 to Cloudflare's ranges (Let's Encrypt must reach Caddy for the first certificate; `docs/runbooks/deploy.md`, first deploy steps 2, 6 and 7);
      - A records only for the droplet (no AAAA); with an AAAA record, Cloudflare's IPv6 ranges in the Cloud Firewall too, and a check over IPv6 that the app sees the visitor's own address (the session query in deploy step 8), not Cloudflare's;
      - SSH hardening (keys only, no root password), log-based error tracking (a paid tracker only with its cost explained), and the System page's Backups row once backups run;
+     - on every new database, create the shop's product groups after the migrations: `dc run --rm worker npm run catalogue:base` (first deploy step 5b). A fresh database has no product groups and the admin can't create top-level ones, so without it nothing can be entered and the menu's links find nothing;
+     - set Cloudflare's SSL/TLS to Custom, Full (strict) **before** Caddy's first start, with Always Use HTTPS off (Caddy redirects itself, and renewals need plain HTTP): Flexible, or Automatic before the droplet has a certificate, loops with "too many redirects" (first deploy step 6);
+     - build the images with `--platform linux/amd64` (an Apple Silicon Mac otherwise builds arm64 images that won't start on the droplet) and check `docker image inspect -f '{{.Architecture}}'` shows `amd64`; never ship a `.next/standalone` built on a dev machine;
+     - clone the private repository onto the server with a read-only deploy key, and on every deploy and rollback check out the images' commit, compare the settings names with the templates and validate a changed Caddyfile (`docs/runbooks/deploy.md`, routine deploy step 4);
+     - the security review's launch gates, all on `docs/launch-checklist.md` as **security gates**: the HitPay signature scheme checked on a sandbox webhook, `BETTER_AUTH_URL` exactly `https://coralfanatics.com.sg`, the DigitalOcean Cloud Firewall closed to Cloudflare, Cloudflare Authenticated Origin Pulls, Cloudflare rate-limit rules for sign-in and checkout and a `/media` cache rule, the photo bucket private, and per-prefix locks on the backup bucket (see "Security review findings" above);
      - set up staging then production with `docs/runbooks/deploy.md`: Cloudflare Full (strict) and Access, refresh the Cloudflare ranges in the Caddyfile, R2 bucket and token limited to it plus the real-bucket check, Resend with SPF/DKIM/DMARC and `EMAIL_TRANSPORT=resend`, backups with a second R2 bucket, the first restore test, uptime and DigitalOcean alerts reaching the owner and developer;
      - in the HitPay sandbox: register the webhook for the completed and failed events, check how HitPay adds to the return address, and check the `fees` field and `PERSONAL_KEYS` against a real webhook body;
      - Lighthouse, OWASP ZAP and a k6 load test against staging; re-run or retake the look check on their own machine (it differed on all 20 pages in the build container, fonts);
