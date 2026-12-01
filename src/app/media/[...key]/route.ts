@@ -41,8 +41,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
   if (!photo) return notFound();
 
   const storage = mediaStorage();
-  // A size wider than the photo wasn't made: answer with the full-size copy, which is narrower than asked.
-  const file = width > photo.width ? await storage.get(`${keyBase}/full.jpg`) : await storage.get(key);
+  let file: Awaited<ReturnType<typeof storage.get>>;
+  try {
+    // A size wider than the photo wasn't made: answer with the full-size copy, which is narrower than asked.
+    file = width > photo.width ? await storage.get(`${keyBase}/full.jpg`) : await storage.get(key);
+  } catch (e) {
+    // Storage down, slow or misconfigured: a 503 nobody keeps, never an error a cache could hold for a year
+    // (re-review N8). The message names the operation, key and status only.
+    console.error(`[media] serving ${key} failed: ${e instanceof Error ? `${e.name}: ${e.message}` : "unknown error"}`);
+    return new Response("Photo storage isn't answering. Try again in a minute.", {
+      status: 503,
+      headers: { "cache-control": "no-store", "retry-after": "60" },
+    });
+  }
   if (!file) return notFound();
   return new Response(new Uint8Array(file.data), { headers: { "content-type": file.contentType, "cache-control": IMMUTABLE } });
 }

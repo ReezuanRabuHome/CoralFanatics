@@ -40,6 +40,14 @@ describe("sign-in", () => {
     expect([unknown.status, unknown.json]).toEqual([active.status, active.json]);
     expect(active.json).toMatchObject({ code: "INVALID_EMAIL_OR_PASSWORD" });
     expect(await db.loginFailure.count({ where: { key: "pair:10.3.0.1|gone@example.test" } })).toBe(1);
+    // Re-review N1: an oversize or non-string password is answered by Better Auth itself, as for anyone.
+    for (const password of ["x".repeat(129), 12345, null] as unknown as string[]) {
+      const off = await signIn("gone@example.test", password, "10.3.1.1");
+      const none = await signIn("nobody@example.test", password, "10.3.1.2");
+      expect([off.status, off.json?.code], String(password).slice(0, 10)).toEqual([none.status, none.json?.code]);
+      expect(off.status).not.toBe(403);
+    }
+    expect(await db.session.count()).toBe(0);
   });
 
   test("email is case-insensitive and trimmed at sign-in", async () => {

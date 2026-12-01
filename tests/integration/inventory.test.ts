@@ -112,10 +112,30 @@ describe("adjustments", () => {
   test("in-store sale records the price paid, default price × quantity", async () => {
     const { item } = await mk("Pump", { onHand: 10, price: 1999 });
     ok(await adjustStock(actorOf(staff), { inventoryItemId: item.id, reason: "in_store_sale", quantity: 3 }));
-    ok(await adjustStock(actorOf(staff), { inventoryItemId: item.id, reason: "in_store_sale", quantity: 2, pricePaidCents: 3000, reference: "Receipt 12" }));
+    ok(await adjustStock(actorOf(owner), { inventoryItemId: item.id, reason: "in_store_sale", quantity: 2, pricePaidCents: 3000, reference: "Receipt 12" }));
     const [a, b] = await moves(item.id);
     expect(a).toMatchObject({ type: "SALE_IN_STORE", quantityDelta: -3, amountCents: 5997, onHandAfter: 7 });
     expect(b).toMatchObject({ amountCents: 3000, onHandAfter: 5, reference: "Receipt 12" });
+  });
+
+  test("Staff without Change prices record an in-store sale at the list price only (re-review N2)", async () => {
+    const { item } = await mk("Pump", { onHand: 10, price: 1999 });
+    expect(await adjustStock(actorOf(staff), { inventoryItemId: item.id, reason: "in_store_sale", quantity: 2, pricePaidCents: 100 })).toEqual({
+      ok: false,
+      error: "Ask the Owner to record a different price: you can't change prices.",
+    });
+    expect((await stock(item.id)).onHand).toBe(10);
+    expect(await moves(item.id)).toHaveLength(0);
+    // The list price × quantity, typed out, is fine.
+    ok(await adjustStock(actorOf(staff), { inventoryItemId: item.id, reason: "in_store_sale", quantity: 2, pricePaidCents: 3998 }));
+    // With Change prices on, any price.
+    await db.setting.upsert({
+      where: { key: "staffPermissions" },
+      update: { value: { viewRevenue: false, publish: true, changePrices: true } },
+      create: { key: "staffPermissions", value: { viewRevenue: false, publish: true, changePrices: true } },
+    });
+    ok(await adjustStock(actorOf(staff), { inventoryItemId: item.id, reason: "in_store_sale", quantity: 1, pricePaidCents: 1500 }));
+    expect((await moves(item.id)).map((m) => m.amountCents)).toEqual([3998, 1500]);
   });
 
   test("a too-big sale says how many are available", async () => {

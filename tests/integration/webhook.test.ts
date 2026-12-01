@@ -197,11 +197,13 @@ async function expectSold(number: string, coralIndexes: number[], saltQty: numbe
 describe("HitPay webhook", () => {
   test("a valid completed event marks the order paid, sells the corals online and takes stock off", async () => {
     const p = await place([coral(), salt(2)]);
+    expect((await db.order.findUniqueOrThrow({ where: { number: p.number } })).placedIpKey).toBe("203.0.113.9");
     const body = event(p, "completed", {}, "pay_first");
     expect(await deliver(body)).toEqual({ status: 200 });
 
     const o = await expectSold(p.number, [0], 2);
-    expect(o).toMatchObject({ needsReview: false, reviewReason: null });
+    // Re-review N3: the visitor's limiter key goes once the order stops waiting for payment.
+    expect(o).toMatchObject({ needsReview: false, reviewReason: null, placedIpKey: null });
     expect(o.payments[0]).toMatchObject({ status: "COMPLETED", providerPaymentId: "pay_first", method: "paynow_online" });
     expect(o.payments[0]!.paidAt).toBeInstanceOf(Date);
     expect(o.reservations.map((r) => [r.status, r.quantity])).toEqual([["CONSUMED", 2]]);

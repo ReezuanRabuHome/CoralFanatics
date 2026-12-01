@@ -94,12 +94,14 @@ export const auth = betterAuth({
 
       if (email && ctx.path === SIGN_IN) {
         const found = await ctx.context.internalAdapter.findUserByEmail(email, { includeAccounts: true });
-        if ((found?.user as SessionUser | undefined)?.status === "DISABLED") {
+        const password = (ctx.body as { password?: unknown } | undefined)?.password;
+        // Only a password Better Auth would check at all: an oversize or non-string one falls through to Better Auth,
+        // which refuses it the same way for every email (and never makes a session).
+        if ((found?.user as SessionUser | undefined)?.status === "DISABLED" && typeof password === "string" && password.length <= 128) {
           // Security review L3: only the right password learns that the account is disabled. A wrong one gets the
           // answer any wrong password (or unknown email) gets, after the same one password check, and counts as one.
-          const password = (ctx.body as { password?: unknown } | undefined)?.password;
           const hash = found!.accounts?.find((a) => a.providerId === "credential")?.password;
-          const right = typeof password === "string" && password.length <= 128 && !!hash && (await ctx.context.password.verify({ hash, password }));
+          const right = !!hash && (await ctx.context.password.verify({ hash, password }));
           await settleAttempt(started.attempt, right ? "void" : "failed");
           if (!right) throw WRONG_PASSWORD();
           throw refuse("FORBIDDEN", "This account is disabled.");

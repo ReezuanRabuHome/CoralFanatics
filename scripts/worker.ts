@@ -10,7 +10,7 @@ import { logTransportWarning, transportFromEnv } from "@/modules/email/transport
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { WORKER_RUN_LOCK, withWorkerLock } from "@/modules/worker/lock";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
+import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
 
 const name = (e: unknown) => (e instanceof Error ? e.name : "unknown error");
 
@@ -49,6 +49,12 @@ async function steps(transport: ReturnType<typeof transportFromEnv>, clock: () =
     if (n) parts.push(`pruned ${n} old sign-in attempts`);
   } catch (e) {
     console.error(`[worker] pruning sign-in attempts failed: ${name(e)}`);
+  }
+  try {
+    const n = await clearEndedHoldKeys();
+    if (n) parts.push(`cleared the visitor key on ${n} ended orders`);
+  } catch (e) {
+    console.error(`[worker] clearing ended orders' visitor keys failed: ${name(e)}`);
   }
   console.info(`[worker] run done: ${parts.join("; ") || "nothing to report"}`);
 }

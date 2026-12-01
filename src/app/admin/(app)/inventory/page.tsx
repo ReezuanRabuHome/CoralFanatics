@@ -8,7 +8,7 @@ import { sortOptions, type TableColumn, type TableState } from "@/components/adm
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
-import { requirePermission } from "@/modules/auth/session";
+import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { describeStockFilters, parseStockQuery, STATE_LABEL, STOCK_SORT_LABEL, stockQueryToParams, type StockQuery } from "@/modules/inventory/query";
 import { listStock, type StockRow } from "@/modules/inventory/service";
 import type { StockState } from "@/modules/inventory/stock";
@@ -24,7 +24,8 @@ const href = (q: Partial<StockQuery>, path = "/admin/inventory") => {
 };
 const sameList = (a: string[] | undefined, b: string[]) => !!a && a.length === b.length && b.every((x) => a.includes(x));
 
-const target = (r: StockRow) => ({
+const target = (r: StockRow, canSetPrice: boolean) => ({
+  canSetPrice,
   inventoryItemId: r.inventoryItemId,
   productName: r.productName,
   variantName: r.variantName,
@@ -39,10 +40,10 @@ function ArchivedLabel() {
   return <span className="text-[12px] font-semibold text-fg-2">Archived</span>;
 }
 
-function Actions({ r }: { r: StockRow }) {
+function Actions({ r, canSetPrice }: { r: StockRow; canSetPrice: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <AdjustDialog target={target(r)} />
+      <AdjustDialog target={target(r, canSetPrice)} />
       <Link
         href={`/admin/inventory/history?product=${r.productId}`}
         aria-label={`History for ${r.productName}`}
@@ -56,6 +57,7 @@ function Actions({ r }: { r: StockRow }) {
 
 export default async function InventoryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const actor = await requirePermission("inventory.adjust");
+  const canSetPrice = await isActorAllowed(actor, "catalog.price");
   const query = parseStockQuery(await searchParams);
   const r = await listStock(actor, query);
   if (!r.ok) throw new Error(r.error);
@@ -216,7 +218,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                     {formatPrice(row.priceCents)} · Low-stock number {row.lowStockThreshold || "not set"}
                   </p>
                   <div className="mt-3">
-                    <Actions r={row} />
+                    <Actions r={row} canSetPrice={canSetPrice} />
                   </div>
                 </li>
               ))}
@@ -262,7 +264,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                         <StatePill state={row.state} />
                       </td>
                       <td className="px-3 py-1">
-                        <Actions r={row} />
+                        <Actions r={row} canSetPrice={canSetPrice} />
                       </td>
                     </tr>
                   ))}

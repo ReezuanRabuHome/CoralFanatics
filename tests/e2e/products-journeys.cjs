@@ -528,11 +528,13 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await noSidewaysScroll(invStaff, "product stock on iPad");
   });
 
-  await check("Record an in-store sale of 2 with the price paid", async () => {
+  await check("Record an in-store sale of 2 at the list price (Staff without Change prices)", async () => {
     await go(invStaff, needUrl());
     const dialog = await openAdjust(invStaff, "Small", "In-store sale");
     await dialog.getByLabel("Quantity").fill("2");
-    await dialog.getByLabel("Price paid (S$)").fill("45");
+    // Staff without "Change prices" sell at the list price (re-review N2): shown, not typed.
+    await dialog.getByText("Sold at the list price: S$50.00. Ask the Owner to record a different price.").waitFor();
+    expect((await dialog.getByLabel("Price paid (S$)").count()) === 0, "staff can type another sale price");
     await dialog.getByLabel("Note").fill("Walk-in");
     await dialog.getByRole("button", { name: "Save" }).click();
     await dialog.getByText("On hand is now 6.").waitFor();
@@ -540,7 +542,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await invStaff.reload();
     const row = invStaff.getByRole("region", { name: "Recent stock changes" }).getByRole("listitem").filter({ hasText: "In-store sale" });
     await row.first().getByText("-2").waitFor();
-    await row.first().getByText("S$45.00").waitFor();
+    await row.first().getByText("S$50.00").waitFor();
   });
 
   const invOwner = await fresh(ipad);

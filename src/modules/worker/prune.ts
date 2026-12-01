@@ -29,3 +29,13 @@ export async function pruneLoginFailures(now: Date): Promise<number> {
       SELECT id FROM "LoginFailure" WHERE "createdAt" < ${before}
       ORDER BY "createdAt" LIMIT ${PRUNE_CAP})`;
 }
+
+/**
+ * Clears the visitor's limiter key (Order.placedIpKey) from orders that no longer wait for payment, at most 1,000 a
+ * run. The webhook and releaseOrder clear it as the order leaves PENDING_PAYMENT; this catches any other way out (re-review N3).
+ */
+export async function clearEndedHoldKeys(): Promise<number> {
+  return prisma.$executeRaw`
+    UPDATE "Order" SET "placedIpKey" = NULL WHERE id IN (
+      SELECT id FROM "Order" WHERE "placedIpKey" IS NOT NULL AND "status" <> 'PENDING_PAYMENT' LIMIT ${PRUNE_CAP})`;
+}

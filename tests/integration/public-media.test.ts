@@ -106,6 +106,22 @@ describe("public photo route", () => {
     expect(mediaUrl(lime, 1000, "webp")).toBe(`/media/${lime}/1000.webp`);
   });
 
+  test("photo storage failing is a 503 that nobody caches, never a cacheable error (re-review N8)", async () => {
+    const lime = await keyOfCoral("CF-SPS-0146");
+    const { LocalStorage } = await import("@/modules/media/local-storage");
+    const { vi } = await import("vitest");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = vi.spyOn(LocalStorage.prototype, "get").mockRejectedValue(new Error("Photo storage GET x failed with status 404 (NoSuchBucket)"));
+    try {
+      const res = await get(`${lime}/1000.webp`);
+      expect([res.status, res.headers.get("cache-control")]).toEqual([503, "no-store"]);
+      expect(errors.mock.calls.map((c) => c.join(" ")).join("\n")).toContain(`[media] serving ${lime}/1000.webp failed`);
+    } finally {
+      down.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
   test("a size larger than a small original is served from the full-size copy", async () => {
     // hammer-green.jpg is 1280 px wide: no 1600 px copy was made (photos are never enlarged).
     const hammer = await keyOfCoral("CF-LPS-0089");

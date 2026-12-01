@@ -15,7 +15,7 @@ const TEMPLATE = "/templates/products-import-template.csv";
 const NOTES: [string, string][] = [
   [
     "category path",
-    "The category's names from the Categories page, top first, with › or > between them, like Equipment > Pumps. Corals are added on the Livestock page.",
+    "The category's names from the Categories page, top first, with › or > between them: a group on its own, like Equipment, or a group and its sub-category, like Equipment > Lighting. Corals are added on the Livestock page.",
   ],
   ["name", "The product's name, up to 100 characters."],
   ["brand", "A brand already on the Brands page, or empty for none. A brand that isn't there is an error; it isn't added for you."],

@@ -255,9 +255,9 @@ describe("product import", () => {
     );
     expect(r.ready).toBe(false);
     expect(errorsOf(r)).toEqual([
-      [2, 'Unknown category "Equipment > Wavemakers". Use the names on the Categories page, like "Equipment › Pumps".'],
+      [2, 'Unknown category "Equipment > Wavemakers". Use the names on the Categories page, like "Equipment" or "Equipment › Lighting".'],
       [3, "Corals are listed as unique pieces on the Livestock page."],
-      [5, 'Enter the category path, like "Equipment › Pumps".'],
+      [5, 'Enter the category path, like "Equipment" or "Equipment › Lighting".'],
     ]);
     // A top-level category on its own is a real category.
     expect(r.rows[2]).toMatchObject({ line: 4, outcome: "new product" });

@@ -39,6 +39,12 @@ async function payAtHitPay(page) {
 (async () => {
   const fake = await startFakeHitPay(BASE);
   const browser = await chromium.launch();
+  /**
+   * Each browser is its own visitor, with its own address (X-Forwarded-For), as in the checkout journeys: the per-visitor
+   * limits (two unpaid orders at once, the checkout and bag limits) then count each shopper alone.
+   */
+  let visitor = 0;
+  const newVisitor = (opts = {}) => browser.newContext({ ...opts, extraHTTPHeaders: { ...opts.extraHTTPHeaders, "x-forwarded-for": `10.88.0.${++visitor}` } });
   const errors = [];
   const watch = (page) => {
     page.on("pageerror", (e) => errors.push(e.message));
@@ -46,7 +52,7 @@ async function payAtHitPay(page) {
   };
 
   /* ───────── Mobile shopper: coral + dry goods, delivery ───────── */
-  const m = await (await browser.newContext({ ...devices["iPhone 13"] })).newPage();
+  const m = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
   watch(m);
 
   await check("Homepage loads with hero headline", async () => {
@@ -161,7 +167,7 @@ async function payAtHitPay(page) {
   });
 
   /* ───────── Desktop shopper: search, browse, collection ───────── */
-  const d = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  const d = await (await newVisitor({ viewport: { width: 1440, height: 900 } })).newPage();
   watch(d);
 
   await check("Search finds by name and by specimen ID", async () => {
@@ -235,7 +241,7 @@ async function payAtHitPay(page) {
   });
 
   await check("Reduced motion: hero is shown at once and the rail is a plain row", async () => {
-    const r = await (await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } })).newPage();
+    const r = await (await newVisitor({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } })).newPage();
     watch(r);
     await r.goto(BASE + "/", { waitUntil: "domcontentloaded" });
     const h1 = r.getByRole("heading", { level: 1 });
@@ -245,7 +251,7 @@ async function payAtHitPay(page) {
   });
 
   await check("Without JavaScript the hero text is visible", async () => {
-    const n = await (await browser.newContext({ javaScriptEnabled: false })).newPage();
+    const n = await (await newVisitor({ javaScriptEnabled: false })).newPage();
     await n.goto(BASE + "/", { waitUntil: "load" });
     await n.waitForTimeout(2600);
     expect(await n.getByRole("heading", { level: 1, name: "Lime Acropora" }).isVisible(), "hero hidden without JS");
@@ -446,7 +452,7 @@ async function payAtHitPay(page) {
   });
 
   await check("Rail never shows an empty strip on a wide screen", async () => {
-    const w = await (await browser.newContext({ viewport: { width: 2560, height: 1000 } })).newPage();
+    const w = await (await newVisitor({ viewport: { width: 2560, height: 1000 } })).newPage();
     await w.goto(BASE + "/", { waitUntil: "load" });
     await w.locator("[data-rail]").scrollIntoViewIfNeeded();
     await w.waitForTimeout(500);
@@ -495,7 +501,7 @@ async function payAtHitPay(page) {
   });
 
   await check("Depth dive background stops at the end of its section (tablet)", async () => {
-    const t = await (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage();
+    const t = await (await newVisitor({ viewport: { width: 1000, height: 700 } })).newPage();
     await t.goto(BASE + "/", { waitUntil: "load" });
     // Scroll so the dive's last edge sits mid-screen, with the equipment section below it.
     const r = await t.evaluate(async () => {
@@ -625,7 +631,7 @@ async function payAtHitPay(page) {
   });
 
   await check("An old prototype bag is cleared without errors", async () => {
-    const o = await (await browser.newContext()).newPage();
+    const o = await (await newVisitor()).newPage();
     watch(o);
     for (const old of [
       JSON.stringify([
@@ -649,7 +655,7 @@ async function payAtHitPay(page) {
   });
 
   await check("The bag keeps its lines when prices can't be fetched, and retries", async () => {
-    const c = await browser.newContext({ ...devices["iPhone 13"] });
+    const c = await newVisitor({ ...devices["iPhone 13"] });
     const o = await c.newPage();
     o.on("pageerror", (e) => errors.push(e.message)); // the refused and dropped requests below log console errors on purpose
     await o.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
@@ -681,7 +687,7 @@ async function payAtHitPay(page) {
   });
 
   await check("A removal note survives the drawer's own lookup", async () => {
-    const c = await browser.newContext({ ...devices["iPhone 13"] });
+    const c = await newVisitor({ ...devices["iPhone 13"] });
     const o = await c.newPage();
     watch(o);
     await o.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
@@ -706,7 +712,7 @@ async function payAtHitPay(page) {
   });
 
   await check("Checkout opened directly never flashes an empty bag", async () => {
-    const c = await browser.newContext({ ...devices["iPhone 13"] });
+    const c = await newVisitor({ ...devices["iPhone 13"] });
     const o = await c.newPage();
     watch(o);
     await o.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
@@ -785,7 +791,7 @@ async function payAtHitPay(page) {
 
   await check("Axe finds no serious or critical issues", async () => {
     // Reduced motion, so nothing is caught half-way through a fade.
-    const a = await (await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })).newPage();
+    const a = await (await newVisitor({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })).newPage();
     watch(a);
     const problems = [];
     for (const path of [
@@ -820,7 +826,7 @@ async function payAtHitPay(page) {
   });
 
   await check("Add to bag works with the keyboard alone", async () => {
-    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    const k = await (await newVisitor({ viewport: { width: 1440, height: 900 } })).newPage();
     watch(k);
     await k.goto(BASE + "/corals/sps/walt-disney-acropora/cf-sps-0141", { waitUntil: "load" });
     await k.locator("[data-hydrates][data-ready], main").first().waitFor();
@@ -850,7 +856,7 @@ async function payAtHitPay(page) {
   });
 
   await check("The bag gives focus back to Add to bag on Escape (a size, which stays enabled; a unique coral's button becomes 'In your bag')", async () => {
-    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    const k = await (await newVisitor({ viewport: { width: 1440, height: 900 } })).newPage();
     watch(k);
     await k.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
     await k.waitForLoadState("networkidle");
@@ -869,7 +875,7 @@ async function payAtHitPay(page) {
   });
 
   await check("The coral filter sheet keeps focus inside, closes on Escape and gives focus back to Filter", async () => {
-    const k = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    const k = await (await newVisitor({ viewport: { width: 1440, height: 900 } })).newPage();
     watch(k);
     await k.goto(BASE + "/corals/sps", { waitUntil: "load" });
     await k.waitForLoadState("networkidle");
@@ -897,7 +903,7 @@ async function payAtHitPay(page) {
 
   await check("A coral marked sold in the admin shows Sold on the shop", async () => {
     const { password } = JSON.parse(readFileSync(".e2e/totp.json", "utf8"));
-    const shop = await (await browser.newContext({ ...devices["iPhone 13"] })).newPage();
+    const shop = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
     watch(shop);
     const coral = "/corals/sps/fox-flame-acropora/cf-sps-0143";
     await shop.goto(BASE + "/marine-life/fish/yellow-watchman-goby", { waitUntil: "load" });
@@ -909,7 +915,7 @@ async function payAtHitPay(page) {
     expect((await shop.locator('[data-status-flip][data-status="AVAILABLE"]').count()) > 0, "coral is not on sale to begin with");
 
     // Staff mark it sold in the admin, in their own browser.
-    const staff = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    const staff = await (await newVisitor({ viewport: { width: 1280, height: 900 } })).newPage();
     watch(staff);
     await staff.goto(BASE + "/admin/sign-in");
     await staff.getByLabel("Email").fill("staff@e2e.test");

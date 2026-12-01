@@ -727,7 +727,8 @@ export async function releaseOrder(
       const closePayment = to === "EXPIRED" || o.paymentStatus === "PENDING";
       const ended = await tx.order.updateMany({
         where: { id: o.id, status: "PENDING_PAYMENT", paymentStatus: { not: "PAID" } },
-        data: { status: to, ...(closePayment ? { paymentStatus: "EXPIRED" as const } : {}) },
+        // The visitor's limiter key was only for the open-hold limit: it goes with the hold (re-review N3).
+        data: { status: to, placedIpKey: null, ...(closePayment ? { paymentStatus: "EXPIRED" as const } : {}) },
       });
       if (ended.count !== 1) return { released: false };
 

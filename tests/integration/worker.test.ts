@@ -22,7 +22,7 @@ import { placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { handleHitPayWebhook } from "@/modules/payments/webhook";
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
+import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
 import { withWorkerLock } from "@/modules/worker/lock";
 import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
 import { ORDER_CONFIRMATION_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
@@ -463,6 +463,18 @@ describe("email outbox", () => {
 });
 
 describe("pruning", () => {
+  test("an order that has stopped waiting for payment loses the visitor's key, whatever ended it (re-review N3)", async () => {
+    const open = await place([coral(0)]);
+    const ended = await place([coral(1)], 1);
+    // Ended some other way than the webhook or a release (a staff fix in the database, say): the key is still there.
+    await db.order.update({ where: { id: ended.orderId }, data: { status: "CANCELLED" } });
+    expect((await db.order.findUniqueOrThrow({ where: { id: ended.orderId } })).placedIpKey).not.toBeNull();
+    expect(await clearEndedHoldKeys()).toBe(1);
+    expect((await db.order.findUniqueOrThrow({ where: { id: ended.orderId } })).placedIpKey).toBeNull();
+    expect((await db.order.findUniqueOrThrow({ where: { id: open.orderId } })).placedIpKey).toBe("203.0.113.9");
+    expect(await clearEndedHoldKeys()).toBe(0);
+  });
+
   test("login failures older than 30 days go, at most 1,000 a run; newer ones stay (security review L7)", async () => {
     const now = new Date();
     const old = new Date(now.getTime() - 31 * 86_400_000);

@@ -91,8 +91,11 @@ export function exportCustomers(
 
 // ── PDPA: everything held about one customer ──
 
-/** Internal fields that aren't the customer's data (secrets' hashes, the checkout's retry key). */
-const ORDER_OMIT = { accessTokenHash: true, requestHash: true, idempotencyKey: true } as const;
+/**
+ * Internal fields that aren't the customer's data (secrets' hashes, the checkout's retry key, and the rate-limit key
+ * an unpaid order holds for the open-hold limit; the IP itself is in the "order placed" audit row they get).
+ */
+const ORDER_OMIT = { accessTokenHash: true, requestHash: true, idempotencyKey: true, placedIpKey: true } as const;
 
 /**
  * One customer's data as JSON: the customer and their saved addresses; every order with its items, payments, status

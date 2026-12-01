@@ -299,6 +299,8 @@ describe("the PDPA tools", () => {
     await db.address.create({
       data: { customerId: a.customerId, recipientName: "Ana Lim", phone: ANA.phone, postalCode: "238801", block: "1", street: "Orchard Turn" },
     });
+    // An order still waiting for payment keeps the visitor's limiter key; it is internal, never exported (re-review N3).
+    await db.order.update({ where: { number: a.number }, data: { placedIpKey: "203.0.113.9" } });
     const now = new Date("2026-12-01T16:30:00Z");
     const r = ok(await exportCustomerData(owner(), a.customerId, { now }));
     expect(r.filename).toBe(`coral-fanatics-customer-${a.customerId}-2026-12-02.json`);
@@ -309,6 +311,7 @@ describe("the PDPA tools", () => {
     expect(data.orders).toHaveLength(1);
     const o = data.orders[0];
     expect(o).toMatchObject({ number: a.number, contactEmail: ANA.email, deliveryStreet: "10 Bayfront Avenue", customerNote: "Please call Ana Lim first" });
+    expect(o).not.toHaveProperty("placedIpKey");
     expect(o.items.map((i: { specimenCode: string | null }) => i.specimenCode)).toContain(f.corals[0]!.code);
     expect(o.payments).toEqual([expect.objectContaining({ providerPaymentRequestId: a.requestId, refundedCents: 1_000 })]);
     expect(o.history.map((h: { toValue: string }) => h.toValue)).toEqual(expect.arrayContaining(["PAID", "DELIVERED", "PARTIALLY_REFUNDED"]));

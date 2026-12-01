@@ -22,6 +22,8 @@ export type AdjustTarget = {
   isLivestock: boolean;
   /** An archived size can have stock taken off and be counted, but not added to. */
   archived?: boolean;
+  /** May record a sale at another price than the list price (catalog.price; the server checks again). */
+  canSetPrice?: boolean;
 };
 
 const selectClass = "h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-fg focus:border-focus focus:outline-none";
@@ -69,7 +71,7 @@ export function AdjustDialog({ target }: { target: AdjustTarget }) {
     if (qty === null) return setError("Enter a whole number.");
     if (!isCount && qty < 1) return setError("Enter a quantity of 1 or more.");
     let pricePaidCents: number | undefined;
-    if (isSale && price.trim()) {
+    if (isSale && target.canSetPrice && price.trim()) {
       const c = parseDollars(price);
       if (c === null) return setError("Enter the price in dollars, like 25 or 25.50.");
       pricePaidCents = c;
@@ -134,7 +136,12 @@ export function AdjustDialog({ target }: { target: AdjustTarget }) {
               {isCount && <p className="mt-1.5 text-[13px] text-fg-2">Count what is on the shelf. The difference is recorded.</p>}
               {!isCount && ADJUST_REASONS[reason].sign < 0 && <p className="mt-1.5 text-[13px] text-fg-2">{available} available.</p>}
             </div>
-            {isSale && (
+            {isSale && !target.canSetPrice && (
+              <p className="text-[14px] text-fg-2">
+                Sold at the list price: {formatPrice(target.priceCents * (qty && qty > 0 ? qty : 1))}. Ask the Owner to record a different price.
+              </p>
+            )}
+            {isSale && target.canSetPrice && (
               <div>
                 <Label htmlFor={id("price")}>Price paid (S$)</Label>
                 <Input id={id("price")} value={price} inputMode="decimal" autoComplete="off" onChange={(e) => setPrice(e.target.value)} />

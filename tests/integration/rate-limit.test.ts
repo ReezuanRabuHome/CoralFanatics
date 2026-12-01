@@ -1,9 +1,14 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { settleBlockRecords } from "@/modules/auth/rate-limit";
 import { call, createUser, db, enableTwoFactor, enableTwoFactorWithCodes, PASSWORD, resetData, signIn } from "./helpers";
 
 const WRONG = "wrong-password-123";
 
-beforeEach(() => resetData());
+// A block's audit row and the Owner's email are written in the background (re-review N5): let them land first.
+beforeEach(async () => {
+  await settleBlockRecords();
+  await resetData();
+});
 afterAll(() => db.$disconnect());
 
 describe("login limiter", () => {
@@ -35,11 +40,20 @@ describe("login limiter", () => {
   });
 
   test("a block writes exactly one audit row", async () => {
-    await createUser({ email: "a@example.test" });
+    const a = await createUser({ email: "a@example.test" });
     for (let i = 0; i < 7; i++) await signIn("a@example.test", WRONG, "1.1.1.1");
+    await settleBlockRecords();
     const rows = await db.auditLog.findMany({ where: { action: "auth.login_blocked" } });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ actorType: "SYSTEM", entityType: "login", ip: "1.1.1.1" });
+    // Re-review N7: the account's id (or, for an unknown email, the masked address), never the typed email.
+    expect(rows[0]).toMatchObject({
+      actorType: "SYSTEM",
+      entityType: "login",
+      entityId: a.id,
+      ip: "1.1.1.1",
+      after: { scope: "pair", account: "a***@example.test" },
+    });
+    expect(JSON.stringify(rows[0])).not.toContain("a@example.test");
   });
 
   test("failures older than 15 minutes no longer count", async () => {
@@ -124,7 +138,7 @@ describe("per-email ceiling and /64 keys", () => {
   };
 
   test("ten failures for one email from ten addresses: the next sign-in is refused from anywhere, with the usual words", async () => {
-    await createUser({ email: "staff@example.test" });
+    const staff = await createUser({ email: "staff@example.test" });
     await createUser({ email: "other@example.test" });
     await fromTen("staff@example.test");
     // The right password, from a fresh address: still refused, in the same words as every other limit.
@@ -132,8 +146,9 @@ describe("per-email ceiling and /64 keys", () => {
     expect([blocked.status, blocked.json?.message]).toEqual([429, "Too many attempts. Try again in 15 minutes."]);
     // Other accounts, and the same address, are unaffected.
     expect((await signIn("other@example.test", undefined, "10.8.0.1")).status).toBe(200);
+    await settleBlockRecords();
     const audit = await db.auditLog.findMany({ where: { action: "auth.login_blocked" } });
-    expect(audit.map((a) => [a.entityId, (a.after as { scope: string }).scope])).toEqual([["staff@example.test", "email"]]);
+    expect(audit.map((a) => [a.entityId, (a.after as { scope: string }).scope])).toEqual([[staff.id, "email"]]);
   });
 
   test("the ceiling lifts once the failures are older than 15 minutes", async () => {
@@ -148,7 +163,33 @@ describe("per-email ceiling and /64 keys", () => {
     await fromTen("nobody@example.test");
     const blocked = await signIn("nobody@example.test", WRONG, "10.8.0.1");
     expect([blocked.status, blocked.json?.message]).toEqual([429, "Too many attempts. Try again in 15 minutes."]);
+    await settleBlockRecords();
     expect(await db.emailOutbox.count()).toBe(0);
+    const audit = await db.auditLog.findMany({ where: { action: "auth.login_blocked" } });
+    expect(audit.map((a) => a.entityId)).toEqual(["n***@example.test"]);
+  });
+
+  test("a blocked request doesn't wait for the Owner's email (re-review N5)", async () => {
+    const { Client } = await import("pg");
+    await createUser({ email: "owner@example.test", role: "OWNER" });
+    const staff = await createUser({ email: "staff@example.test" });
+    await fromTen("staff@example.test");
+    // Something holds the alert's lock for this account: the email can't be queued until it lets go.
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    await other.query("SELECT pg_advisory_lock(50020, hashtext($1))", [staff.id]);
+    try {
+      const answer = await Promise.race([
+        signIn("staff@example.test", WRONG, "10.3.3.3").then((r) => r.status),
+        new Promise((r) => setTimeout(() => r("still waiting"), 4_000)),
+      ]);
+      expect(answer).toBe(429);
+      expect(await db.emailOutbox.count()).toBe(0);
+    } finally {
+      await other.end();
+    }
+    await settleBlockRecords();
+    expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(1);
   });
 
   test("the first block emails the Owner once (masked address, role), at most once an hour per account", async () => {
@@ -158,6 +199,7 @@ describe("per-email ceiling and /64 keys", () => {
     await createUser({ email: "staff@example.test" });
     await fromTen("staff@example.test");
     for (let i = 0; i < 3; i++) expect((await signIn("staff@example.test", WRONG, `10.7.${i}.1`)).status).toBe(429);
+    await settleBlockRecords();
     const rows = await db.emailOutbox.findMany({ where: { template: ALERT }, orderBy: { to: "asc" } });
     // Every active Owner, nobody else.
     expect(rows.map((r) => r.to)).toEqual(["owner@example.test", "second.owner@example.test"]);
@@ -168,6 +210,7 @@ describe("per-email ceiling and /64 keys", () => {
     await db.loginFailure.updateMany({ data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
     await fromTen("staff@example.test");
     expect((await signIn("staff@example.test", WRONG, "10.6.0.1")).status).toBe(429);
+    await settleBlockRecords();
     expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(2);
 
     // An hour on, a new block emails again.
@@ -175,6 +218,7 @@ describe("per-email ceiling and /64 keys", () => {
     await db.loginFailure.updateMany({ data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
     await fromTen("staff@example.test");
     expect((await signIn("staff@example.test", WRONG, "10.5.0.1")).status).toBe(429);
+    await settleBlockRecords();
     expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(4);
     expect(owner.id).toBeTruthy();
   });
@@ -185,6 +229,7 @@ describe("per-email ceiling and /64 keys", () => {
     await fromTen("staff@example.test");
     const r = await Promise.all(Array.from({ length: 4 }, (_, i) => signIn("staff@example.test", WRONG, `10.4.${i}.1`)));
     expect(r.map((x) => x.status)).toEqual([429, 429, 429, 429]);
+    await settleBlockRecords();
     expect(await db.emailOutbox.count({ where: { template: ALERT } })).toBe(1);
   });
 

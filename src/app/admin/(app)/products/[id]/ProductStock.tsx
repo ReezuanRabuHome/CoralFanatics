@@ -2,7 +2,7 @@ import Link from "next/link";
 import { formatPrice } from "@/lib/money";
 import { AdjustDialog } from "@/app/admin/(app)/inventory/AdjustDialog";
 import { StatePill } from "@/app/admin/(app)/inventory/StatePill";
-import type { Actor } from "@/modules/auth/session";
+import { isActorAllowed, type Actor } from "@/modules/auth/session";
 import { MOVEMENT_LABEL } from "@/modules/inventory/query";
 import { listMovements, listStock } from "@/modules/inventory/service";
 
@@ -15,6 +15,7 @@ export async function ProductStock({ actor, productId }: { actor: Actor; product
   const [stock, history] = await Promise.all([listStock(actor, { productIds: [productId] }), listMovements(actor, { productIds: [productId] })]);
   if (!stock.ok || !history.ok) return null;
   if (stock.rows.length === 0) return null;
+  const canSetPrice = await isActorAllowed(actor, "catalog.price");
   const recent = history.rows.slice(0, 10);
   return (
     <div className="mt-6 space-y-6">
@@ -48,6 +49,7 @@ export async function ProductStock({ actor, productId }: { actor: Actor; product
                   priceCents: r.priceCents,
                   isLivestock: r.isLivestock,
                   archived: r.archived,
+                  canSetPrice,
                 }}
               />
             </li>

@@ -494,7 +494,7 @@ async function refundNeeded(
 ): Promise<Outcome> {
   const moved = await tx.order.updateMany({
     where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
-    data: { paymentStatus: "PAID", needsReview: true, reviewReason: withReason(o, reason) },
+    data: { paymentStatus: "PAID", needsReview: true, reviewReason: withReason(o, reason), placedIpKey: null },
   });
   if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
   await recordPayment(tx, paymentId, e, now);
@@ -654,7 +654,8 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
 async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent, now: Date, review: string | null): Promise<void> {
   const moved = await tx.order.updateMany({
     where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
-    data: { status: "CONFIRMED", paymentStatus: "PAID", ...(review ? { needsReview: true, reviewReason: withReason(o, review) } : {}) },
+    // placedIpKey (the visitor's limiter key) was only for the open-hold limit: it goes once the order is paid.
+    data: { status: "CONFIRMED", paymentStatus: "PAID", placedIpKey: null, ...(review ? { needsReview: true, reviewReason: withReason(o, review) } : {}) },
   });
   if (moved.count !== 1) throw new WebhookInvariantError(`${o.number}: the order changed while locked`);
   await recordPayment(tx, paymentId, e, now);

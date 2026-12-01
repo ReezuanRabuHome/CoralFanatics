@@ -46,21 +46,34 @@ const recent = (key: string) => prisma.loginFailure.count({ where: { key, create
 export type Attempt = { ip: string; email?: string; ids: string[] };
 type Scope = "pair" | "ip" | "email";
 
-/** One audit row per block, scope and window, however many requests are refused. */
-async function auditBlock(scope: Scope, ip: string, email: string | undefined, userAgent?: string) {
-  const entityId = scope === "ip" ? limiterKey(ip) : email!;
-  const already = await prisma.auditLog.count({
-    where: { action: "auth.login_blocked", entityId, createdAt: { gte: since() }, after: { path: ["scope"], equals: scope } },
-  });
-  if (already) return;
-  await writeAudit({
-    actorType: "SYSTEM",
-    action: "auth.login_blocked",
-    entityType: "login",
-    entityId,
-    after: { scope, minutes: WINDOW_MS / 60_000 },
-    ip,
-    userAgent,
+/** Namespace for the advisory lock that keeps "one audit row per block, scope and window" true under parallel blocks. */
+const BLOCK_LOCK = 50_021;
+
+/**
+ * One audit row per block, scope and window, however many requests are refused. The row names the account by its
+ * user id, or by its masked address when no account has it (re-review N7): never the typed email. The IP and user
+ * agent are kept, as before.
+ */
+async function auditBlock(scope: Scope, ip: string, email: string | undefined, userId: string | undefined, userAgent?: string) {
+  const entityId = scope === "ip" ? limiterKey(ip) : (userId ?? maskEmail(email!));
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${BLOCK_LOCK}::int, hashtext(${`${scope}|${entityId}`}))`;
+    const already = await tx.auditLog.count({
+      where: { action: "auth.login_blocked", entityId, createdAt: { gte: since() }, after: { path: ["scope"], equals: scope } },
+    });
+    if (already) return;
+    await writeAudit(
+      {
+        actorType: "SYSTEM",
+        action: "auth.login_blocked",
+        entityType: "login",
+        entityId,
+        after: { scope, minutes: WINDOW_MS / 60_000, ...(scope !== "ip" && email ? { account: maskEmail(email) } : {}) },
+        ip,
+        userAgent,
+      },
+      tx,
+    );
   });
 }
 
@@ -75,11 +88,9 @@ export function maskEmail(email: string): string {
 /**
  * Queues the "several failed sign-ins" email to every active Owner, when the email is an admin account's and no such
  * email went out for it in the last hour. One transaction under an advisory lock on the account, so parallel blocked
- * requests queue it once. Nothing happens for an unknown email (the caller's answer is the same either way).
+ * requests queue it once. Run in the background (recordBlock), for an existing account only.
  */
-async function alertOwners(email: string): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { email }, select: { id: true, role: true } });
-  if (!user) return;
+async function alertOwners(email: string, user: { id: string; role: string }): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${ALERT_LOCK}::int, hashtext(${user.id}))`;
     const sent = await tx.auditLog.count({
@@ -101,6 +112,30 @@ async function alertOwners(email: string): Promise<void> {
   });
 }
 
+/** Block records still being written (the audit row, the Owner's email). */
+const pending = new Set<Promise<void>>();
+
+/**
+ * What a block leaves behind, written after the refusal is on its way (re-review N5): the account lookup, the audit
+ * row and, for the per-email ceiling, the Owner's email. A blocked request therefore does the same work whether the
+ * email is an admin's or nobody's. A failure here is logged by name only.
+ */
+function recordBlock(scope: Scope, ip: string, email: string | undefined, userAgent?: string): void {
+  const run = (async () => {
+    const user = email ? await prisma.user.findUnique({ where: { email }, select: { id: true, role: true } }) : null;
+    await auditBlock(scope, ip, email, user?.id, userAgent);
+    if (scope === "email" && user) await alertOwners(email!, user);
+  })()
+    .catch((e: unknown) => console.error(`[auth] recording a sign-in block failed: ${e instanceof Error ? e.name : "unknown error"}`))
+    .finally(() => pending.delete(run));
+  pending.add(run);
+}
+
+/** Waits for the block records already started (tests, and a clean shutdown). */
+export async function settleBlockRecords(): Promise<void> {
+  while (pending.size) await Promise.all([...pending]);
+}
+
 export async function beginAttempt(
   ip: string,
   rawEmail?: string | null,
@@ -120,8 +155,7 @@ export async function beginAttempt(
           : null;
   if (scope) {
     await prisma.loginFailure.deleteMany({ where: { id: { in: ids } } });
-    await auditBlock(scope, ip, email, userAgent);
-    if (scope === "email") await alertOwners(email!);
+    recordBlock(scope, ip, email, userAgent);
     return { blocked: true, scope };
   }
   return { blocked: false, attempt: { ip, email, ids } };

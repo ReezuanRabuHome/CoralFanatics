@@ -180,11 +180,11 @@ function readRow(row: CsvRow, snap: Snapshot): Parsed {
   };
 
   const path = cell(0);
-  if (!path) errors.push('Enter the category path, like "Equipment › Pumps".');
+  if (!path) errors.push('Enter the category path, like "Equipment" or "Equipment › Lighting".');
   else {
     const key = path.split(/[›>]/).map(fold).filter(Boolean).join("/");
     const found = snap.categories.get(key);
-    if (found === undefined) errors.push(`Unknown category "${path}". Use the names on the Categories page, like "Equipment › Pumps".`);
+    if (found === undefined) errors.push(`Unknown category "${path}". Use the names on the Categories page, like "Equipment" or "Equipment › Lighting".`);
     else if (found === null) errors.push(`"${path}" matches more than one category. Rename one on the Categories page.`);
     else if (found.inCorals) errors.push(CORALS_ELSEWHERE);
     else out.category = found;

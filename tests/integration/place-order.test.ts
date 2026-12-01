@@ -668,6 +668,17 @@ describe("open holds and the unique-piece cap", () => {
     expect((await placeOrder(order(salt()), CTX)).ok).toBe(true);
   });
 
+  test("the visitor's key is cleared when the order stops waiting for payment (re-review N3)", async () => {
+    const a = await placeOrder(order(salt()), CTX);
+    const b = await placeOrder(order(salt(), { email: "other@example.com" }), CTX);
+    if (!a.ok || !b.ok) throw new Error("setup failed");
+    const key = async (number: string) => (await db.order.findUniqueOrThrow({ where: { number } })).placedIpKey;
+    expect(await key(a.number)).toBe("203.0.113.9");
+    await releaseOrder(a.number, "Hold expired", { type: "SYSTEM" });
+    await releaseOrder(b.number, "Cancelled by the shopper", { type: "CUSTOMER" }, { status: "CANCELLED" });
+    expect([await key(a.number), await key(b.number)]).toEqual([null, null]);
+  });
+
   test("parallel checkouts from one visitor can't slip past the limit", async () => {
     expect((await placeOrder(order(salt(), { email: "first@example.com" }), CTX)).ok).toBe(true);
     const results = await Promise.all(Array.from({ length: 6 }, (_, i) => placeOrder(order(salt(), { email: `p${i}@example.com` }), CTX)));

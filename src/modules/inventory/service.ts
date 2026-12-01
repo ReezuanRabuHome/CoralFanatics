@@ -138,6 +138,8 @@ export async function applyOrRefuse(tx: Tx, itemId: string, delta: number): Prom
   return refuse(`Only ${Math.max(0, availableOf(now))} available.`);
 }
 
+const OTHER_PRICE = "Ask the Owner to record a different price: you can't change prices.";
+
 async function adjustInTx(
   tx: Tx,
   actor: Actor,
@@ -147,9 +149,13 @@ async function adjustInTx(
   if (r.sign === 0) return refuse("Use a count to correct the stock.");
   const item = await lockItem(tx, d.inventoryItemId, r.sign > 0 ? "add" : "remove");
   if ("livestockOnly" in r && r.livestockOnly && !item.variant.product.isLivestock) refuse("Livestock loss is only for fish and inverts.");
+  const listCents = item.variant.priceCents * d.quantity;
+  // The same rule as a coral's in-store sale (security review L4, re-review N2): another price than the list price
+  // needs "Change prices". Checked before anything is written.
+  if (r.type === "SALE_IN_STORE" && d.pricePaidCents !== undefined && d.pricePaidCents !== listCents) await requireCan(actor, "catalog.price", OTHER_PRICE);
   const delta = r.sign * d.quantity;
   const onHand = await applyOrRefuse(tx, item.id, delta);
-  const amountCents = r.type === "SALE_IN_STORE" ? (d.pricePaidCents ?? item.variant.priceCents * d.quantity) : null;
+  const amountCents = r.type === "SALE_IN_STORE" ? (d.pricePaidCents ?? listCents) : null;
   await addMovement(tx, actor, item.id, { type: r.type, delta, onHandAfter: onHand, amountCents, note: d.note, reference: d.reference });
   await auditStock(
     tx,
