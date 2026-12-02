@@ -81,6 +81,8 @@ export type OutletHoldings = {
   corals: string[];
   /** Sizes with stock on hand or in checkouts there. */
   stock: { label: string; onHand: number; reserved: number }[];
+  /** Collections booked there and not yet collected (orders on hold or paid), by number. */
+  collections?: string[];
 };
 
 /** What still sits at an outlet. Closing is refused while any of it is there. */
@@ -103,7 +105,17 @@ export async function outletHoldings(db: Tx | typeof prisma, outletId: string): 
     select: { onHand: true, reserved: true, variant: { select: { name: true, product: { select: { name: true } } } } },
     orderBy: [{ variant: { product: { name: "asc" } } }, { variant: { sortOrder: "asc" } }],
   });
+  const collections = await db.order.findMany({
+    where: {
+      collectionOutletId: outletId,
+      status: { in: ["PENDING_PAYMENT", "CONFIRMED"] },
+      fulfilmentStatus: { notIn: ["COLLECTED", "CANCELLED"] },
+    },
+    select: { number: true },
+    orderBy: { number: "asc" },
+  });
   return {
+    collections: collections.map((o) => o.number),
     corals: corals.map((c) => c.code),
     stock: rows.map((r) => ({ label: `${r.variant.product.name} (${r.variant.name})`, onHand: r.onHand, reserved: r.reserved })),
   };
@@ -122,7 +134,11 @@ export function holdingsMessage(name: string, h: OutletHoldings): string | null 
         3,
       )})`,
     );
-  return parts.length ? `${name} still holds ${parts.join(" and ")}. Move them to another outlet first.` : null;
+  const holds = parts.length ? `${name} still holds ${parts.join(" and ")}. Move them to another outlet first.` : null;
+  const booked = h.collections?.length
+    ? `${h.collections.length} ${h.collections.length === 1 ? "order is" : "orders are"} to be collected there (${list(h.collections)}).`
+    : null;
+  return [holds, booked].filter(Boolean).join(" ") || null;
 }
 
 /**

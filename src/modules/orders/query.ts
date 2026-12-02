@@ -58,6 +58,8 @@ export type OrderQuery = {
   payment?: PaymentStatus[];
   fulfilment?: FulfilmentStatus[];
   method?: FulfilmentMethod[];
+  /** Outlets (outlets design): collections at these outlets, and deliveries with a line held at one of them. */
+  outletIds?: string[];
   /** Singapore days the order was placed. */
   placed?: Range<Date>;
   /** Singapore days the collection or delivery is scheduled for. */
@@ -72,6 +74,8 @@ const isTab = (v: string): v is OrderTab => (ORDER_TABS as readonly string[]).in
 const isPayment = (v: string) => (PAYMENT_STATUSES as readonly string[]).includes(v);
 const isFulfilment = (v: string) => (FULFILMENT_STATUSES as readonly string[]).includes(v);
 const isMethod = (v: string) => (METHODS as readonly string[]).includes(v);
+/** Outlet ids: cuid2, or the founding outlets' own ids (outlet_changi_road). */
+const isOutletId = (v: string) => /^[a-z0-9_]{1,40}$/i.test(v);
 
 /** Whole minutes, 1 to 1,440 (a day), or nothing. */
 function parseWaiting(v: string | undefined): number | undefined {
@@ -88,6 +92,7 @@ export function parseOrderQuery(sp: SearchParams): OrderQuery {
     payment: parseList(first(sp.payment), isPayment) as PaymentStatus[] | undefined,
     fulfilment: parseList(first(sp.fulfilment), isFulfilment) as FulfilmentStatus[] | undefined,
     method: parseList(first(sp.method), isMethod) as FulfilmentMethod[] | undefined,
+    outletIds: parseList(first(sp.outlet), isOutletId),
     placed: parseDayRange(first(sp.placed)),
     scheduled: parseDayRange(first(sp.scheduled)),
     total: parseMoneyRange(first(sp.total)),
@@ -107,6 +112,7 @@ export function orderQueryToParams(q: Partial<OrderQuery>): URLSearchParams {
   set("payment", q.payment?.join(","));
   set("fulfilment", q.fulfilment?.join(","));
   set("method", q.method?.join(","));
+  set("outlet", q.outletIds?.join(","));
   set("placed", formatRange(q.placed, "day"));
   set("scheduled", formatRange(q.scheduled, "day"));
   set("total", formatRange(q.total, "money"));
@@ -126,12 +132,13 @@ function rangeText<T>(r: Range<T>, f: (v: T) => string): string {
 }
 
 /** The active filters in plain words, one per address param (the filter chips and the export's "About" sheet). */
-export function describeOrderFilters(q: Partial<OrderQuery>): { param: string; text: string }[] {
+export function describeOrderFilters(q: Partial<OrderQuery>, outlets: Map<string, string> = new Map()): { param: string; text: string }[] {
   const out: { param: string; text: string }[] = [];
   if (q.q) out.push({ param: "q", text: `Search: ${q.q}` });
   if (q.payment?.length) out.push({ param: "payment", text: `Payment: ${q.payment.map((s) => PAYMENT_LABEL[s]).join(", ")}` });
   if (q.fulfilment?.length) out.push({ param: "fulfilment", text: `Fulfilment: ${q.fulfilment.map((s) => FULFILMENT_LABEL[s]).join(", ")}` });
   if (q.method?.length) out.push({ param: "method", text: `Method: ${q.method.map((m) => METHOD_LABEL[m]).join(", ")}` });
+  if (q.outletIds?.length) out.push({ param: "outlet", text: `Outlet: ${q.outletIds.map((i) => outlets.get(i) ?? "(removed)").join(", ")}` });
   if (q.placed) out.push({ param: "placed", text: `Placed: ${rangeText(q.placed, day)}` });
   if (q.scheduled) out.push({ param: "scheduled", text: `Scheduled: ${rangeText(q.scheduled, day)}` });
   if (q.total) out.push({ param: "total", text: `Total: ${rangeText(q.total, money)}` });

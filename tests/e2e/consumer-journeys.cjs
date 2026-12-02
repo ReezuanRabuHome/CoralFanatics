@@ -348,11 +348,10 @@ async function payAtHitPay(page) {
     const rows = await d.locator("main dl dt").allInnerTexts();
     expect(rows.includes("Size") && rows.includes("Lighting"), `fact rows missing: ${rows.join(", ")}`);
     expect(!rows.some((r) => /tank/i.test(r)), `Tank row still shown: ${rows.join(", ")}`);
-    // Collection names no store yet (Q17): the confirmation email will.
-    expect(
-      (await d.content()).includes("Collect from our store. Your confirmation email will say which store (to be confirmed)."),
-      "the coral page's collection text doesn't say the email names the store",
-    );
+    // Q17 answered (outlets design): the shopper chooses the outlet at checkout; nothing is "to be confirmed".
+    const content = await d.content();
+    expect(content.includes("Collect from one of our outlets: choose which, and the day and time, at checkout."), "the coral page's collection text is old");
+    expect(!content.includes("which store (to be confirmed)"), "the coral page still says the store is to be confirmed");
     expect((await d.locator("main dl dd").first().innerText()).trim() === "6 cm", "size is not shown as typed");
   });
 

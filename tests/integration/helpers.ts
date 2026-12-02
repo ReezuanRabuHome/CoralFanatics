@@ -2,6 +2,10 @@ import { createPrisma } from "@/lib/db";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { foundingOutletsSql } from "../../prisma/founding-outlets";
 export { CHANGI_ROAD, YISHUN } from "../../prisma/founding-outlets";
+import { CHANGI, YISHUN as YISHUN_OUTLET } from "../unit/outlet-fixtures";
+/** The founding outlets' opening hours (the outlets migration's), for collection days and windows. */
+export const CHANGI_HOURS = CHANGI.hours;
+export const YISHUN_HOURS = YISHUN_OUTLET.hours;
 
 export const db: PrismaClient = createPrisma(process.env.DATABASE_URL_TEST);
 

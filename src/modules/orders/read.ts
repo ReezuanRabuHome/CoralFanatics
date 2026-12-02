@@ -3,6 +3,8 @@ import type { ActorType, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { ascending } from "@/modules/checkout/service";
+import { storeAddress, storeHoursLines } from "@/lib/stores";
+import { toOutlet } from "@/modules/outlets/read";
 import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import { allows, NO_VIEW, NOT_FOUND, orderNumber, paidOf, refundableOf, refundedOf, takenOf } from "./common";
@@ -70,6 +72,18 @@ function filterWhere(q: OrderQuery, viewFull: boolean, now: Date): Prisma.OrderW
   if (q.payment?.length) and.push({ paymentStatus: { in: q.payment } });
   if (q.fulfilment?.length) and.push({ fulfilmentStatus: { in: q.fulfilment } });
   if (q.method?.length) and.push({ fulfilmentMethod: { in: q.method } });
+  if (q.outletIds?.length) {
+    const at = { in: q.outletIds };
+    and.push({
+      OR: [
+        { collectionOutletId: at },
+        {
+          fulfilmentMethod: "DELIVERY",
+          OR: [{ reservations: { some: { inventoryItem: { outletId: at } } } }, { items: { some: { specimen: { outletId: at } } } }],
+        },
+      ],
+    });
+  }
   if (q.placed) and.push({ createdAt: between(q.placed) });
   if (q.scheduled)
     and.push({
@@ -116,6 +130,8 @@ export type OrderRow = {
   paymentStatus: PaymentStatus;
   fulfilmentStatus: FulfilmentStatus;
   method: FulfilmentMethod;
+  /** Where a collection is collected (the outlet's name); null for delivery. */
+  collectionOutlet: string | null;
   /** A Singapore day, YYYY-MM-DD. */
   scheduledDate: string | null;
   scheduledWindow: string | null;
@@ -145,7 +161,10 @@ export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date; 
         orderBy: orderBy(query),
         ...(opts.skip ? { skip: opts.skip } : {}),
         ...(opts.take !== undefined ? { take: opts.take } : {}),
-        include: { items: { select: { quantity: true, imageKey: true, specimenCode: true, productName: true } } },
+        include: {
+          items: { select: { quantity: true, imageKey: true, specimenCode: true, productName: true } },
+          collectionOutlet: { select: { name: true } },
+        },
       }),
       ...ORDER_TABS.map((t) => prisma.order.count({ where: { AND: [tabWhere(t, now), ...filters] } })),
     ]);
@@ -174,6 +193,7 @@ export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date; 
           paymentStatus: o.paymentStatus,
           fulfilmentStatus: o.fulfilmentStatus,
           method: o.fulfilmentMethod,
+          collectionOutlet: o.collectionOutlet?.name ?? null,
           scheduledDate: o.scheduledDate ? o.scheduledDate.toISOString().slice(0, 10) : null,
           scheduledWindow: o.scheduledWindow,
           needsReview: o.needsReview,
@@ -202,7 +222,13 @@ export function getOrder(actor: Actor, number: string) {
       (await prisma.order.findUnique({
         where: { number: parsed.data! },
         include: {
-          items: true,
+          items: { include: { specimen: { select: { outlet: { select: { id: true, name: true } } } } } },
+          collectionOutlet: true,
+          // Where each counted line's units were held or taken (one reservation per stock row: a line can span outlets).
+          reservations: {
+            where: { status: { in: ["ACTIVE", "CONSUMED"] } },
+            select: { quantity: true, inventoryItem: { select: { variantId: true, outlet: { select: { id: true, name: true } } } } },
+          },
           payments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
           history: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
           notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
@@ -226,6 +252,29 @@ export function getOrder(actor: Actor, number: string) {
         ascending(a.productName, b.productName) ||
         ascending(a.variantName ?? "", b.variantName ?? ""),
     );
+    // Where each line is (outlets design, decision 5): a coral where it is now; a counted line where its units were
+    // held or taken, per outlet. A collection lists what staff must bring to its outlet, while it is still to collect.
+    const heldAt = (i: (typeof items)[number]): { outletId: string; outlet: string; quantity: number }[] => {
+      if (i.specimen) return [{ outletId: i.specimen.outlet.id, outlet: i.specimen.outlet.name, quantity: 1 }];
+      const at = new Map<string, { outletId: string; outlet: string; quantity: number }>();
+      for (const r of o.reservations.filter((x) => x.inventoryItem.variantId === i.variantId)) {
+        const e = at.get(r.inventoryItem.outlet.id) ?? { outletId: r.inventoryItem.outlet.id, outlet: r.inventoryItem.outlet.name, quantity: 0 };
+        at.set(e.outletId, { ...e, quantity: e.quantity + r.quantity });
+      }
+      return [...at.values()].sort((a, b) => ascending(a.outlet, b.outlet));
+    };
+    const toCollect = o.fulfilmentMethod === "COLLECTION" && !closed && !["COLLECTED", "CANCELLED"].includes(o.fulfilmentStatus) && o.collectionOutlet;
+    const moves = toCollect
+      ? items.flatMap((i) =>
+          heldAt(i)
+            .filter((h) => h.outletId !== o.collectionOutletId)
+            .map((h) =>
+              i.specimenCode
+                ? `Move ${i.specimenCode} from ${h.outlet} to ${o.collectionOutlet!.name}`
+                : `Move ${h.quantity} × ${i.productName}${i.variantName ? ` (${i.variantName})` : ""} from ${h.outlet} to ${o.collectionOutlet!.name}`,
+            ),
+        )
+      : [];
     return {
       order: {
         number: o.number,
@@ -271,7 +320,14 @@ export function getOrder(actor: Actor, number: string) {
           quantity: i.quantity,
           unitCents: i.unitPriceCents,
           lineCents: i.lineTotalCents,
+          heldAt: heldAt(i).map(({ outlet, quantity }) => ({ outlet, quantity })),
         })),
+        /** The outlet a collection is collected from, with its address and hours; null for delivery. */
+        collectFrom: o.collectionOutlet
+          ? { name: o.collectionOutlet.name, address: storeAddress(toOutlet(o.collectionOutlet)), hours: storeHoursLines(toOutlet(o.collectionOutlet)) }
+          : null,
+        /** "Move CF-SPS-0142 from Yishun to Changi Road": what staff bring to the collection outlet before it is collected. */
+        moves,
         subtotalCents: o.subtotalCents,
         deliveryFeeCents: o.deliveryFeeCents,
         discountCents: o.discountCents,

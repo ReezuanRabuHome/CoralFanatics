@@ -518,6 +518,45 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   });
 
   /* ───────── Phone width ───────── */
+  const startedAt = new Date().toISOString().replace(/[:.]/g, "-");
+  await check("Collection at Yishun: its own days (no Sunday) and times (nothing after 7pm); the order and email name it", async () => {
+    const p = await fresh(phone);
+    await addToBag(p, "/marine-life/fish/yellow-watchman-goby", { name: "Yellow Watchman Goby" });
+    await toCheckout(p);
+    const collectFrom = p.getByRole("group", { name: "Collect from" });
+    await collectFrom.getByText("Yishun", { exact: true }).click();
+    expect(await p.locator('input[name="collectionOutletId"][value="outlet_yishun"]').isChecked(), "Yishun isn't chosen");
+    const dates = await p.locator("#date option").allInnerTexts();
+    expect(dates.length === 6 && dates.every((d) => !/Sunday/.test(d)), `Yishun offers ${dates.join(" | ")}`);
+    for (const value of await p.locator("#date option").evaluateAll((os) => os.map((o) => o.value))) {
+      await p.selectOption("#date", value);
+      const times = await p.locator("#slot option").allInnerTexts();
+      expect(times.length > 0 && times.every((t) => t === "12:00 – 16:00" || t === "16:00 – 19:00"), `Yishun times on ${value}: ${times.join(", ")}`);
+    }
+    await noSidewaysScroll(p, "checkout, collect from Yishun");
+    await fillContact(p, { email: "yishun@example.com", name: "Lim Wei Jie" });
+    await p.getByRole("checkbox").check();
+    const { panel, number } = await placeOrder(p);
+    const [row] = await q(`SELECT o."collectionOutletId" AS outlet FROM "Order" o WHERE o.number = $1`, [number]);
+    expect(row.outlet === "outlet_yishun", `the order is for ${row.outlet}`);
+    await payAtHitPay(p, panel);
+    await confirmationFor(p, number);
+    await p.locator("main [data-collect-from]").filter({ hasText: "236 Yishun Ring Road" }).waitFor();
+    const file = await eventually(
+      "the confirmation email",
+      // The newest: order numbers start again after each e2e:setup, so older runs' files can share the number.
+      () =>
+        existsSync(".emails") &&
+        readdirSync(".emails")
+          .filter((f) => f.endsWith(`-order-confirmation-${number}.html`) && f > startedAt)
+          .sort()
+          .pop(),
+      30_000,
+    );
+    const mail = readFileSync(`.emails/${file}`, "utf8");
+    expect(/236 Yishun Ring Road/.test(mail) && /Closed on Sunday/.test(mail) && !/to be confirmed\. Our stores/.test(mail), "the email doesn't name Yishun");
+  });
+
   await check("Phone: checkout without sideways scrolling", async () => {
     for (const device of [phone, { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true }]) {
       const p = await fresh(device);

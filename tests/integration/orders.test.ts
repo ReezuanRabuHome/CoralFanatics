@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { actorOf, createUser, db, resetData, CHANGI_ROAD, YISHUN } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD, YISHUN, CHANGI_HOURS, YISHUN_HOURS } from "./helpers";
 
 /**
  * The orders service (Phase 6 Task 1) against the real test database: fulfilment, cancelling, refunds, review,
@@ -94,7 +94,7 @@ beforeEach(async () => {
 });
 
 const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
-const [, , collectDay] = checkoutDates(new Date(), "COLLECTION");
+const [, , collectDay] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
 const [, , deliveryDay] = checkoutDates(new Date(), "DELIVERY");
 
 const coral = (i = 0) => ({ kind: "specimen" as const, code: f.corals[i]!.code });
@@ -432,16 +432,17 @@ const fmt = formatPrice;
 
 describe("cancelling across outlets (outlets design)", () => {
   test("a cancel returns each unit to the outlet it was sold from; kept-off-shelf units return nowhere", async () => {
-    // 3 at Yishun and 2 left at Changi: a line of 4 is held at both (Yishun, with the most, first).
+    // 3 at Yishun and 2 left at Changi: a line of 4 collected at Changi Road (the first outlet) takes Changi's 2 first,
+    // then 2 from Yishun.
     const yishun = await db.inventoryItem.create({ data: { variantId: f.salt, outletId: YISHUN, onHand: 3 } });
     await db.inventoryItem.update({ where: { id: f.saltItem }, data: { onHand: 2 } });
     const p = await paidOrder([salt(4)]);
-    expect([(await saltRow()).onHand, (await db.inventoryItem.findUniqueOrThrow({ where: { id: yishun.id } })).onHand]).toEqual([1, 0]);
+    expect([(await saltRow()).onHand, (await db.inventoryItem.findUniqueOrThrow({ where: { id: yishun.id } })).onHand]).toEqual([0, 1]);
     const sold = await db.inventoryMovement.findMany({ where: { orderId: p.orderId, type: "SALE_ONLINE" } });
     expect(sold.map((m) => [m.inventoryItemId, m.quantityDelta]).sort()).toEqual(
       [
-        [f.saltItem, -1],
-        [yishun.id, -3],
+        [f.saltItem, -2],
+        [yishun.id, -2],
       ].sort(),
     );
     ok(await cancelOrder(owner(), { number: p.number, reason: "Customer changed their mind", notReturnable: [] }));
@@ -449,8 +450,8 @@ describe("cancelling across outlets (outlets design)", () => {
     const back = await db.inventoryMovement.findMany({ where: { orderId: p.orderId, type: "RETURN" } });
     expect(back.map((m) => [m.inventoryItemId, m.quantityDelta, m.onHandAfter]).sort()).toEqual(
       [
-        [f.saltItem, 1, 2],
-        [yishun.id, 3, 3],
+        [f.saltItem, 2, 2],
+        [yishun.id, 2, 3],
       ].sort(),
     );
 
@@ -460,6 +461,124 @@ describe("cancelling across outlets (outlets design)", () => {
       ok(await advanceOrder(staff(), { number: q.number, to, emailCustomer: false }));
     ok(await cancelOrder(owner(), { number: q.number, reason: "x", notReturnable: [], keepOffShelf: [f.salt], fulfilmentStatus: "COLLECTED" }));
     expect(await db.inventoryMovement.count({ where: { orderId: q.orderId, type: "RETURN" } })).toBe(0);
+  });
+});
+
+describe("collection at a chosen outlet (outlets design, decision 5)", () => {
+  /** A paid collection order at Yishun: a coral (at Changi Road) and 4 salt (3 held at Yishun, 1 at Changi Road). */
+  async function atYishun() {
+    await db.inventoryItem.create({ data: { variantId: f.salt, outletId: YISHUN, onHand: 3 } });
+    await db.inventoryItem.update({ where: { id: f.saltItem }, data: { onHand: 2 } });
+    const [, day] = checkoutDates(new Date(), "COLLECTION", YISHUN_HOURS);
+    const r = await placeOrder(
+      {
+        lines: [coral(), salt(4)],
+        email: "shopper@example.com",
+        name: "Sam Tan",
+        phone: "8123 4567",
+        method: "COLLECTION",
+        collectionOutletId: YISHUN,
+        date: day!.value,
+        window: "16:00 – 19:00",
+        livestockTermsAccepted: true,
+        idempotencyKey: randomUUID(),
+      },
+      CTX,
+    );
+    if (!r.ok) throw new Error(r.error);
+    const o = await db.order.findUniqueOrThrow({ where: { number: r.number }, include: { payments: true } });
+    const p = { number: o.number, orderId: o.id, requestId: o.payments[0]!.providerPaymentRequestId, amount: (o.totalCents / 100).toFixed(2) };
+    await pay(p);
+    return p;
+  }
+
+  test("the order names its outlet; stock is taken from that outlet first", async () => {
+    const p = await atYishun();
+    expect((await db.order.findUniqueOrThrow({ where: { id: p.orderId } })).collectionOutletId).toBe(YISHUN);
+    const sold = await db.inventoryMovement.findMany({ where: { orderId: p.orderId, type: "SALE_ONLINE", inventoryItemId: { not: null } } });
+    expect(sold.map((m) => [m.inventoryItemId === f.saltItem ? "Changi" : "Yishun", m.quantityDelta]).sort()).toEqual([
+      ["Changi", -1],
+      ["Yishun", -3],
+    ]);
+  });
+
+  test("the order page says where each line is held and what to move to the collection outlet", async () => {
+    const p = await atYishun();
+    const o = ok(await getOrder(owner(), p.number)).order;
+    expect(o.collectFrom).toMatchObject({ name: "Yishun", address: "236 Yishun Ring Road, Singapore 760236" });
+    const lines = Object.fromEntries(o.items.map((i) => [i.code ?? i.size, i.heldAt]));
+    expect(lines[f.corals[0]!.code]).toEqual([{ outlet: "Changi Road (Hexacube)", quantity: 1 }]);
+    expect(lines["20 kg"]).toEqual([
+      { outlet: "Changi Road (Hexacube)", quantity: 1 },
+      { outlet: "Yishun", quantity: 3 },
+    ]);
+    expect(o.moves).toEqual([
+      `Move ${f.corals[0]!.code} from Changi Road (Hexacube) to Yishun`,
+      "Move 1 × Reef Salt (20 kg) from Changi Road (Hexacube) to Yishun",
+    ]);
+    // Once staff move the coral, its line is no longer a move.
+    await db.specimen.update({ where: { id: f.corals[0]!.id }, data: { outletId: YISHUN } });
+    expect(ok(await getOrder(owner(), p.number)).order.moves).toEqual(["Move 1 × Reef Salt (20 kg) from Changi Road (Hexacube) to Yishun"]);
+  });
+
+  test("a delivery order says where each line comes from, with no moves", async () => {
+    const p = await paidOrder([coral(1), salt(2)], "DELIVERY");
+    const o = ok(await getOrder(owner(), p.number)).order;
+    expect(o.collectFrom).toBeNull();
+    expect(o.moves).toEqual([]);
+    expect(o.items.every((i) => i.heldAt.length === 1 && i.heldAt[0]!.outlet === "Changi Road (Hexacube)")).toBe(true);
+  });
+
+  test("Yishun takes no Sunday collection and nothing after 7pm; a closed outlet takes none", async () => {
+    const base = {
+      lines: [salt(1)],
+      email: "shopper@example.com",
+      name: "Sam Tan",
+      phone: "8123 4567",
+      method: "COLLECTION" as const,
+      collectionOutletId: YISHUN,
+      livestockTermsAccepted: true,
+    };
+    const sunday = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS).find((d) => /Sunday/.test(d.label));
+    if (sunday)
+      expect(await placeOrder({ ...base, date: sunday.value, window: "12:00 – 16:00", idempotencyKey: randomUUID() }, CTX)).toEqual({
+        ok: false,
+        error: "Please choose a date from the list.",
+      });
+    const [day] = checkoutDates(new Date(), "COLLECTION", YISHUN_HOURS);
+    expect(await placeOrder({ ...base, date: day!.value, window: "16:00 – 20:00", idempotencyKey: randomUUID() }, CTX)).toEqual({
+      ok: false,
+      error: "Please choose a time from the list.",
+    });
+    await db.outlet.update({ where: { id: YISHUN }, data: { active: false } });
+    expect(await placeOrder({ ...base, date: day!.value, window: "16:00 – 19:00", idempotencyKey: randomUUID() }, CTX)).toEqual({
+      ok: false,
+      error: "Please choose the outlet you'll collect from.",
+    });
+  });
+
+  test("the confirmation email names the outlet, its address and hours; no 'to be confirmed'", async () => {
+    const p = await atYishun();
+    const [mail] = await db.emailOutbox.findMany({ where: { template: ORDER_CONFIRMATION_TEMPLATE } });
+    const r = renderEmail(ORDER_CONFIRMATION_TEMPLATE, mail!.payload as never);
+    for (const part of [r.text, r.html]) {
+      expect(part).toContain("Yishun");
+      expect(part).toContain("236 Yishun Ring Road, Singapore 760236");
+      expect(part).toContain("Monday to Saturday, 12pm to 7pm");
+      expect(part).not.toMatch(/Store to be confirmed/);
+    }
+    expect(p.number).toMatch(/^CF-/);
+  });
+
+  test("the list filters by outlet, and Today's collections can be narrowed to one outlet", async () => {
+    const p = await atYishun();
+    const q = await paidOrder([salt(1)]);
+    const yishun = ok(await listOrders(owner(), { tab: "all", outletIds: [YISHUN] })).orders.map((o) => o.number);
+    expect(yishun).toEqual([p.number]);
+    const changi = ok(await listOrders(owner(), { tab: "all", outletIds: [CHANGI_ROAD] })).orders.map((o) => o.number);
+    expect(changi).toContain(q.number);
+    const rows = ok(await listOrders(owner(), { tab: "all" })).orders;
+    expect(rows.find((o) => o.number === p.number)!.collectionOutlet).toBe("Yishun");
   });
 });
 

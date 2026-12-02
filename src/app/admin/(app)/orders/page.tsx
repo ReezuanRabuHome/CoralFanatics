@@ -17,10 +17,11 @@ import { describeOrderFilters, describeOrderSort, ORDER_TABS, orderQueryToParams
 import { listOrders, ORDERS_PAGE_SIZE, type OrderRow } from "@/modules/orders/read";
 import { FulfilmentPill, PaymentPill } from "../pills";
 import { placedAt, scheduledText } from "./format";
+import { allOutlets } from "@/modules/outlets/read";
 
 export const metadata: Metadata = { title: "Orders" };
 
-const columns: TableColumn[] = [
+const baseColumns: TableColumn[] = [
   { key: "number", label: "Order", sort: "number" },
   { key: "placed", label: "Placed", sort: "placed", filter: { kind: "range", param: "placed", unit: "day" } },
   { key: "customer", label: "Customer", sort: "customer" },
@@ -76,8 +77,20 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
   const query = parseOrderQuery(sp);
   const pageText = typeof sp.page === "string" ? sp.page : "";
   const page = /^\d{1,6}$/.test(pageText) && Number(pageText) > 0 ? Number(pageText) : 1;
-  const r = await listOrders(actor, query, { skip: (page - 1) * ORDERS_PAGE_SIZE, take: ORDERS_PAGE_SIZE });
+  const [r, outlets] = await Promise.all([listOrders(actor, query, { skip: (page - 1) * ORDERS_PAGE_SIZE, take: ORDERS_PAGE_SIZE }), allOutlets()]);
   if (!r.ok) throw new Error(r.error);
+  // The Outlet filter (outlets design): collections there, and deliveries with a line held there.
+  const columns: TableColumn[] = [
+    ...baseColumns.slice(0, -1),
+    {
+      key: "outlet",
+      label: "Outlet",
+      filter: { kind: "ticks", param: "outlet", options: outlets.map((o) => ({ value: o.id, label: o.active ? o.name : `${o.name} (closed)` })) },
+    },
+    baseColumns[baseColumns.length - 1]!,
+  ];
+  const outletNames = new Map(outlets.map((o) => [o.id, o.name]));
+  const oneOutlet = query.outletIds?.length === 1 ? outlets.find((o) => o.id === query.outletIds![0]) : undefined;
   const total = r.counts[query.tab];
   // A filter changed while on a later page: start again from the first.
   if (page > 1 && r.orders.length === 0) redirect(href(query));
@@ -87,7 +100,7 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
 
   // What the server applied, for the menus (never the raw address).
   const state: TableState = { values: Object.fromEntries(orderQueryToParams({ ...query, tab: undefined })), sort: query.sort };
-  const chips = describeOrderFilters(query).map((c) => ({ ...c, label: c.text.split(":")[0]! }));
+  const chips = describeOrderFilters(query, outletNames).map((c) => ({ ...c, label: c.text.split(":")[0]! }));
   const hidden = [...orderQueryToParams({ ...query, q: undefined })];
 
   return (
@@ -151,6 +164,45 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
         </ul>
       </nav>
 
+      {query.tab === "collections-today" && outlets.filter((o) => o.active).length > 1 && (
+        <nav aria-label="Collections at an outlet" className="mt-4 -mx-4 overflow-x-auto px-4" data-collections-outlet="">
+          <ul className="flex min-w-max items-center gap-2">
+            <li>
+              <Link
+                href={href({ ...query, outletIds: undefined })}
+                aria-current={!query.outletIds?.length ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-11 items-center rounded-full border px-4 font-semibold",
+                  !query.outletIds?.length ? "border-gold-text bg-surface-3 text-fg" : "border-field text-fg-2 hover:text-fg",
+                )}
+              >
+                Every outlet
+              </Link>
+            </li>
+            {outlets
+              .filter((o) => o.active)
+              .map((o) => {
+                const on = oneOutlet?.id === o.id;
+                return (
+                  <li key={o.id}>
+                    <Link
+                      href={href({ ...query, outletIds: [o.id] })}
+                      aria-current={on ? "page" : undefined}
+                      className={cn(
+                        "inline-flex h-11 items-center rounded-full border px-4 font-semibold",
+                        on ? "border-gold-text bg-surface-3 text-fg" : "border-field text-fg-2 hover:text-fg",
+                      )}
+                    >
+                      {o.shortName}
+                    </Link>
+                  </li>
+                );
+              })}
+          </ul>
+          {oneOutlet && <h2 className="mt-3 text-[17px] font-semibold">Collections at {oneOutlet.name} today</h2>}
+        </nav>
+      )}
+
       {r.orders.length === 0 ? (
         <p className="mt-8 text-fg-2">
           No orders in {TAB_LABEL[query.tab]}
@@ -173,7 +225,9 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
                     </div>
                     <p className="truncate">{o.customerName}</p>
                     <p className="text-[13px] text-fg-2">
-                      {METHOD_LABEL[o.method]} · {scheduledText(o.scheduledDate, o.scheduledWindow)} · {o.itemCount} item{o.itemCount === 1 ? "" : "s"}
+                      {METHOD_LABEL[o.method]}
+                      {o.collectionOutlet ? ` at ${o.collectionOutlet}` : ""} · {scheduledText(o.scheduledDate, o.scheduledWindow)} · {o.itemCount} item
+                      {o.itemCount === 1 ? "" : "s"}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <PaymentPill v={o.paymentStatus} />
@@ -225,6 +279,9 @@ export default async function OrdersList({ searchParams }: { searchParams: Promi
                       <FulfilmentPill v={o.fulfilmentStatus} />
                     </td>
                     <td className="px-3 py-2">{METHOD_LABEL[o.method]}</td>
+                    <td className="px-3 py-2" data-outlet-cell="">
+                      {o.collectionOutlet ?? "—"}
+                    </td>
                     <td className="px-3 py-2 whitespace-nowrap text-fg-2">{scheduledText(o.scheduledDate, o.scheduledWindow)}</td>
                   </tr>
                 ))}

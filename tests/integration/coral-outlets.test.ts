@@ -21,10 +21,11 @@ const outletOf = async (code: string) => (await db.specimen.findUniqueOrThrow({ 
 const draft = async (u: U, extra: Record<string, unknown> = {}) =>
   ok(await svc.createCoral(actorOf(u), { speciesId: await speciesId("fox-flame-acropora"), priceCents: 8_500, uploadIds: [], publish: false, ...extra })).code;
 
-/** Yishun empty of the seed's pieces and stock, so it can be closed. */
+/** Yishun empty of the seed's pieces, stock and collections, so it can be closed. */
 async function emptyYishun() {
   await db.specimen.updateMany({ where: { outletId: YISHUN }, data: { outletId: CHANGI_ROAD } });
   await db.inventoryItem.updateMany({ where: { outletId: YISHUN }, data: { onHand: 0, reserved: 0 } });
+  await db.order.updateMany({ where: { collectionOutletId: YISHUN }, data: { collectionOutletId: CHANGI_ROAD } });
 }
 
 beforeEach(async () => {

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { db, resetData, CHANGI_ROAD } from "./helpers";
+import { db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
  * What a shopper can see and do with an order after checkout: the order status the return page polls, order
@@ -85,7 +85,7 @@ beforeEach(async () => {
 });
 
 const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
-const [, , day] = checkoutDates(new Date(), "COLLECTION");
+const [, , day] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
 
 function order(lines: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput> = {}): PlaceOrderInput {
   return {

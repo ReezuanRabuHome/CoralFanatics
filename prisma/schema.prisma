@@ -197,6 +197,7 @@ model Outlet {
   updatedAt    DateTime            @updatedAt
   specimens    Specimen[]
   stock        InventoryItem[]
+  collections  Order[]
   movesFrom    InventoryMovement[] @relation("MovementFromOutlet")
   movesTo      InventoryMovement[] @relation("MovementToOutlet")
 
@@ -625,6 +626,9 @@ model Order {
   paymentStatus         PaymentStatus        @default(UNPAID)
   fulfilmentStatus      FulfilmentStatus     @default(UNFULFILLED)
   fulfilmentMethod      FulfilmentMethod
+  /// Where a collection order is collected (outlets design, decision 5); null for delivery and for orders before outlets.
+  collectionOutletId    String?
+  collectionOutlet      Outlet?              @relation(fields: [collectionOutletId], references: [id], onDelete: Restrict)
   scheduledDate         DateTime?            @db.Date
   scheduledWindow       String?
   deliveryRecipient     String?
@@ -667,6 +671,7 @@ model Order {
   @@index([customerId])
   @@index([createdAt(sort: Desc)])
   @@index([status, reservationExpiresAt])
+  @@index([collectionOutletId, scheduledDate])
 }
 
 /// Immutable snapshot taken at checkout.

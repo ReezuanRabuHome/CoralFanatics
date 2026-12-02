@@ -19,8 +19,8 @@ export const store = {
 };
 
 export const fulfilment = {
-  /** Q17: which store handles collections isn't decided, so no store is named yet. */
-  collection: { title: "Collect in store", detail: "Collect from our store. Your confirmation email will say which store (to be confirmed)." },
+  /** Q17 answered by the outlets design (2 Dec 2026): the shopper chooses the outlet at checkout. */
+  collection: { title: "Collect in store", detail: "Collect from one of our outlets: choose which, and the day and time, at checkout." },
   delivery: { title: "Delivery in Singapore", detail: "Scheduled livestock delivery: S$15, free from S$200. Delivery days to be confirmed." },
   deliveryDryGoods: { title: "Delivery in Singapore", detail: "Delivered to your door: S$15, free from S$200. Timing to be confirmed." },
   /**
@@ -28,8 +28,11 @@ export const fulfilment = {
    * more (the item subtotal before the fee). The server applies it (src/modules/checkout/fees.ts).
    */
   deliveryFee: { feeCents: 1500, freeFromCents: 20000 },
-  /** Q4: layout-only collection windows. */
-  collectionSlots: ["12:00 – 16:00", "16:00 – 20:00"],
+  /**
+   * Q3: layout-only delivery windows (delivery days and times are still to be confirmed). Collection windows come
+   * from the chosen outlet's opening hours (outlets design, decision 5; src/modules/checkout/rules.ts).
+   */
+  deliverySlots: ["12:00 – 16:00", "16:00 – 20:00"],
 };
 
 export const policies = {

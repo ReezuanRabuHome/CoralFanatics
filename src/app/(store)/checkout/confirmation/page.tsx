@@ -87,7 +87,13 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
             <div>
               <p className="text-[13px] text-fg-2">{collection ? "Collection" : "Delivery"}</p>
               <p className="mt-1 font-semibold">{order.when}</p>
-              <p className="t-small mt-1 text-fg-2">{collection ? fulfilment.collection.detail : order.address}</p>
+              {collection && order.collectFrom ? (
+                <p className="t-small mt-1 text-fg-2" data-collect-from="">
+                  At {order.collectFrom.name}, {order.collectFrom.address}. {order.collectFrom.hours}.
+                </p>
+              ) : (
+                <p className="t-small mt-1 text-fg-2">{collection ? fulfilment.collection.detail : order.address}</p>
+              )}
             </div>
             <div>
               <p className="text-[13px] text-fg-2">What happens next</p>

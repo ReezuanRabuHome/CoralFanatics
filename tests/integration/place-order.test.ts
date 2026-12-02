@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { policies } from "@/config/placeholders";
-import { db, resetData, CHANGI_ROAD } from "./helpers";
+import { db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
  * placeOrder against the real test database and the fake HitPay (in this process, never the network).
@@ -93,7 +93,7 @@ beforeEach(async () => {
 });
 
 const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
-const [, , day] = checkoutDates(new Date(), "COLLECTION");
+const [, , day] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
 const [, , deliveryDay] = checkoutDates(new Date(), "DELIVERY");
 
 function order(lines: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput> = {}): PlaceOrderInput {

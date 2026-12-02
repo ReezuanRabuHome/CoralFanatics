@@ -383,6 +383,42 @@ async function signIn(page, email, { code } = {}) {
     expect(await ownerPage.getByText("To be confirmed").first().isVisible(), "store facts aren't marked to be confirmed");
   });
 
+  await check("The Owner adds an outlet in Settings → Outlets; shoppers see it; closing Yishun with stock is refused", async () => {
+    await ownerPage.goto(BASE + "/admin/settings");
+    await ownerPage.getByRole("link", { name: /^Outlets/ }).click();
+    await ownerPage.waitForURL(/\/admin\/settings\/outlets$/);
+    await ownerPage.locator("[data-hydrates][data-ready]").first().waitFor();
+    await ownerPage.getByRole("button", { name: "Add outlet" }).click();
+    const dialog = ownerPage.getByRole("dialog", { name: "Add an outlet" });
+    await dialog.getByLabel("Name", { exact: true }).fill("Tampines Hub");
+    await dialog.getByLabel("Short name").fill("Tampines");
+    await dialog.getByLabel("Street address").fill("1 Tampines Walk\n#02-10");
+    await dialog.getByLabel("Postal code").fill("528523");
+    await dialog.getByRole("checkbox", { name: "Sunday" }).uncheck();
+    await dialog.getByRole("button", { name: "Add outlet" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const row = ownerPage.locator('[data-outlet="tampines"]');
+    await row.getByText("1 Tampines Walk, #02-10, Singapore 528523").waitFor();
+    await row.getByText("Closed on Sunday", { exact: false }).waitFor();
+    // Shoppers see it at once: the footer lists it.
+    const shop = await ownerPage.context().newPage();
+    await shop.goto(BASE + "/our-story", { waitUntil: "load" });
+    await shop.locator("footer").getByText("Tampines Hub").waitFor();
+    await shop.close();
+    // Yishun holds TEST stock and corals: closing it is refused, naming what is there.
+    await ownerPage.getByRole("button", { name: "Close Yishun" }).click();
+    const close = ownerPage.getByRole("dialog", { name: "Close Yishun?" });
+    await close.getByRole("button", { name: "Close outlet" }).click();
+    await close
+      .getByRole("alert")
+      .filter({ hasText: /^Yishun still holds \d+ corals? \(CF-/ })
+      .waitFor();
+    await close.getByRole("button", { name: "Cancel" }).click();
+    // The change is in the audit log.
+    await ownerPage.goto(BASE + "/admin/settings/audit?entity=outlet");
+    expect((await ownerPage.content()).includes("outlet.created"), "the audit log has no outlet.created row");
+  });
+
   await check("The audit log filters and exports (Owner)", async () => {
     const p = await fresh({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     await signIn(p, "owner@e2e.test", { code: secrets["owner@e2e.test"] });

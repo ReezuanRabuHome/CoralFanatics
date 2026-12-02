@@ -272,6 +272,7 @@ type LockedOrder = {
   totalCents: number;
   needsReview: boolean;
   reviewReason: string | null;
+  collectionOutletId: string | null;
 };
 
 /** 1. The Order row, FOR UPDATE: whoever holds it decides (releaseOrder takes it first too). */
@@ -279,9 +280,9 @@ async function lockOrder(tx: Tx, by: { number: string } | { id: string }): Promi
   const rows =
     "number" in by
       ? await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "needsReview", "reviewReason" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "needsReview", "reviewReason", "collectionOutletId" FROM "Order" WHERE number = ${by.number} FOR UPDATE`
       : await tx.$queryRaw<LockedOrder[]>`
-          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "needsReview", "reviewReason" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
+          SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus", "fulfilmentStatus"::text AS "fulfilmentStatus", "totalCents", "needsReview", "reviewReason", "collectionOutletId" FROM "Order" WHERE id = ${by.id} FOR UPDATE`;
   return rows[0] ?? null;
 }
 
@@ -576,7 +577,7 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
     const planned = await planStock(
       tx,
       sizeLines.map((l) => ({ variantId: l.variantId, qty: l.quantity })),
-      null, // the collection outlet, once orders carry one (outlets design, decision 5)
+      o.collectionOutletId, // a collection takes from its own outlet first (outlets design, decision 5)
     );
     for (const l of sizeLines) {
       const rows = planned.plan.get(l.variantId);

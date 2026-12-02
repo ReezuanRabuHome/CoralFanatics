@@ -8,7 +8,7 @@ import { readHours, type OutletFacts } from "@/lib/stores";
  * here, so they can't disagree.
  *
  * Outlets change rarely and only from Settings → Outlets, so the list is kept in this process for a short while
- * (OUTLET_CACHE_MS) and dropped at once when an outlet is saved here (forgetOutlets). Another process (the worker)
+ * (OUTLET_CACHE_MS, 5 seconds: one read per burst of page views) and dropped at once when an outlet is saved here (forgetOutlets). Another process (the worker)
  * sees a change within that time at most. The cache is off under tests, which change outlets directly.
  */
 
@@ -20,7 +20,7 @@ export type Outlet = OutletFacts & {
   active: boolean;
 };
 
-const OUTLET_CACHE_MS = process.env.NODE_ENV === "test" ? 0 : 30_000;
+const OUTLET_CACHE_MS = process.env.NODE_ENV === "test" ? 0 : 5_000;
 let cached: { at: number; list: Promise<Outlet[]> } | null = null;
 
 const select = { id: true, name: true, shortName: true, slug: true, addressLines: true, postalCode: true, hours: true, sortOrder: true, active: true };

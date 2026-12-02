@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp, CHANGI_ROAD } from "./helpers";
+import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
  * Customers and the PDPA tools (Phase 6 Task 3) against the real test database: the list's totals, what Staff see,
@@ -92,7 +92,7 @@ beforeEach(async () => {
 });
 
 const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
-const [, , collectDay] = checkoutDates(new Date(), "COLLECTION");
+const [, , collectDay] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
 const [, , deliveryDay] = checkoutDates(new Date(), "DELIVERY");
 
 const coral = (i = 0) => ({ kind: "specimen" as const, code: f.corals[i]!.code });

@@ -3,7 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { orderEmailPayload, type OrderEmailPayload } from "@/modules/checkout/order-email";
 import { ascending } from "@/modules/checkout/service";
 import { isValidRecipient } from "@/modules/email/transport";
-import { storeSummary } from "@/lib/stores";
+import { storeAddress, storeHoursLines, storeSummary } from "@/lib/stores";
 import { toOutlet } from "@/modules/outlets/read";
 
 /**
@@ -30,7 +30,14 @@ export async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<
       ascending(a.variantName ?? "", b.variantName ?? ""),
   );
   const outlets = await tx.outlet.findMany({ where: { active: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
-  return { ...orderEmailPayload(full, now), outlets: outlets.map((o) => storeSummary(toOutlet(o))) };
+  const at = full.collectionOutletId ? await tx.outlet.findUnique({ where: { id: full.collectionOutletId } }) : null;
+  return {
+    ...orderEmailPayload(full, now),
+    outlets: outlets.map((o) => storeSummary(toOutlet(o))),
+    ...(at && full.fulfilmentMethod === "COLLECTION"
+      ? { collectFrom: { name: at.name, address: storeAddress(toOutlet(at)), hours: storeHoursLines(toOutlet(at)) } }
+      : {}),
+  };
 }
 
 /** Whether the order's customer can be emailed: not anonymised, and an address that is an email address. */

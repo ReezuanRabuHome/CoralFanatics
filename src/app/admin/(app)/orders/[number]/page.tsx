@@ -119,6 +119,12 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
                     ) : (
                       <p className="text-[13px] text-fg-2">{[i.size, i.sku].filter(Boolean).join(" · ")}</p>
                     )}
+                    {i.heldAt.length > 0 && (
+                      <p className="text-[13px] text-fg-2" data-held-at="">
+                        {o.method === "DELIVERY" ? "From " : "Held at "}
+                        {i.heldAt.map((h) => (i.code || i.heldAt.length === 1 ? h.outlet : `${h.outlet} (${h.quantity})`)).join(", ")}
+                      </p>
+                    )}
                   </div>
                   <span className="tabular ml-16 text-fg-2 sm:ml-0">
                     {formatPrice(i.unitCents)} × {i.quantity}
@@ -187,6 +193,22 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
           <Card className="p-5">
             <CardTitle>{o.method === "COLLECTION" ? "Collection" : "Delivery"}</CardTitle>
             <p className="mt-3">{scheduledText(o.scheduledDate, o.scheduledWindow)}</p>
+            {o.collectFrom && (
+              <p className="mt-1" data-collect-from="">
+                At <span className="font-semibold">{o.collectFrom.name}</span>
+                <span className="block text-[13px] text-fg-2">{o.collectFrom.address}</span>
+              </p>
+            )}
+            {o.moves.length > 0 && (
+              <div className="mt-3 rounded-[6px] border border-line bg-surface-3 p-3 text-[14px]" data-moves="">
+                <p className="font-semibold">To bring to {o.collectFrom?.name}</p>
+                <ul className="mt-1 space-y-1">
+                  {o.moves.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {o.delivery && (
               <address className="mt-2 text-fg-2 not-italic">
                 {addressLines(o.delivery).map((l) => (

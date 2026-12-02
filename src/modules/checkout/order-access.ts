@@ -1,4 +1,6 @@
 import "server-only";
+import { storeAddress, storeHoursLines } from "@/lib/stores";
+import { toOutlet } from "@/modules/outlets/read";
 import { env } from "@/env";
 import { prisma } from "@/lib/db";
 import { paymentPageEndsAt } from "@/lib/hold";
@@ -423,6 +425,8 @@ export type ConfirmationView = {
   when: string;
   /** The delivery address on one line; null for collection. */
   address: string | null;
+  /** Where a collection is collected: the outlet's name, address and opening hours (outlets design); null for delivery. */
+  collectFrom: { name: string; address: string; hours: string } | null;
   items: ShopperItem[];
   subtotalCents: number;
   deliveryFeeCents: number;
@@ -456,9 +460,11 @@ export async function confirmationView(cookie: string | null | undefined, number
       deliveryFeeCents: true,
       totalCents: true,
       items: { select: itemSelect },
+      collectionOutlet: true,
     },
   });
   if (!o) return null;
+  const at = o.collectionOutlet ? toOutlet(o.collectionOutlet) : null;
   const word = statusWord(o, new Date());
   const state = word === "paid" ? (o.status === "CONFIRMED" || o.status === "COMPLETED" ? "paid" : "received") : word;
   const sorted = sortItems(o.items);
@@ -473,6 +479,7 @@ export async function confirmationView(cookie: string | null | undefined, number
       o.fulfilmentMethod === "DELIVERY"
         ? [o.deliveryStreet, o.deliveryUnit, o.deliveryBuilding, o.deliveryPostalCode ? `Singapore ${o.deliveryPostalCode}` : null].filter(Boolean).join(", ")
         : null,
+    collectFrom: at && o.fulfilmentMethod === "COLLECTION" ? { name: at.name, address: storeAddress(at), hours: storeHoursLines(at).join(". ") } : null,
     items: await shopperItems(o.items),
     subtotalCents: o.subtotalCents,
     deliveryFeeCents: o.deliveryFeeCents,

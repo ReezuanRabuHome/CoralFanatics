@@ -67,10 +67,26 @@ describe("email templates", () => {
       payload({ fulfilment: { method: "COLLECTION", date: "2026-12-03", window: "16:00 – 20:00" }, deliveryFeeCents: 0, totalCents: 21_000 }),
     );
     expect(collect.text).toContain("Collect in store");
-    // Which store handles collections isn't decided yet: the email says so, and lists both stores.
-    expect(collect.text).toContain("Store to be confirmed");
+    // Queued before the shopper chose an outlet (no collectFrom): the outlets are listed. Never "to be confirmed".
+    expect(collect.text).toContain("One of our outlets:");
     for (const s of stores) expect(collect.text).toContain(storeAddress(s));
+    expect(collect.text).not.toMatch(/Store to be confirmed/);
     expect(collect.text).toContain("16:00 – 20:00");
+
+    // The outlet chosen at checkout (outlets design, decision 5): its name, address and hours.
+    const atYishun = renderEmail(
+      "order-confirmation",
+      payload({
+        fulfilment: { method: "COLLECTION", date: "2026-12-03", window: "16:00 – 19:00" },
+        collectFrom: { name: "Yishun", address: storeAddress(stores[1]!), hours: ["Monday to Saturday, 12pm to 7pm", "Closed on Sunday"] },
+      }),
+    );
+    for (const part of [atYishun.text, atYishun.html]) {
+      expect(part).toContain("Collect from");
+      expect(part).toContain("236 Yishun Ring Road, Singapore 760236");
+      expect(part).toContain("Closed on Sunday");
+      expect(part).not.toContain("One of our outlets:");
+    }
 
     const nasty = `<script>alert(1)</script> "&<>'`;
     const evil = renderEmail(

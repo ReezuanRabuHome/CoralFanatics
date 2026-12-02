@@ -12,7 +12,8 @@ type Tx = Prisma.TransactionClient;
 
 /** What each journey order holds: corals by count, counted sizes by quantity. */
 const PAID_ORDERS = {
-  collection: { method: "COLLECTION", corals: 1, sizes: [2], name: "Journey Collector", phone: "+65 9123 4501" },
+  // Collected at Yishun while its coral is at Changi Road: the order page and packing slip list the move.
+  collection: { method: "COLLECTION", corals: 1, sizes: [2], name: "Journey Collector", phone: "+65 9123 4501", outlet: "yishun" },
   delivery: { method: "DELIVERY", corals: 0, sizes: [1], name: "Journey Receiver", phone: "+65 9123 4502" },
   cancel: { method: "COLLECTION", corals: 1, sizes: [1], name: "Journey Canceller", phone: "+65 9123 4503" },
   slip: { method: "DELIVERY", corals: 1, sizes: [3], name: "Journey Packer", phone: "+65 9123 4504" },
@@ -22,7 +23,17 @@ const PAID_ORDERS = {
   leaver: { method: "COLLECTION", corals: 0, sizes: [1], name: "Journey Leaver", phone: "+65 9123 4507", collected: true },
 } as const satisfies Record<
   string,
-  { method: "COLLECTION" | "DELIVERY"; corals: number; sizes: readonly number[]; name: string; phone: string; review?: string; collected?: boolean }
+  {
+    method: "COLLECTION" | "DELIVERY";
+    corals: number;
+    sizes: readonly number[];
+    name: string;
+    phone: string;
+    review?: string;
+    collected?: boolean;
+    /** Where a collection is collected (an outlet slug); Changi Road when left out. */
+    outlet?: "changi-road" | "yishun";
+  }
 >;
 export type PaidOrderKey = keyof typeof PAID_ORDERS;
 
@@ -98,6 +109,9 @@ async function paidOrder(
       paymentStatus: "PAID",
       fulfilmentStatus: collected ? "COLLECTED" : "UNFULFILLED",
       fulfilmentMethod: spec.method,
+      collectionOutletId: delivery
+        ? null
+        : (await tx.outlet.findUniqueOrThrow({ where: { slug: ("outlet" in spec && spec.outlet) || "changi-road" }, select: { id: true } })).id,
       scheduledDate: today,
       scheduledWindow: "12:00 – 16:00",
       ...(delivery

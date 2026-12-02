@@ -1,18 +1,35 @@
 import { cookies } from "next/headers";
 import { env } from "@/env";
+import { storeAddress, storeHoursLines } from "@/lib/stores";
 import { heldOrderView } from "@/modules/checkout/order-access";
-import { checkoutDates, windowsFor, type Method } from "@/modules/checkout/rules";
+import { checkoutDates, windowsFor } from "@/modules/checkout/rules";
 import { ORDER_COOKIE } from "@/modules/checkout/service";
+import { activeOutlets } from "@/modules/outlets/read";
 import { CheckoutForm, type DayChoice } from "./CheckoutForm";
 
 /**
- * Checkout. The days and windows come from the server (Singapore days, the same rules placeOrder checks), and so
- * does the shopper's own order if it is still on hold (after Back from HitPay, or a reload): the hold panel opens
- * again for it instead of a second order colliding with the first.
+ * Checkout. The days and windows come from the server (Singapore days, the same rules placeOrder checks): delivery's
+ * own, and each open outlet's for collection, from its opening hours. The shopper's own order, if it is still on hold
+ * (after Back from HitPay, or a reload), comes back too: the hold panel opens again for it instead of a second order
+ * colliding with the first.
  */
 export default async function CheckoutPage() {
   const now = new Date();
-  const days = (method: Method): DayChoice[] => checkoutDates(now, method).map((d) => ({ ...d, windows: windowsFor(method, d.value, now) }));
+  const outlets = await activeOutlets();
+  const collection = Object.fromEntries(
+    outlets.map((o) => [
+      o.id,
+      checkoutDates(now, "COLLECTION", o.hours).map((d): DayChoice => ({ ...d, windows: windowsFor("COLLECTION", d.value, now, o.hours) })),
+    ]),
+  );
+  const delivery = checkoutDates(now, "DELIVERY").map((d): DayChoice => ({ ...d, windows: windowsFor("DELIVERY", d.value, now) }));
   const held = await heldOrderView((await cookies()).get(ORDER_COOKIE)?.value);
-  return <CheckoutForm days={{ COLLECTION: days("COLLECTION"), DELIVERY: days("DELIVERY") }} holdSeconds={env.HOLD_MINUTES * 60} held={held} />;
+  return (
+    <CheckoutForm
+      days={{ COLLECTION: collection, DELIVERY: delivery }}
+      outlets={outlets.map((o) => ({ id: o.id, name: o.name, address: storeAddress(o), hours: storeHoursLines(o).join(". ") }))}
+      holdSeconds={env.HOLD_MINUTES * 60}
+      held={held}
+    />
+  );
 }

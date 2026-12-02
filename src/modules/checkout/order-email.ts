@@ -93,6 +93,11 @@ export type OrderEmailPayload = {
    * 760236. Monday to Saturday, 12pm to 7pm. Closed on Sunday."). Absent on emails queued before outlets were data.
    */
   outlets?: string[];
+  /**
+   * On a collection: the outlet it is collected from (outlets design, decision 5), its address on one line and its
+   * opening hours as lines. Absent on emails queued before outlets were chosen at checkout.
+   */
+  collectFrom?: { name: string; address: string; hours: string[] };
   /** On the paid-late email: why the order couldn't be had. Absent: some items had sold. */
   lateBecause?: "cancelled";
 };

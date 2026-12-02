@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { db, resetData, CHANGI_ROAD } from "./helpers";
+import { db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
  * The background worker against the real test database: hold expiry (including racing a payment), the advisory lock,
@@ -74,7 +74,7 @@ beforeEach(async () => {
 });
 
 const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
-const [, , day] = checkoutDates(new Date(), "COLLECTION");
+const [, , day] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
 
 function input(lines: PlaceOrderInput["lines"]): PlaceOrderInput {
   return {

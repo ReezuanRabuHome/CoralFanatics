@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { fulfilment, policies, siteUrl, store } from "@/config/placeholders";
-import { storeAddress, storeHoursLines } from "@/lib/stores";
+import { DAYS, storeAddress, storeHoursLines } from "@/lib/stores";
 import { env } from "@/env";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
@@ -11,6 +11,7 @@ import { requirePermission } from "@/modules/auth/session";
 import { MAX_RECIPIENTS } from "@/modules/settings/notifications";
 import { notificationSettings, paymentsStatus, staffPermissions } from "@/modules/settings/service";
 import { allOutlets } from "@/modules/outlets/read";
+import { windowsOfDay } from "@/modules/checkout/rules";
 import { placedAtLong } from "../orders/format";
 import { Notifications } from "./Notifications";
 import { StaffPermissions } from "./StaffPermissions";
@@ -31,9 +32,9 @@ const STORE_FACTS: Fact[] = [
 ];
 
 const FULFILMENT: Fact[] = [
-  { label: fulfilment.collection.title, value: fulfilment.collection.detail, note: "Which store handles collections is still to be decided." },
-  { label: "Collection times", value: fulfilment.collectionSlots.join(", ") },
+  { label: fulfilment.collection.title, value: fulfilment.collection.detail, confirmed: true },
   { label: fulfilment.delivery.title, value: fulfilment.delivery.detail },
+  { label: "Delivery times", value: fulfilment.deliverySlots.join(", ") },
   {
     label: "Delivery fee",
     value: `${formatPrice(fulfilment.deliveryFee.feeCents)}, free when the items total ${formatPrice(fulfilment.deliveryFee.freeFromCents)} or more`,
@@ -185,6 +186,17 @@ export default async function SettingsPage() {
         <Facts
           facts={[
             ...FULFILMENT,
+            ...outlets
+              .filter((o) => o.active)
+              .map((o) => {
+                const day = DAYS.find((d) => o.hours[d]);
+                return {
+                  label: `Collection times at ${o.shortName}`,
+                  value: day ? `${windowsOfDay(o.hours, day).join(" and ")} on the days it is open` : "No open days",
+                  setting: true,
+                  note: "From the outlet's opening hours: each day is split in two. Same-day collection closes 2 hours before a time ends.",
+                };
+              }),
             {
               label: "Checkout hold",
               value: `${env.HOLD_MINUTES} ${env.HOLD_MINUTES === 1 ? "minute" : "minutes"}`,

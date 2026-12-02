@@ -16,7 +16,7 @@ const FAKE = vi.hoisted(() => {
 });
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ set: () => {} }) }));
 
-import { actorOf, CHANGI_ROAD, createUser, db, resetData, YISHUN } from "./helpers";
+import { actorOf, CHANGI_ROAD, createUser, db, resetData, YISHUN, CHANGI_HOURS } from "./helpers";
 import { checkoutDates } from "@/modules/checkout/rules";
 import { placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { adjustStock, countStock, listMovements, listStock, lowStockSummary, receiveStock, transferStock } from "@/modules/inventory/service";
@@ -181,7 +181,7 @@ describe("moving stock", () => {
 });
 
 describe("checkout across outlets", () => {
-  const [, , day] = checkoutDates(new Date(), "COLLECTION");
+  const [, , day] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
   const order = (qty: number, email = "shopper@example.com"): PlaceOrderInput => ({
     lines: [{ kind: "variant", variantId: salt.variantId, qty }],
     email,
@@ -199,8 +199,12 @@ describe("checkout across outlets", () => {
     expect(p!.variants[0]!.stock).toBe(7);
   });
 
-  test("a line wider than one outlet is held at two, one reservation per stock row; the outlet with the most goes first", async () => {
-    const r = await placeOrder(order(6), ctx(1));
+  test("a line wider than one outlet is held at two, one reservation per stock row; delivery takes the most stocked first", async () => {
+    const [deliveryDay] = checkoutDates(new Date(), "DELIVERY");
+    const r = await placeOrder(
+      { ...order(6), method: "DELIVERY", date: deliveryDay!.value, address: { postalCode: "018956", street: "10 Bayfront Avenue" } },
+      ctx(1),
+    );
     expect(r.ok).toBe(true);
     const holds = await db.stockReservation.findMany({ orderBy: { quantity: "desc" } });
     expect(holds.map((h) => [h.inventoryItemId, h.quantity])).toEqual([
@@ -210,6 +214,16 @@ describe("checkout across outlets", () => {
     expect([(await row(salt.changi)).reserved, (await row(salt.yishun)).reserved]).toEqual([2, 4]);
     const p = await getProduct("equipment", "reef-salt");
     expect(p!.variants[0]!.stock).toBe(1);
+  });
+
+  test("a collection takes from its own outlet first", async () => {
+    const r = await placeOrder(order(4), ctx(3)); // collected at Changi Road, the first outlet: its 3, then 1 from Yishun
+    expect(r.ok).toBe(true);
+    const holds = await db.stockReservation.findMany({ orderBy: { quantity: "desc" } });
+    expect(holds.map((h) => [h.inventoryItemId, h.quantity])).toEqual([
+      [salt.changi, 3],
+      [salt.yishun, 1],
+    ]);
   });
 
   test("parallel checkouts never oversell across outlets", async () => {

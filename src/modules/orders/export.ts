@@ -6,6 +6,7 @@ import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { allows } from "./common";
 import { sgDay } from "@/modules/shared/table-query";
 import { FULFILMENT_LABEL, METHOD_LABEL, PAYMENT_LABEL } from "./fulfilment";
+import { allOutlets } from "@/modules/outlets/read";
 import { describeOrderFilters, describeOrderSort, TAB_LABEL, type OrderQuery } from "./query";
 import { listOrders } from "./read";
 
@@ -31,6 +32,7 @@ const ORDER_COLUMNS: SheetColumn[] = [
   { header: "Payment", key: "payment", type: "text", width: 18 },
   { header: "Fulfilment", key: "fulfilment", type: "text", width: 20 },
   { header: "Method", key: "method", type: "text", width: 12 },
+  { header: "Collect from", key: "outlet", type: "text", width: 22 },
   { header: "Scheduled", key: "scheduled", type: "date", width: 13 },
   { header: "Time", key: "window", type: "text", width: 14 },
   { header: "Needs review", key: "review", type: "text", width: 40 },
@@ -70,14 +72,16 @@ export function exportOrders(
       payment: PAYMENT_LABEL[o.paymentStatus],
       fulfilment: FULFILMENT_LABEL[o.fulfilmentStatus],
       method: METHOD_LABEL[o.method],
+      outlet: o.collectionOutlet,
       // The Singapore day at Singapore midnight, which the sheet writes as that calendar day.
       scheduled: o.scheduledDate ? new Date(`${o.scheduledDate}T00:00:00+08:00`) : null,
       window: o.scheduledWindow,
       review: o.needsReview ? (o.reviewReason ?? "Yes") : null,
     }));
 
+    const outletNames = new Map((await allOutlets()).map((o) => [o.id, o.name]));
     const filters =
-      describeOrderFilters(query)
+      describeOrderFilters(query, outletNames)
         .map((f) => f.text)
         .join("; ") || "None";
     const now = opts.now ?? new Date();

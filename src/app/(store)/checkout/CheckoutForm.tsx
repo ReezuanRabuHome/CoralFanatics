@@ -76,7 +76,21 @@ function checkContact(form: HTMLFormElement) {
   if (postal instanceof HTMLInputElement) postal.setCustomValidity(postal.value.trim() === "" || isPostalCode(postal.value.trim()) ? "" : POSTAL_MESSAGE);
 }
 
-export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method, DayChoice[]>; holdSeconds: number; held: HeldOrderView | null }) {
+/** An open outlet the shopper can collect from, as the page shows it. */
+export type CollectOutlet = { id: string; name: string; address: string; hours: string };
+
+export function CheckoutForm({
+  days,
+  outlets,
+  holdSeconds,
+  held,
+}: {
+  /** Delivery's days, and each outlet's collection days by outlet id (from its opening hours). */
+  days: { COLLECTION: Record<string, DayChoice[]>; DELIVERY: DayChoice[] };
+  outlets: CollectOutlet[];
+  holdSeconds: number;
+  held: HeldOrderView | null;
+}) {
   const { lines, subtotalCents, containsLivestock, ready, status, refresh, remove, setQty } = useBag();
   const router = useRouter();
   const hydrated = useSyncExternalStore(
@@ -87,7 +101,9 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>("COLLECTION");
-  const [date, setDate] = useState(days.COLLECTION[0]?.value ?? "");
+  const [outletId, setOutletId] = useState(outlets[0]?.id ?? "");
+  const daysFor = (m: Method, o = outletId) => (m === "COLLECTION" ? (days.COLLECTION[o] ?? []) : days.DELIVERY);
+  const [date, setDate] = useState(daysFor("COLLECTION")[0]?.value ?? "");
   const [slot, setSlot] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [hold, setHold] = useState<Hold | null>(() => (held ? fromHeld(held) : null));
@@ -107,7 +123,8 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
   // Prices and stock are checked with the server whenever checkout opens.
   useEffect(() => refresh(), [refresh]);
 
-  const choices = days[method];
+  const choices = daysFor(method);
+  const collectAt = outlets.find((o) => o.id === outletId);
   const day = choices.find((d) => d.value === date) ?? choices[0];
   const windows = day?.windows ?? [];
   const window_ = windows.includes(slot) ? slot : (windows[0] ?? "");
@@ -183,6 +200,7 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
       name: text("name"),
       phone: text("phone"),
       method,
+      ...(method === "COLLECTION" ? { collectionOutletId: outletId } : {}),
       date: text("date"),
       window: text("slot"),
       ...(method === "DELIVERY"
@@ -294,7 +312,13 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
               <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Collection or delivery">
                 {(
                   [
-                    { id: "COLLECTION", icon: Store, title: "Collect in store", desc: fulfilment.collection.detail, price: "Free" },
+                    {
+                      id: "COLLECTION",
+                      icon: Store,
+                      title: "Collect in store",
+                      desc: outlets.length > 1 ? "Choose the outlet below" : `At ${outlets[0]?.name ?? "our outlet"}`,
+                      price: "Free",
+                    },
                     {
                       id: "DELIVERY",
                       icon: Truck,
@@ -317,7 +341,7 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
                         checked={on}
                         onChange={() => {
                           setMethod(o.id);
-                          setDate(days[o.id][0]?.value ?? "");
+                          setDate(daysFor(o.id)[0]?.value ?? "");
                         }}
                       />
                       <o.icon className="size-6" strokeWidth={1.4} aria-hidden />
@@ -330,7 +354,38 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
               </div>
             </Step>
 
-            <Step title={method === "COLLECTION" ? "When would you like to collect?" : "Where should we deliver?"}>
+            <Step title={method === "COLLECTION" ? "Where and when would you like to collect?" : "Where should we deliver?"}>
+              {method === "COLLECTION" && (
+                <fieldset className="mb-5">
+                  <legend className="label">Collect from</legend>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {outlets.map((o) => {
+                      const on = o.id === outletId;
+                      return (
+                        <label
+                          key={o.id}
+                          className={`flex cursor-pointer flex-col rounded-[10px] border bg-surface-2 p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus ${on ? "border-accent ring-1 ring-accent" : "border-field hover:border-fg-2"}`}
+                        >
+                          <input
+                            type="radio"
+                            name="collectionOutletId"
+                            value={o.id}
+                            className="sr-only"
+                            checked={on}
+                            onChange={() => {
+                              setOutletId(o.id);
+                              setDate(daysFor("COLLECTION", o.id)[0]?.value ?? "");
+                            }}
+                          />
+                          <span className="text-[17px] font-semibold">{o.name}</span>
+                          <span className="t-small mt-1 text-fg-2">{o.address}</span>
+                          <span className="t-small mt-1 text-fg-2">{o.hours}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
               {method === "DELIVERY" && (
                 <div className="mb-5 grid gap-4 sm:grid-cols-3">
                   <div>
@@ -383,7 +438,11 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
                   </select>
                 </div>
               </div>
-              <p className="t-small mt-3 text-fg-2">Available days and times are still to be confirmed by the shop.</p>
+              <p className="t-small mt-3 text-fg-2">
+                {method === "COLLECTION"
+                  ? `Times follow ${collectAt?.name ?? "the outlet"}'s opening hours. Same-day collection closes 2 hours before a time ends.`
+                  : "Delivery days and times are still to be confirmed by the shop."}
+              </p>
             </Step>
 
             <Step title="How can we reach you?">

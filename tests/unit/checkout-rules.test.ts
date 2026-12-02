@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { fulfilment } from "@/config/placeholders";
 import { deliveryFeeFor, freeDeliveryShortfall } from "@/modules/checkout/fees";
+import { CHANGI as CHANGI_FIXTURE, YISHUN as YISHUN_FIXTURE } from "./outlet-fixtures";
 import {
   checkoutDates,
   collectionWindowsFor,
   computeTotals,
+  windowsOfDay,
   isPostalCode,
   normalisePhone,
   orderCookieSecure,
@@ -16,32 +18,35 @@ import {
 /** A moment given in Singapore time (UTC+8). */
 const sgt = (local: string) => new Date(`${local}+08:00`);
 const values = (d: { value: string }[]) => d.map((x) => x.value);
-const [EARLY, LATE] = fulfilment.collectionSlots as [string, string];
+const [EARLY, LATE] = fulfilment.deliverySlots as [string, string];
+/** Changi Road's hours (every day 12pm to 8pm): its windows are the same two as delivery's. */
+const CHANGI = CHANGI_FIXTURE.hours;
+const YISHUN = YISHUN_FIXTURE.hours;
 
 describe("checkout dates", () => {
   test("six Singapore days; collection starts today while a window is still open, delivery starts tomorrow", () => {
     const now = sgt("2026-12-01T10:00:00");
-    expect(values(checkoutDates(now, "COLLECTION"))).toEqual(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]);
+    expect(values(checkoutDates(now, "COLLECTION", CHANGI))).toEqual(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]);
     expect(values(checkoutDates(now, "DELIVERY"))).toEqual(["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07"]);
-    expect(checkoutDates(now)).toEqual(checkoutDates(now, "COLLECTION"));
+    expect(checkoutDates(now, "COLLECTION", CHANGI)).toEqual(checkoutDates(now, "COLLECTION", CHANGI));
   });
 
   test("today is offered for collection until 2 hours before the last window ends", () => {
-    expect(values(checkoutDates(sgt("2026-12-01T17:59:59"), "COLLECTION"))[0]).toBe("2026-12-01");
-    expect(values(checkoutDates(sgt("2026-12-01T18:00:00"), "COLLECTION"))[0]).toBe("2026-12-02");
-    expect(checkoutDates(sgt("2026-12-01T18:00:00"), "COLLECTION")).toHaveLength(6);
+    expect(values(checkoutDates(sgt("2026-12-01T17:59:59"), "COLLECTION", CHANGI))[0]).toBe("2026-12-01");
+    expect(values(checkoutDates(sgt("2026-12-01T18:00:00"), "COLLECTION", CHANGI))[0]).toBe("2026-12-02");
+    expect(checkoutDates(sgt("2026-12-01T18:00:00"), "COLLECTION", CHANGI)).toHaveLength(6);
   });
 
   test("days follow Singapore, not UTC", () => {
     // 00:30 on 2 Dec in Singapore is still 1 Dec in UTC.
     const now = sgt("2026-12-02T00:30:00");
     expect(now.toISOString().slice(0, 10)).toBe("2026-12-01");
-    expect(values(checkoutDates(now, "COLLECTION"))[0]).toBe("2026-12-02");
+    expect(values(checkoutDates(now, "COLLECTION", CHANGI))[0]).toBe("2026-12-02");
     expect(values(checkoutDates(now, "DELIVERY"))[0]).toBe("2026-12-03");
   });
 
   test("labels name the weekday and the date", () => {
-    const [first] = checkoutDates(sgt("2026-12-01T10:00:00"), "COLLECTION");
+    const [first] = checkoutDates(sgt("2026-12-01T10:00:00"), "COLLECTION", CHANGI);
     expect(first!.label).toMatch(/Tuesday/);
     expect(first!.label).toMatch(/1 December/);
   });
@@ -49,18 +54,18 @@ describe("checkout dates", () => {
 
 describe("collection windows", () => {
   test("same-day windows close 2 hours before they end", () => {
-    expect(collectionWindowsFor("2026-12-01", sgt("2026-12-01T13:59:00"))).toEqual([EARLY, LATE]);
-    expect(collectionWindowsFor("2026-12-01", sgt("2026-12-01T14:00:00"))).toEqual([LATE]);
-    expect(collectionWindowsFor("2026-12-01", sgt("2026-12-01T18:00:00"))).toEqual([]);
+    expect(collectionWindowsFor("2026-12-01", sgt("2026-12-01T13:59:00"), CHANGI)).toEqual([EARLY, LATE]);
+    expect(collectionWindowsFor("2026-12-01", sgt("2026-12-01T14:00:00"), CHANGI)).toEqual([LATE]);
+    expect(collectionWindowsFor("2026-12-01", sgt("2026-12-01T18:00:00"), CHANGI)).toEqual([]);
   });
 
   test("later days have every window; days outside the six, and nonsense, have none", () => {
     const now = sgt("2026-12-01T19:00:00");
-    expect(collectionWindowsFor("2026-12-02", now)).toEqual([EARLY, LATE]);
-    expect(collectionWindowsFor("2026-12-07", now)).toEqual([EARLY, LATE]);
-    expect(collectionWindowsFor("2026-12-08", now)).toEqual([]);
-    expect(collectionWindowsFor("2026-11-30", now)).toEqual([]);
-    for (const bad of ["", "2026-13-01", "2026-02-30", "tomorrow", "2026-12-2"]) expect(collectionWindowsFor(bad, now)).toEqual([]);
+    expect(collectionWindowsFor("2026-12-02", now, CHANGI)).toEqual([EARLY, LATE]);
+    expect(collectionWindowsFor("2026-12-07", now, CHANGI)).toEqual([EARLY, LATE]);
+    expect(collectionWindowsFor("2026-12-08", now, CHANGI)).toEqual([]);
+    expect(collectionWindowsFor("2026-11-30", now, CHANGI)).toEqual([]);
+    for (const bad of ["", "2026-13-01", "2026-02-30", "tomorrow", "2026-12-2"]) expect(collectionWindowsFor(bad, now, CHANGI)).toEqual([]);
   });
 
   test("delivery has every window from tomorrow, never today", () => {
@@ -68,7 +73,36 @@ describe("collection windows", () => {
     expect(windowsFor("DELIVERY", "2026-12-01", now)).toEqual([]);
     expect(windowsFor("DELIVERY", "2026-12-02", now)).toEqual([EARLY, LATE]);
     expect(windowsFor("DELIVERY", "2026-12-08", now)).toEqual([]);
-    expect(windowsFor("COLLECTION", "2026-12-01", now)).toEqual([EARLY, LATE]);
+    expect(windowsFor("COLLECTION", "2026-12-01", now, CHANGI)).toEqual([EARLY, LATE]);
+  });
+});
+
+describe("collection at an outlet (outlets design, decision 5)", () => {
+  test("each open day splits at the whole hour nearest its middle (a half rounds up); a short day is one window; a closed day has none", () => {
+    expect(windowsOfDay(CHANGI, "Monday")).toEqual(["12:00 – 16:00", "16:00 – 20:00"]);
+    expect(windowsOfDay(YISHUN, "Monday")).toEqual(["12:00 – 16:00", "16:00 – 19:00"]);
+    expect(windowsOfDay(YISHUN, "Sunday")).toEqual([]);
+    expect(windowsOfDay({ Monday: { opens: "10:00", closes: "13:30" } }, "Monday")).toEqual(["10:00 – 13:30"]);
+    expect(windowsOfDay({ Monday: { opens: "09:30", closes: "18:00" } }, "Monday")).toEqual(["09:30 – 14:00", "14:00 – 18:00"]);
+  });
+
+  test("Yishun offers no Sunday and nothing after 7pm: six open days, skipping the Sundays", () => {
+    // Saturday 5 Dec, 9am: Saturday is open; Sunday 6 Dec is skipped.
+    const now = sgt("2026-12-05T09:00:00");
+    const days = checkoutDates(now, "COLLECTION", YISHUN);
+    expect(values(days)).toEqual(["2026-12-05", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]);
+    expect(days.every((d) => !/Sunday/.test(d.label))).toBe(true);
+    expect(collectionWindowsFor("2026-12-06", now, YISHUN)).toEqual([]);
+    expect(collectionWindowsFor("2026-12-07", now, YISHUN)).toEqual(["12:00 – 16:00", "16:00 – 19:00"]);
+    // Same day: the last window closes 2 hours before 7pm.
+    expect(collectionWindowsFor("2026-12-05", sgt("2026-12-05T16:59:00"), YISHUN)).toEqual(["16:00 – 19:00"]);
+    expect(values(checkoutDates(sgt("2026-12-05T17:00:00"), "COLLECTION", YISHUN))[0]).toBe("2026-12-07");
+    // Changi Road is open on Sunday.
+    expect(values(checkoutDates(now, "COLLECTION", CHANGI))).toContain("2026-12-06");
+  });
+
+  test("an outlet open on no day offers nothing", () => {
+    expect(checkoutDates(sgt("2026-12-05T09:00:00"), "COLLECTION", {})).toEqual([]);
   });
 });
 

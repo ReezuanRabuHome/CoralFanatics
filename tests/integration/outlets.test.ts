@@ -137,6 +137,27 @@ describe("managing outlets", () => {
     expect(await closeOutlet(o, { id: CHANGI_ROAD })).toEqual({ ok: false, error: "This is the only open outlet. Open or add another one first." });
   });
 
+  test("an outlet with a collection still to be collected can't be closed", async () => {
+    const c = await db.customer.create({ data: { email: "c@example.com", name: "Pat" } });
+    await db.order.create({
+      data: {
+        number: "CF-10001",
+        customerId: c.id,
+        contactEmail: c.email,
+        contactName: c.name,
+        status: "CONFIRMED",
+        paymentStatus: "PAID",
+        fulfilmentMethod: "COLLECTION",
+        collectionOutletId: YISHUN,
+        subtotalCents: 100,
+        totalCents: 100,
+      },
+    });
+    expect(await closeOutlet(actorOf(owner), { id: YISHUN })).toEqual({ ok: false, error: "1 order is to be collected there (CF-10001)." });
+    await db.order.update({ where: { number: "CF-10001" }, data: { fulfilmentStatus: "COLLECTED", status: "COMPLETED" } });
+    expect(await closeOutlet(actorOf(owner), { id: YISHUN })).toEqual({ ok: true });
+  });
+
   test("the refusal names what an outlet still holds", () => {
     expect(holdingsMessage("Yishun", { corals: [], stock: [] })).toBeNull();
     expect(holdingsMessage("Yishun", { corals: ["CF-SPS-0142"], stock: [{ label: "Reef Salt (7 kg)", onHand: 4, reserved: 1 }] })).toBe(

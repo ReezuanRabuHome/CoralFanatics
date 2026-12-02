@@ -62,6 +62,11 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
           <div>
             <h2 className="text-[13px] text-fg-2">{METHOD_LABEL[o.method]}</h2>
             <p className="mt-1 font-semibold">{scheduledText(o.scheduledDate, o.scheduledWindow)}</p>
+            {o.collectFrom && (
+              <p data-collect-from="">
+                At {o.collectFrom.name}: {o.collectFrom.address}
+              </p>
+            )}
             {o.delivery && (
               <address className="not-italic">
                 {addressLines(o.delivery).map((l) => (
@@ -73,6 +78,20 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
             )}
           </div>
         </div>
+
+        {o.moves.length > 0 && (
+          <div className="border-b border-line py-4" data-moves="">
+            <h2 className="text-[13px] text-fg-2">To bring to {o.collectFrom?.name} first</h2>
+            <ul className="mt-1 space-y-1">
+              {o.moves.map((m) => (
+                <li key={m} className="flex items-start gap-3">
+                  <input type="checkbox" aria-label={`Done: ${m}`} className="mt-0.5 size-5 shrink-0 accent-[var(--color-accent)]" />
+                  <span>{m}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <table className="mt-2 w-full text-left">
           <caption className="sr-only">Items to pack</caption>
@@ -103,6 +122,12 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
                       <p className="t-id text-[13px]">{i.code}</p>
                     ) : (
                       <p className="text-[13px] text-fg-2">{[i.size, i.sku].filter(Boolean).join(" · ")}</p>
+                    )}
+                    {i.heldAt.length > 0 && (
+                      <p className="text-[13px] text-fg-2" data-held-at="">
+                        {o.method === "DELIVERY" ? "From " : "Held at "}
+                        {i.heldAt.map((h) => (i.code || i.heldAt.length === 1 ? h.outlet : `${h.outlet} (${h.quantity})`)).join(", ")}
+                      </p>
                     )}
                   </td>
                   <td className="tabular py-3 text-right align-top text-[17px] font-semibold">{i.quantity}</td>

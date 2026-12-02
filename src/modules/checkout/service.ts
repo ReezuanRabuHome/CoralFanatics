@@ -15,6 +15,9 @@ import { categoryTree } from "@/modules/storefront/map";
 import { isVisibleSpecimen, visibleProductWhere } from "@/modules/storefront/visibility";
 import { PHONE_MESSAGE, POSTAL_MESSAGE, type CheckoutCode } from "./contact";
 import { allocate } from "@/modules/inventory/stock";
+import type { OpeningHours } from "@/lib/stores";
+import { activeOutlets } from "@/modules/outlets/read";
+import { lockOpenOutlet } from "@/modules/outlets/service";
 import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
 
 /**
@@ -75,6 +78,7 @@ const NO_LONGER = "is no longer available.";
 // ── Input ──
 
 const EMAIL = "Please enter a valid email address.";
+const COLLECT_FROM = "Please choose the outlet you'll collect from.";
 const PHONE = PHONE_MESSAGE;
 const ITEM = "Something in your bag isn't valid. Please refresh the page.";
 const lineSchema = z.discriminatedUnion(
@@ -104,6 +108,8 @@ const inputSchema = z.object({
   name: z.string({ error: "Please enter your full name." }).trim().min(1, "Please enter your full name.").max(100, "Please shorten your name."),
   phone: z.string({ error: PHONE }).max(30, PHONE),
   method: z.enum(["COLLECTION", "DELIVERY"], { error: "Please choose collection or delivery." }),
+  /** Where to collect (outlets design, decision 5). Left out on a collection: the first open outlet. */
+  collectionOutletId: z.string({ error: COLLECT_FROM }).max(40, COLLECT_FROM).optional(),
   date: z.string({ error: "Please choose a date from the list." }).max(10, "Please choose a date from the list."),
   window: z.string({ error: "Please choose a time from the list." }).max(40, "Please choose a time from the list."),
   address: z
@@ -119,21 +125,32 @@ const inputSchema = z.object({
   note: z.string().trim().max(500, "Please keep the note under 500 characters.").optional(),
 });
 export type PlaceOrderInput = z.input<typeof inputSchema>;
-type Details = z.output<typeof inputSchema> & { phone: string };
+/** The outlet a collection is collected from: its id, name and opening hours (which set the days and windows). */
+type CollectAt = { id: string; name: string; hours: OpeningHours };
+type Details = z.output<typeof inputSchema> & { phone: string; collectAt: CollectAt | null };
 /** One bag line as placeOrder reads it: a coral code, or a size id and quantity. */
 export type CheckoutLine = z.output<typeof lineSchema>;
 type Line = CheckoutLine;
 
-/** Checks everything that needs no database, against the same rules the page shows. */
-function checkDetails(d: z.output<typeof inputSchema>, now: Date): Details {
+/** Checks everything else against the same rules the page shows; a collection's days and windows are its outlet's. */
+function checkDetails(d: z.output<typeof inputSchema>, now: Date, collectAt: CollectAt | null): Details {
   const phone = normalisePhone(d.phone) ?? refuse(PHONE);
   if (d.method === "DELIVERY") {
     if (!d.address || !isPostalCode(d.address.postalCode)) refuse(POSTAL_MESSAGE);
     if (!d.address!.street) refuse("Please enter your block and street.");
   }
-  if (!checkoutDates(now, d.method).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
-  if (!windowsFor(d.method, d.date, now).includes(d.window)) refuse("Please choose a time from the list.");
-  return { ...d, phone };
+  const hours = collectAt?.hours ?? {};
+  if (!checkoutDates(now, d.method, hours).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
+  if (!windowsFor(d.method, d.date, now, hours).includes(d.window)) refuse("Please choose a time from the list.");
+  return { ...d, phone, collectAt: d.method === "COLLECTION" ? collectAt : null };
+}
+
+/** The open outlet a collection is for: the one chosen, or the first open outlet when none was sent. */
+async function collectionOutlet(d: z.output<typeof inputSchema>): Promise<CollectAt | null> {
+  if (d.method !== "COLLECTION") return null;
+  const open = await activeOutlets();
+  const o = d.collectionOutletId ? open.find((x) => x.id === d.collectionOutletId) : open[0];
+  return o ? { id: o.id, name: o.name, hours: o.hours } : refuse(COLLECT_FROM);
 }
 
 /**
@@ -149,6 +166,7 @@ function requestHash(d: z.output<typeof inputSchema>): string {
       corals: [...codes].sort(ascending),
       sizes: [...qty].sort(([x], [y]) => ascending(x, y)),
       method: d.method,
+      outlet: d.method === "COLLECTION" ? (d.collectionOutletId ?? null) : null,
       date: d.date,
       window: d.window,
       email: d.email,
@@ -427,6 +445,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   const key = limiterKey(ip);
   const ipKey = key === "unknown" ? null : key;
   await checkOpenHolds(tx, ipKey, d.email, now);
+  // The collection outlet, FOR SHARE (ADR 0006, step 0): a close waits for this order, or goes first and we refuse.
+  if (d.collectAt) await lockOpenOutlet(tx, d.collectAt.id);
 
   // 1. Product share locks, ascending, through the lines; then read product and size state.
   const { codes, qty } = mergeLines(d.lines);
@@ -468,6 +488,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       contactName: d.name,
       contactPhone: d.phone,
       fulfilmentMethod: d.method,
+      collectionOutletId: d.collectAt?.id ?? null,
       scheduledDate: new Date(`${d.date}T00:00:00Z`),
       scheduledWindow: d.window,
       ...(delivery
@@ -499,8 +520,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   //    its units (allocate: the collection outlet first, then the most stocked), one conditional UPDATE per row used.
   const gone = new Map<string, GoneLine>(priced.unavailable.map((g) => [g.key, g]));
   const sizes = priced.items.flatMap((i) => (i.kind === "variant" ? [i] : []));
-  // Until the shopper picks where to collect (outlets design, decision 5), no outlet is preferred: the most stocked first.
-  const preferOutletId: string | null = null;
+  // A collection takes stock from its own outlet first (outlets design, decision 5); delivery, the most stocked first.
+  const preferOutletId = d.collectAt?.id ?? null;
   const stock = await planStock(tx, sizes, preferOutletId);
   for (const s of sizes) if (!stock.plan.has(s.variantId)) gone.set(s.key, shortOf(s.variantId, s.label, stock.available.get(s.variantId) ?? 0));
   const taken = [...stock.plan.values()].flat();
@@ -621,7 +642,7 @@ export async function placeOrder(input: unknown, ctx: { ip: string; origin: stri
     const hash = requestHash(parsed);
     const repeated = await replay(parsed.idempotencyKey, hash);
     if (repeated) return repeated;
-    const d = checkDetails(parsed, now);
+    const d = checkDetails(parsed, now, await collectionOutlet(parsed));
 
     // Fail closed before holding anything: no order number used, nothing reserved, no cancelled order left behind.
     if (!env.HITPAY_API_KEY) {

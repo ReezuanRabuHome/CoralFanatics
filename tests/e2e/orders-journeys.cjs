@@ -264,6 +264,26 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     await noSidewaysScroll(staff, "orders list on iPad");
   });
 
+  await check("Collections at Yishun today: the outlet view narrows the tab; the order lists what to move there", async () => {
+    await go(staff, BASE + "/admin/orders?tab=collections-today");
+    const view = staff.getByRole("navigation", { name: "Collections at an outlet" });
+    await view.getByRole("link", { name: "Yishun" }).click();
+    await staff.waitForURL(/tab=collections-today.*outlet=outlet_yishun/);
+    await staff.getByRole("heading", { name: "Collections at Yishun today" }).waitFor();
+    const shown = await shownOrders(staff);
+    expect(shown.includes(ORDERS.collection) && !shown.includes(ORDERS.cancel), `Collections at Yishun today shows ${shown.join(", ")}`);
+    await go(staff, `${BASE}/admin/orders/${ORDERS.collection}`);
+    await staff.locator("[data-collect-from]").filter({ hasText: "Yishun" }).waitFor();
+    const moves = await staff.locator("[data-moves] li").allInnerTexts();
+    expect(
+      moves.some((m) => /^Move CF-[A-Z]{3}-\d{4} from Changi Road \(Hexacube\) to Yishun$/.test(m.trim())),
+      `moves: ${moves.join(" | ")}`,
+    );
+    await staff.getByRole("link", { name: "Print packing slip" }).click();
+    await staff.locator("[data-moves]").filter({ hasText: "to Yishun" }).waitFor();
+    await noSidewaysScroll(staff, "order with moves on iPad");
+  });
+
   await check("Export to Excel matches the list, without contact details for Staff", async () => {
     await go(staff, BASE + "/admin/orders?tab=all&sort=number&dir=desc");
     const shown = await shownOrders(staff);

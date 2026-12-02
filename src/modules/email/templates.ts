@@ -59,8 +59,11 @@ function fulfilmentRows(p: OrderEmailPayload, audience: "customer" | "owner"): {
   const when = [day(f.date), f.window].filter(Boolean).join(", ");
   if (f.method === "COLLECTION") {
     const rows = [{ label: "Collect in store", lines: [when || "Date and time to be confirmed"] }];
-    // Q17: which store handles collections isn't decided yet, so the email says so and lists both stores.
-    if (audience === "customer") rows.push({ label: "Collect from", lines: ["Store to be confirmed. Our stores:", ...(p.outlets ?? [])] });
+    // The outlet the shopper chose at checkout (outlets design, decision 5), with its address and opening hours. An
+    // email queued before that (no collectFrom) lists the outlets instead.
+    const at = p.collectFrom;
+    if (at) rows.push({ label: "Collect from", lines: [at.name, at.address, ...at.hours] });
+    else if (audience === "customer" && p.outlets?.length) rows.push({ label: "Collect from", lines: ["One of our outlets:", ...p.outlets] });
     return rows;
   }
   return [

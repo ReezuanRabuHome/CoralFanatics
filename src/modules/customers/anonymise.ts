@@ -56,6 +56,8 @@ export const KEPT_ORDER_FIELDS = [
   "paymentStatus",
   "fulfilmentStatus",
   "fulfilmentMethod",
+  // Where it was collected: the shop's outlet, not the customer's.
+  "collectionOutletId",
   "scheduledDate",
   "scheduledWindow",
   "subtotalCents",

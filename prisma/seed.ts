@@ -227,7 +227,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
     const order = await prisma.order.upsert({
       where: { number },
       update: data,
-      create: { number, fulfilmentMethod: "COLLECTION", ...data },
+      create: { number, fulfilmentMethod: "COLLECTION", collectionOutletId: changiId, ...data },
     });
     await prisma.orderItem.deleteMany({ where: { orderId: order.id } });
     return order;
@@ -247,6 +247,8 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       paymentStatus: o.payment as PaymentStatus,
       fulfilmentStatus: o.fulfilment as FulfilmentStatus,
       fulfilmentMethod: o.method === "Delivery" ? "DELIVERY" : "COLLECTION",
+      // TEST collections alternate between the two outlets, so the order screens show both.
+      collectionOutletId: o.method === "Delivery" ? null : k % 2 ? yishunId : changiId,
       scheduledDate: parseScheduled(o.scheduled),
       createdAt: parseSampleDate(o.date),
     });

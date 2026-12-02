@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { store } from "@/config/placeholders";
-import { actorOf, createUser, db, resetData, CHANGI_ROAD } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
  * The HitPay webhook against the real test database. Orders come from the real placeOrder, with the fake HitPay in this
@@ -84,7 +84,7 @@ beforeEach(async () => {
 });
 
 const CTX = { ip: "203.0.113.9", origin: "http://shop.test" };
-const [, , day] = checkoutDates(new Date(), "COLLECTION");
+const [, , day] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
 const [, , deliveryDay] = checkoutDates(new Date(), "DELIVERY");
 
 function input(lines: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput> = {}): PlaceOrderInput {
