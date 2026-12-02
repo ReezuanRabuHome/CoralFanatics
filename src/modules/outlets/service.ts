@@ -85,9 +85,20 @@ export type OutletHoldings = {
 
 /** What still sits at an outlet. Closing is refused while any of it is there. */
 export async function outletHoldings(db: Tx | typeof prisma, outletId: string): Promise<OutletHoldings> {
-  void db;
-  void outletId;
-  return { corals: [], stock: [] };
+  // Pieces still in the shop: anything but sold in store, lost, or sold online and handed over.
+  const corals = await db.specimen.findMany({
+    where: {
+      outletId,
+      NOT: [
+        { status: "SOLD", soldChannel: "IN_STORE" },
+        { status: "UNAVAILABLE", unavailableReason: "LOST" },
+        { status: "SOLD", orderItems: { some: { order: { fulfilmentStatus: { in: ["COLLECTED", "DELIVERED"] } } } } },
+      ],
+    },
+    select: { code: true },
+    orderBy: { code: "asc" },
+  });
+  return { corals: corals.map((c) => c.code), stock: [] };
 }
 
 const list = (items: string[], max = 5) => (items.length > max ? `${items.slice(0, max).join(", ")} and ${items.length - max} more` : items.join(", "));

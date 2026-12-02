@@ -34,11 +34,13 @@ export interface Specimen {
   notes: string;
   listedDaysAgo: number;
   tank: string;
+  /** The outlet the piece sits at (TEST data): most are at Changi Road, a few at Yishun, so both show. */
+  outlet: "changi-road" | "yishun";
   /** Real Coral Fanatics photograph (public/photos), if supplied. */
   photo?: string;
 }
 
-type SpeciesSeed = Omit<Specimen, "code" | "priceCents" | "status" | "sizeCm" | "notes" | "listedDaysAgo" | "tank">;
+type SpeciesSeed = Omit<Specimen, "code" | "priceCents" | "status" | "sizeCm" | "notes" | "listedDaysAgo" | "tank" | "outlet">;
 
 const species: Record<string, SpeciesSeed> = {
   "fox-flame-acropora": {
@@ -339,11 +341,16 @@ const rows: [string, number, number, SpecimenStatus, number, number, string][] =
   ["ricordea-florida", 48, 40, "AVAILABLE", 3, 5, "Green single polyp."],
 ];
 
+/** TEST pieces at Yishun; every other piece is at Changi Road. */
+const AT_YISHUN = new Set(["CF-SPS-0144", "CF-SPS-0141", "CF-SPS-0136", "CF-LPS-0090", "CF-LPS-0087", "CF-MUS-0050"]);
+
 export const specimens: Specimen[] = rows.map(([slug, n, price, status, sizeCm, days, notes], i) => {
   const s = species[slug]!;
+  const code = `CF-${prefix[s.type]}-${String(n).padStart(4, "0")}`;
   return {
     ...s,
-    code: `CF-${prefix[s.type]}-${String(n).padStart(4, "0")}`,
+    code,
+    outlet: AT_YISHUN.has(code) ? "yishun" : "changi-road",
     priceCents: price * 100,
     status,
     sizeCm,

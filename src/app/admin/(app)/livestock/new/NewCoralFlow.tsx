@@ -19,7 +19,21 @@ import { ACTION_FAILED } from "@/lib/action-failed";
 type SpeciesOption = { id: string; name: string; scientificName: string | null; categoryPath: string };
 
 /** Phone- and iPad-first: photos → species → price → save as draft or publish. */
-export function NewCoralFlow({ species: initial, categories, canPublish }: { species: SpeciesOption[]; categories: CategoryOption[]; canPublish: boolean }) {
+export function NewCoralFlow({
+  species: initial,
+  categories,
+  canPublish,
+  outlets,
+  defaultOutletId,
+}: {
+  species: SpeciesOption[];
+  categories: CategoryOption[];
+  canPublish: boolean;
+  /** The open outlets; the piece is saved at the one chosen. */
+  outlets: { id: string; name: string }[];
+  /** The outlet this person last used, else the first open one. */
+  defaultOutletId: string;
+}) {
   const router = useRouter();
   const [species, setSpecies] = useState(initial);
   const [query, setQuery] = useState("");
@@ -47,6 +61,7 @@ export function NewCoralFlow({ species: initial, categories, canPublish }: { spe
     try {
       const r = await createCoralAction({
         speciesId: chosen.id,
+        outletId: String(f.get("outletId") ?? defaultOutletId),
         priceCents,
         sizeNote: String(f.get("size") ?? ""),
         notes: String(f.get("notes") ?? ""),
@@ -136,6 +151,25 @@ export function NewCoralFlow({ species: initial, categories, canPublish }: { spe
 
         <Card className="space-y-4 p-4 sm:p-5">
           <h2 className="text-[16px] font-semibold">3. Price and details</h2>
+          <div>
+            <Label htmlFor="outletId">Outlet</Label>
+            <select
+              id="outletId"
+              name="outletId"
+              defaultValue={defaultOutletId}
+              aria-describedby="outlet-hint"
+              className="h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-[15px] text-fg focus:border-focus focus:outline-none"
+            >
+              {outlets.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+            <p id="outlet-hint" className="mt-1.5 text-[13px] text-fg-2">
+              Where the piece is. Shoppers see it.
+            </p>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <Label htmlFor="price">Price (S$)</Label>

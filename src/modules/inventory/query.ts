@@ -26,6 +26,7 @@ export const MOVEMENT_TYPES = [
   "SALE_ONLINE",
   "STATUS_CHANGE",
   "REVERSAL",
+  "TRANSFER",
 ] as const;
 export type MovementTypeValue = (typeof MOVEMENT_TYPES)[number];
 export const MOVEMENT_LABEL: Record<MovementTypeValue, string> = {
@@ -38,6 +39,7 @@ export const MOVEMENT_LABEL: Record<MovementTypeValue, string> = {
   SALE_ONLINE: "Online sale",
   STATUS_CHANGE: "Status change",
   REVERSAL: "Reversal",
+  TRANSFER: "Moved between outlets",
 };
 export const STATE_LABEL: Record<StockState, string> = { low: "Low", out: "Out", ok: "In stock" };
 export const STOCK_SORT_LABEL: Record<StockSortKey, string> = {

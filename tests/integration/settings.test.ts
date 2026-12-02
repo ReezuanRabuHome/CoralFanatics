@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import pkg from "../../package.json";
 import type { Actor } from "@/modules/auth/session";
-import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp } from "./helpers";
+import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp, CHANGI_ROAD } from "./helpers";
 
 // Pages check their own permission through requirePermission; here they are handed the actor under test.
 const PAGE = vi.hoisted(() => ({ actor: null as unknown as Actor }));
@@ -73,7 +73,7 @@ async function coralFixture() {
   const species = await db.product.create({
     data: { categoryId: sps.id, name: "Fox Flame Acropora", slug: "fox-flame", inventoryModel: "SPECIMEN", isLivestock: true, status: "PUBLISHED" },
   });
-  const draft = await db.specimen.create({ data: { code: "CF-SPS-0900", productId: species.id, priceCents: 9_000, status: "DRAFT" } });
+  const draft = await db.specimen.create({ data: { code: "CF-SPS-0900", outletId: CHANGI_ROAD, productId: species.id, priceCents: 9_000, status: "DRAFT" } });
   await db.productImage.create({ data: { specimenId: draft.id, r2KeyBase: "uploads/draft", width: 800, height: 600, altText: "" } });
   return { species, draft };
 }

@@ -67,6 +67,11 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
       sort: "species",
       filter: { kind: "ticks", param: "species", searchable: true, options: r.facets.species.map((s) => ({ value: s.id, label: `${s.name} (${s.count})` })) },
     },
+    {
+      key: "outlet",
+      label: "Outlet",
+      filter: { kind: "ticks", param: "outlet", options: r.facets.outlets.map((o) => ({ value: o.id, label: o.active ? o.name : `${o.name} (closed)` })) },
+    },
     { key: "price", label: "Price", sort: "price", filter: { kind: "range", param: "price", unit: "money" } },
     {
       key: "status",
@@ -81,6 +86,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
     { key: "paid", label: "Price paid", sort: "paid", filter: { kind: "range", param: "paid", unit: "money" } },
   ];
   const categoryColumn = columns[2]!;
+  const outletColumn = columns.find((c) => c.key === "outlet")!;
   // What the server applied (read and checked from the address), for the menus to show. No status is "ALL".
   const state: TableState = {
     values: { ...Object.fromEntries(coralQueryToParams(query)), status: query.status?.length ? query.status.join(",") : "ALL" },
@@ -89,7 +95,11 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
   const sorts = sortOptions(columns);
 
   // Chips: every filter except a single status, which the tabs already show.
-  const names = { categories: new Map(r.facets.categories.map((c) => [c.id, c.name])), species: new Map(r.facets.species.map((s) => [s.id, s.name])) };
+  const names = {
+    categories: new Map(r.facets.categories.map((c) => [c.id, c.name])),
+    species: new Map(r.facets.species.map((s) => [s.id, s.name])),
+    outlets: new Map(r.facets.outlets.map((o) => [o.id, o.name])),
+  };
   const chips = describeCoralFilters({ ...query, status: single ? undefined : query.status }, names).map((c) => ({
     ...c,
     label: c.text.split(":")[0]!,
@@ -125,6 +135,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
           />
         </form>
         <ColumnMenu column={{ ...categoryColumn, sort: undefined }} state={state} trigger="button" count={query.categoryIds?.length} />
+        <ColumnMenu column={outletColumn} state={state} trigger="button" count={query.outletIds?.length} />
         <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} state={state} alsoClear={["q"]} className="md:hidden" />
         {view === "board" && (
           <div className="hidden md:block">
@@ -197,7 +208,7 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
         </ul>
       ) : (
         <Card className="mt-5 overflow-x-auto">
-          <table className="w-full min-w-[1040px] text-left">
+          <table className="w-full min-w-[1180px] text-left">
             <thead className="text-xs text-fg-2">
               <tr className="border-b border-line">
                 {columns.map((c) => (
@@ -239,6 +250,9 @@ export default async function LivestockPage({ searchParams }: { searchParams: Pr
                     {c.subCategory && <p className="text-[12px] text-fg-2">{c.subCategory}</p>}
                   </td>
                   <td className="px-4 py-2">{c.species}</td>
+                  <td className="px-4 py-2" data-outlet-cell="">
+                    {c.outlet}
+                  </td>
                   <td className="tabular px-4 py-2">{formatPrice(c.priceCents)}</td>
                   <td className="px-4 py-2">
                     <SpecimenStatusPill status={c.status} variant="admin" />

@@ -33,6 +33,7 @@ const row = (careProfile: unknown): SpecimenRow => ({
   id: "s1",
   code: "CF-SPS-0146",
   productId: "p1",
+  outletId: "outlet_changi_road",
   priceCents: 15000,
   costCents: null,
   status: "AVAILABLE",

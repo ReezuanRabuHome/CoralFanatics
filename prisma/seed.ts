@@ -313,6 +313,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
     const listed = new Date(now - s.listedDaysAgo * DAY - position);
     const fields = {
       productId: species.id,
+      outletId: (await prisma.outlet.findUniqueOrThrow({ where: { slug: s.outlet }, select: { id: true } })).id,
       priceCents: s.priceCents,
       status: s.status,
       specimenNotes: s.notes,

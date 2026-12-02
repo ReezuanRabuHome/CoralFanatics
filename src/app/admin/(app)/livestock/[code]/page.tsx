@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { can } from "@/modules/auth/permissions";
 import { getStaffToggles, requirePermission } from "@/modules/auth/session";
 import { getCoral } from "@/modules/livestock/service";
+import { activeOutlets } from "@/modules/outlets/read";
 import { nextStatus, type CoralAction } from "@/modules/livestock/transitions";
 import { CoralDetail } from "./CoralDetail";
 
@@ -42,6 +43,8 @@ export default async function CoralPage({ params }: { params: Promise<{ code: st
       editable={editable}
       canEditPrice={editable && (c.firstPublishedAt === null || canPrice)}
       canSetSalePrice={canPrice}
+      outlets={(await activeOutlets()).map((o) => ({ id: o.id, name: o.name }))}
+      canMove={can(actor, "livestock.status", toggles)}
     />
   );
 }

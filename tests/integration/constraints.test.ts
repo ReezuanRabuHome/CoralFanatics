@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
-import { db, resetData } from "./helpers";
+import { db, resetData, CHANGI_ROAD } from "./helpers";
 
 /** Minimal catalogue + customer + order to attach rows to. */
 async function fixtures() {
@@ -29,7 +29,7 @@ async function fixtures() {
 }
 
 const specimen = (productId: string, code: string, extra: Record<string, unknown> = {}) =>
-  db.specimen.create({ data: { productId, code, priceCents: 5000, status: "AVAILABLE", ...extra } });
+  db.specimen.create({ data: { outletId: CHANGI_ROAD, productId, code, priceCents: 5000, status: "AVAILABLE", ...extra } });
 
 let f: Awaited<ReturnType<typeof fixtures>>;
 

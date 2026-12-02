@@ -38,6 +38,13 @@ export async function changeCoralStatusAction(input: unknown) {
   return r;
 }
 
+export async function moveCoralAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await corals.moveCoral(actor, input);
+  refresh(codeOf(input));
+  return r;
+}
+
 export async function discardDraftAction(input: unknown) {
   const actor = await requireActor();
   const r = await corals.discardDraft(actor, input);

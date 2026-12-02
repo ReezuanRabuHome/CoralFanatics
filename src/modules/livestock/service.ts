@@ -7,6 +7,7 @@ import type { Actor } from "@/modules/auth/session";
 import { deleteQuietly } from "@/modules/media/storage";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
+import { lockOpenOutlet } from "@/modules/outlets/service";
 import { codedCategory, needsCodeMessage } from "@/modules/catalog/species";
 import { takeSpecimenCode } from "./codes";
 import type { CoralQuery, CoralSortKey } from "./list-query";
@@ -81,7 +82,12 @@ async function loadCoral(tx: Tx | typeof prisma, c: string) {
   return (
     (await tx.specimen.findUnique({
       where: { code: c },
-      include: { product: true, reservedOrder: { select: { number: true } }, _count: { select: { images: true } } },
+      include: {
+        product: true,
+        outlet: { select: { id: true, name: true, active: true } },
+        reservedOrder: { select: { number: true } },
+        _count: { select: { images: true } },
+      },
     })) ?? refuse("That coral no longer exists.")
   );
 }
@@ -92,8 +98,12 @@ async function loadCoralLocked(tx: Tx, c: string) {
   return loadCoral(tx, c);
 }
 
+const outletId = z.string().min(1).max(40);
+
 const createSchema = z.object({
   speciesId: z.string().min(1, "Choose a species."),
+  /** Where the piece is. Left out: the first open outlet. */
+  outletId: outletId.optional(),
   priceCents: cents,
   sizeNote,
   notes,
@@ -109,6 +119,8 @@ async function create(actor: Actor, input: unknown, auditAction: string, auditEx
     if (!d.uploadIds.length) refuse("Add at least one photo before publishing.");
   }
   return prisma.$transaction(async (tx) => {
+    // The outlet first (ADR 0006, step 0): a close waits for this coral, or goes first and we refuse.
+    const outlet = await lockOpenOutlet(tx, d.outletId ?? (await firstOpenOutlet(tx)));
     const { species, code: catCode } = await codeForSpecies(tx, d.speciesId);
     const coralCode = await takeSpecimenCode(tx, catCode);
     const now = new Date();
@@ -117,6 +129,7 @@ async function create(actor: Actor, input: unknown, auditAction: string, auditEx
       data: {
         code: coralCode,
         productId: species.id,
+        outletId: outlet.id,
         priceCents: d.priceCents,
         sizeNote: d.sizeNote || null,
         specimenNotes: d.notes || null,
@@ -131,6 +144,8 @@ async function create(actor: Actor, input: unknown, auditAction: string, auditEx
       priceCents: d.priceCents,
       status,
       photos: d.uploadIds.length,
+      outlet: outlet.name,
+      outletId: outlet.id,
       ...auditExtra,
     });
     return { code: coralCode };
@@ -141,13 +156,94 @@ export function createCoral(actor: Actor, input: unknown): Promise<Result<{ code
   return run(() => create(actor, input, "coral.created"));
 }
 
+/** The first open outlet in the shop's order: where a new piece goes when none is chosen. */
+async function firstOpenOutlet(tx: Tx | typeof prisma): Promise<string> {
+  const o = await tx.outlet.findFirst({ where: { active: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true } });
+  return o?.id ?? refuse("There is no open outlet. Open one in Settings → Outlets first.");
+}
+
+/**
+ * Where the new-coral form starts: the open outlet this person last created a piece at (from their newest
+ * coral.created audit row), else the first open outlet.
+ */
+export async function defaultCoralOutlet(actor: Actor): Promise<string> {
+  const open = await prisma.outlet.findMany({ where: { active: true }, select: { id: true } });
+  const last = await prisma.auditLog.findMany({
+    where: { action: "coral.created", actorUserId: actor.id },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { after: true },
+  });
+  for (const l of last) {
+    const id = (l.after as { outletId?: unknown } | null)?.outletId;
+    if (typeof id === "string" && open.some((o) => o.id === id)) return id;
+  }
+  return firstOpenOutlet(prisma);
+}
+
+const moveSchema = z.object({ code, outletId, note: z.string().trim().max(300).optional() });
+const NO_MOVE = "You don't have permission to move livestock.";
+
+/**
+ * "Move to outlet" (outlets design, decision 2): the piece's outlet changes, with one TRANSFER movement (from and to)
+ * and an audit row. It needs `livestock.status`, the permission for a piece's physical state (Staff have it), not
+ * `catalog.edit`: moving a tank's coral is handling stock, like a sale in store or marking it lost.
+ *
+ * A piece that has left the shop (sold in store, lost, or sold online and collected or delivered) can't move. A piece
+ * in a checkout or sold online and not yet handed over can: staff move it to where the order is collected.
+ * Locks: the destination outlet FOR SHARE (it must be open), then the coral FOR UPDATE.
+ */
+export function moveCoral(actor: Actor, input: unknown): Promise<Result<{ outlet: string }>> {
+  return run(async () => {
+    await requireCan(actor, "livestock.status", NO_MOVE);
+    const d = parse(moveSchema, input);
+    return prisma.$transaction(async (tx) => {
+      const to = await lockOpenOutlet(tx, d.outletId);
+      const s = await loadCoralLocked(tx, d.code);
+      const from = await tx.outlet.findUniqueOrThrow({ where: { id: s.outletId }, select: { id: true, name: true } });
+      if (from.id === to.id) refuse(`It's already at ${from.name}.`);
+      const handedOver =
+        s.status === "SOLD" && s.soldOrderItemId
+          ? await tx.orderItem.findFirst({
+              where: { id: s.soldOrderItemId, order: { fulfilmentStatus: { in: ["COLLECTED", "DELIVERED"] } } },
+              select: { id: true },
+            })
+          : null;
+      const gone = (s.status === "SOLD" && s.soldChannel === "IN_STORE") || (s.status === "UNAVAILABLE" && s.unavailableReason === "LOST") || !!handedOver;
+      if (gone) refuse("This piece has left the shop, so it can't be moved.");
+      const r = await tx.specimen.updateMany({ where: { id: s.id, outletId: from.id, status: s.status }, data: { outletId: to.id } });
+      if (r.count !== 1) refuse(CHANGED);
+      await tx.inventoryMovement.create({
+        data: {
+          specimenId: s.id,
+          type: "TRANSFER",
+          quantityDelta: 0,
+          fromStatus: s.status,
+          toStatus: s.status,
+          fromOutletId: from.id,
+          toOutletId: to.id,
+          reason: d.note || `Moved from ${from.name} to ${to.name}`,
+          userId: actor.id,
+        },
+      });
+      await audit(tx, actor, "coral.moved", s.code, { outlet: from.name }, { outlet: to.name, ...(d.note ? { note: d.note } : {}) });
+      return { outlet: to.name };
+    }, TX);
+  });
+}
+
 export function duplicateCoral(actor: Actor, input: unknown): Promise<Result<{ code: string }>> {
   return run(async () => {
     const d = parse(z.object({ code, priceCents: cents, uploadIds }), input);
     const src = await loadCoral(prisma, d.code);
-    return create(actor, { speciesId: src.productId, priceCents: d.priceCents, uploadIds: d.uploadIds, publish: false }, "coral.created", {
-      duplicateOf: d.code,
-    });
+    return create(
+      actor,
+      { speciesId: src.productId, outletId: src.outletId, priceCents: d.priceCents, uploadIds: d.uploadIds, publish: false },
+      "coral.created",
+      {
+        duplicateOf: d.code,
+      },
+    );
   });
 }
 
@@ -393,6 +489,9 @@ export type CoralListItem = {
   soldAt: Date | null;
   soldPriceCents: number | null;
   soldChannel: "ONLINE" | "IN_STORE" | null;
+  /** The outlet the piece is at (its full name). */
+  outlet: string;
+  outletId: string;
 };
 
 /** What the Excel sheet adds to a list item (listCorals with `details`). */
@@ -407,7 +506,12 @@ export type CoralListDetails = {
 };
 
 export type CoralCategoryOption = { id: string; name: string; depth: 1 | 2 | 3 | 4; parentId: string | null };
-export type CoralFacets = { species: { id: string; name: string; count: number }[]; categories: CoralCategoryOption[] };
+export type CoralFacets = {
+  species: { id: string; name: string; count: number }[];
+  categories: CoralCategoryOption[];
+  /** Every outlet, open ones first (a closed one can still hold history). */
+  outlets: { id: string; name: string; active: boolean }[];
+};
 type ListQuery = Omit<CoralQuery, "view">;
 export type CoralList<I = CoralListItem> = { corals: I[]; counts: Record<SpecimenStatus, number>; facets: CoralFacets };
 
@@ -496,6 +600,7 @@ export function coralWhere(q: ListQuery, ctx: CoralWhereContext, except?: "statu
   if (q.id) and.push({ code: { contains: q.id, mode: "insensitive" } });
   if (q.categoryIds?.length) and.push({ product: { categoryId: { in: ctx.withDescendants(q.categoryIds) } } });
   if (q.speciesIds?.length && except !== "species") and.push({ productId: { in: q.speciesIds } });
+  if (q.outletIds?.length) and.push({ outletId: { in: q.outletIds } });
   if (q.price) and.push({ priceCents: between(q.price) });
   if (q.paid) and.push({ soldPriceCents: between(q.paid) });
   if (q.listed) and.push({ publishedAt: between(q.listed) });
@@ -544,6 +649,7 @@ export function listCorals(
     const speciesWhere = coralWhere(query, ctx, "species");
     const include = {
       product: true,
+      outlet: { select: { name: true } },
       reservedOrder: { select: { number: true } },
       images: { where: { isPrimary: true }, take: 1 },
       ...(details
@@ -553,10 +659,11 @@ export function listCorals(
           }
         : {}),
     };
-    const [found, grouped, bySpecies] = await Promise.all([
+    const [found, grouped, bySpecies, outlets] = await Promise.all([
       prisma.specimen.findMany({ where, orderBy: coralOrderBy(query.sort), include }),
       prisma.specimen.groupBy({ by: ["status"], where: countWhere, _count: true }),
       prisma.specimen.groupBy({ by: ["productId"], where: speciesWhere, _count: true }),
+      prisma.outlet.findMany({ orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, active: true } }),
     ]);
     // movements and orderItems are only read with `details`, and then are the narrower selections above.
     type Row = Omit<(typeof found)[number], "movements" | "orderItems"> & {
@@ -601,6 +708,7 @@ export function listCorals(
       facets: {
         species: species.map((p) => ({ ...p, count: speciesCount.get(p.id) ?? 0 })).sort((a, b) => a.name.localeCompare(b.name)),
         categories: tree.options,
+        outlets,
       },
       corals: rows.map((s) => {
         const path = tree.path.get(s.product.categoryId) ?? [];
@@ -622,6 +730,8 @@ export function listCorals(
           soldAt: s.soldAt,
           soldPriceCents: s.soldPriceCents,
           soldChannel: s.soldChannel,
+          outlet: s.outlet.name,
+          outletId: s.outletId,
         };
         if (!details) return item;
         const by = s.movements?.[0]?.userId;
@@ -638,7 +748,7 @@ export function listCorals(
   });
 }
 
-function historyLabel(action: string, after: Record<string, unknown> | null): string {
+function historyLabel(action: string, after: Record<string, unknown> | null, before: unknown = null): string {
   const a = after ?? {};
   switch (action) {
     case "coral.created":
@@ -671,6 +781,8 @@ function historyLabel(action: string, after: Record<string, unknown> | null): st
       return "Photo deleted";
     case "coral.photo_described":
       return "Photo description changed";
+    case "coral.moved":
+      return `Moved from ${(before as { outlet?: string } | null)?.outlet ?? "another outlet"} to ${a.outlet ?? ""}`;
     default:
       return action;
   }
@@ -709,11 +821,12 @@ export function getCoral(actor: Actor, coralCode: string) {
         reservedBy: s.reservedOrder?.number ?? null,
         reservedUntil: s.reservedUntil,
         soldOrder: soldLine?.order.number ?? null,
+        outlet: { id: s.outlet.id, name: s.outlet.name },
         species: { id: s.product.id, name: s.product.name, scientificName: s.product.scientificName },
         images: images.map((i) => ({ id: i.id, keyBase: i.r2KeyBase, altText: i.altText, isPrimary: i.isPrimary, width: i.width, height: i.height })),
         history: logs.map((l) => ({
           at: l.createdAt,
-          label: historyLabel(l.action, l.after as Record<string, unknown> | null),
+          label: historyLabel(l.action, l.after as Record<string, unknown> | null, l.before),
           by: (l.actorUserId && users.get(l.actorUserId)) || "System",
         })),
       },

@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { store } from "@/config/placeholders";
-import { actorOf, createUser, db, resetData } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD } from "./helpers";
 
 /**
  * The HitPay webhook against the real test database. Orders come from the real placeOrder, with the fake HitPay in this
@@ -63,7 +63,11 @@ async function fixtures(coralCount = 3): Promise<Fixture> {
   const made = [];
   for (let i = 0; i < coralCount; i++) {
     const code = `CF-SPS-${String(142 + i).padStart(4, "0")}`;
-    made.push(await db.specimen.create({ data: { code, productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() } }));
+    made.push(
+      await db.specimen.create({
+        data: { code, outletId: CHANGI_ROAD, productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
+      }),
+    );
   }
   const salt = await db.product.create({
     data: { categoryId: equipment.id, name: "Reef Salt", slug: "reef-salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },

@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp } from "./helpers";
+import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp, CHANGI_ROAD } from "./helpers";
 
 /**
  * Customers and the PDPA tools (Phase 6 Task 3) against the real test database: the list's totals, what Staff see,
@@ -65,7 +65,11 @@ async function fixtures(): Promise<Fixture> {
   const made = [];
   for (let i = 0; i < 4; i++) {
     const code = `CF-SPS-${String(142 + i).padStart(4, "0")}`;
-    made.push(await db.specimen.create({ data: { code, productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() } }));
+    made.push(
+      await db.specimen.create({
+        data: { code, outletId: CHANGI_ROAD, productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
+      }),
+    );
   }
   const salt = await db.product.create({
     data: { categoryId: equipment.id, name: "Reef Salt", slug: "reef-salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },

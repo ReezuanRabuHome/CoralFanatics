@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { policies } from "@/config/placeholders";
-import { db, resetData } from "./helpers";
+import { db, resetData, CHANGI_ROAD } from "./helpers";
 
 /**
  * placeOrder against the real test database and the fake HitPay (in this process, never the network).
@@ -70,7 +70,7 @@ async function fixtures(): Promise<Fixture> {
     data: { categoryId: sps.id, name: "Fox Flame Acropora", slug: "fox-flame-acropora", inventoryModel: "SPECIMEN", isLivestock: true, status: "PUBLISHED" },
   });
   const coral = await db.specimen.create({
-    data: { code: "CF-SPS-0142", productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
+    data: { code: "CF-SPS-0142", outletId: CHANGI_ROAD, productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
   });
 
   const counted = async (categoryId: string, name: string, slug: string, priceCents: number, onHand: number, extra: Record<string, unknown> = {}) => {
@@ -211,6 +211,7 @@ describe("placeOrder", () => {
     await db.specimen.create({
       data: {
         code: "CF-SPS-0150",
+        outletId: CHANGI_ROAD,
         productId: (await db.product.findUniqueOrThrow({ where: { slug: "fox-flame-acropora" } })).id,
         priceCents: 1,
         status: "DRAFT",
@@ -712,7 +713,7 @@ describe("open holds", () => {
     const codes = [f.coral];
     for (let n = 143; codes.length < 15; n++) {
       const s = await db.specimen.create({
-        data: { code: `CF-SPS-0${n}`, productId: species.productId, priceCents: 5_000, status: "AVAILABLE", publishedAt: new Date() },
+        data: { code: `CF-SPS-0${n}`, outletId: CHANGI_ROAD, productId: species.productId, priceCents: 5_000, status: "AVAILABLE", publishedAt: new Date() },
       });
       codes.push(s.code);
     }

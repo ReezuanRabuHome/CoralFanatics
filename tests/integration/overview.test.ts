@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Actor } from "@/modules/auth/session";
-import { actorOf, createUser, db, resetData } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD } from "./helpers";
 
 // The Overview page checks its own permission through requirePermission; here it is handed the actor under test.
 const PAGE = vi.hoisted(() => ({ actor: null as unknown as Actor }));
@@ -127,7 +127,16 @@ describe("Overview", () => {
             ? { unavailableReason: "HOLD" as const }
             : {};
       const s = await db.specimen.create({
-        data: { code, productId: species.id, priceCents: 9_000, status, publishedAt: status === "DRAFT" ? null : NOW, ...held, ...extra },
+        data: {
+          code,
+          outletId: CHANGI_ROAD,
+          productId: species.id,
+          priceCents: 9_000,
+          status,
+          publishedAt: status === "DRAFT" ? null : NOW,
+          ...held,
+          ...extra,
+        },
       });
       if (withPhoto) await photo({ specimenId: s.id });
     };

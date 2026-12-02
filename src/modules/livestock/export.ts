@@ -15,6 +15,7 @@ const COLUMNS: SheetColumn[] = [
   { header: "Species", key: "species", type: "text", width: 28 },
   { header: "Scientific name", key: "scientificName", type: "text", width: 26 },
   { header: "Size", key: "size", type: "text" },
+  { header: "Outlet", key: "outlet", type: "text", width: 22 },
   { header: "Status", key: "status", type: "text", width: 13 },
   { header: "Reason", key: "reason", type: "text", width: 13 },
   { header: "Listed price", key: "price", type: "money", width: 13 },
@@ -48,6 +49,7 @@ export function exportCorals(actor: Actor, query: Omit<CoralQuery, "view">): Pro
       species: c.species,
       scientificName: c.scientificName,
       size: c.sizeNote,
+      outlet: c.outlet,
       status: STATUS_LABEL[c.status],
       reason: c.status === "UNAVAILABLE" && c.unavailableReason ? REASON[c.unavailableReason]! : null,
       price: c.priceCents,
@@ -64,6 +66,7 @@ export function exportCorals(actor: Actor, query: Omit<CoralQuery, "view">): Pro
     const names = {
       categories: new Map(facets.categories.map((c) => [c.id, c.name])),
       species: new Map(facets.species.map((s) => [s.id, s.name])),
+      outlets: new Map(facets.outlets.map((o) => [o.id, o.name])),
     };
     const filters =
       describeCoralFilters(query, names)

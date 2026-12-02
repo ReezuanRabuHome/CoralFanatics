@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { db, resetData } from "./helpers";
+import { db, resetData, CHANGI_ROAD } from "./helpers";
 
 /**
  * What a shopper can see and do with an order after checkout: the order status the return page polls, order
@@ -71,7 +71,7 @@ beforeEach(async () => {
     data: { categoryId: sps.id, name: "Fox Flame Acropora", slug: "fox-flame-acropora", inventoryModel: "SPECIMEN", isLivestock: true, status: "PUBLISHED" },
   });
   const coral = await db.specimen.create({
-    data: { code: "CF-SPS-0142", productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
+    data: { code: "CF-SPS-0142", outletId: CHANGI_ROAD, productId: species.id, priceCents: 12_000, status: "AVAILABLE", publishedAt: new Date() },
   });
   const salt = await db.product.create({
     data: { categoryId: equipment.id, name: "Reef Salt", slug: "reef-salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },

@@ -304,6 +304,28 @@ async function noSidewaysScroll(page, label) {
     await staff.getByText("Ask the Owner to change prices").waitFor();
   });
 
+  await check("Staff move a coral to Yishun on a phone; its history says so", async () => {
+    await staff.goto(BASE + "/admin/livestock/CF-SPS-0143");
+    await staff.getByText("At Changi Road (Hexacube)").first().waitFor();
+    await staff.getByLabel("Move to outlet").selectOption({ label: "Yishun" });
+    await staff.getByRole("button", { name: "Move", exact: true }).click();
+    await staff.getByText("CF-SPS-0143 is now at Yishun.").waitFor();
+    await staff.locator("[data-coral-outlet]").filter({ hasText: "At Yishun" }).waitFor();
+    await staff.getByText("Moved from Changi Road (Hexacube) to Yishun").first().waitFor();
+    await noSidewaysScroll(staff, "coral page after a move");
+  });
+
+  await check("The board's Outlet filter shows only the pieces at Yishun", async () => {
+    await staff.goto(BASE + "/admin/livestock?status=ALL&view=table&outlet=outlet_yishun");
+    const outlets = await staff.locator("[data-outlet-cell]").allInnerTexts();
+    expect(outlets.length > 0, "no pieces at Yishun");
+    expect(
+      outlets.every((t) => t.trim() === "Yishun"),
+      `the Yishun filter shows ${[...new Set(outlets)].join(", ")}`,
+    );
+    await staff.getByText("Outlet: Yishun").first().waitFor();
+  });
+
   await check("No sideways scrolling on a phone for the board and new coral", async () => {
     await staff.goto(BASE + "/admin/livestock");
     await noSidewaysScroll(staff, "board on a phone");

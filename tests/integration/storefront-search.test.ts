@@ -6,7 +6,7 @@ import { newCorals } from "@/modules/storefront/corals";
 import { search } from "@/modules/storefront/search";
 import { BagProvider } from "@/components/store/bag";
 import HomePage from "@/app/(store)/page";
-import { db, resetData } from "./helpers";
+import { db, resetData, CHANGI_ROAD } from "./helpers";
 
 beforeEach(async () => {
   await resetData();
@@ -70,6 +70,7 @@ describe("storefront search", () => {
     await db.specimen.createMany({
       data: Array.from({ length: 60 }, (_, i) => ({
         code: `CF-SPS-9${String(100 + i)}`,
+        outletId: CHANGI_ROAD,
         productId: base.productId,
         priceCents: base.priceCents,
         status: "AVAILABLE" as const,
@@ -87,7 +88,9 @@ describe("home page rules", () => {
     const species = await db.product.findUniqueOrThrow({ where: { slug: "lime-acropora" } });
     const now = Date.now();
     // Newer than everything, but no photo / reserved: must not be the hero.
-    await db.specimen.create({ data: { code: "CF-SPS-9001", productId: species.id, priceCents: 1000, status: "AVAILABLE", publishedAt: new Date(now) } });
+    await db.specimen.create({
+      data: { code: "CF-SPS-9001", outletId: CHANGI_ROAD, productId: species.id, priceCents: 1000, status: "AVAILABLE", publishedAt: new Date(now) },
+    });
     const reserved = await db.specimen.findUniqueOrThrow({ where: { code: "CF-SPS-0139" } });
     await db.specimen.update({ where: { code: "CF-SPS-0139" }, data: { publishedAt: new Date(now - 1000) } });
     expect(reserved.status).toBe("RESERVED");

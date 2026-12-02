@@ -24,6 +24,7 @@ export type CoralQuery = {
   id?: string;
   categoryIds?: string[];
   speciesIds?: string[];
+  outletIds?: string[];
   price?: Range<number>;
   paid?: Range<number>;
   listed?: Range<Date>;
@@ -56,6 +57,8 @@ export const SORT_LABEL: Record<CoralSortKey, string> = {
 };
 
 const isId = (v: string) => /^[a-z0-9]{20,40}$/i.test(v); // database ids are cuid2
+/** Outlet ids: cuid2, or the founding outlets' own ids (outlet_changi_road). */
+const isOutletId = (v: string) => /^[a-z0-9_]{1,40}$/i.test(v);
 const isStatus = (v: string) => (STATUSES as readonly string[]).includes(v);
 
 export function parseCoralQuery(sp: SearchParams): CoralQuery {
@@ -68,6 +71,7 @@ export function parseCoralQuery(sp: SearchParams): CoralQuery {
     id,
     categoryIds: parseList(first(sp.cat), isId),
     speciesIds: parseList(first(sp.species), isId),
+    outletIds: parseList(first(sp.outlet), isOutletId),
     price: parseMoneyRange(first(sp.price)),
     paid: parseMoneyRange(first(sp.paid)),
     listed: parseDayRange(first(sp.listed)),
@@ -90,6 +94,7 @@ export function coralQueryToParams(q: Partial<CoralQuery>): URLSearchParams {
   set("id", q.id);
   set("cat", q.categoryIds?.join(","));
   set("species", q.speciesIds?.join(","));
+  set("outlet", q.outletIds?.join(","));
   set("price", formatRange(q.price, "money"));
   set("paid", formatRange(q.paid, "money"));
   set("listed", formatRange(q.listed, "day"));
@@ -117,7 +122,7 @@ function rangeText<T>(r: Range<T>, f: (v: T) => string): string {
  */
 export function describeCoralFilters(
   q: Partial<CoralQuery>,
-  names: { categories: Map<string, string>; species: Map<string, string> },
+  names: { categories: Map<string, string>; species: Map<string, string>; outlets?: Map<string, string> },
 ): { param: string; text: string }[] {
   const out: { param: string; text: string }[] = [];
   const list = (ids: string[], m: Map<string, string>) => ids.map((i) => m.get(i) ?? "(removed)").join(", ");
@@ -126,6 +131,7 @@ export function describeCoralFilters(
   if (q.categoryIds?.length) out.push({ param: "cat", text: `Category: ${list(q.categoryIds, names.categories)}` });
   if (q.id) out.push({ param: "id", text: `ID contains: ${q.id}` });
   if (q.speciesIds?.length) out.push({ param: "species", text: `Species: ${list(q.speciesIds, names.species)}` });
+  if (q.outletIds?.length) out.push({ param: "outlet", text: `Outlet: ${list(q.outletIds, names.outlets ?? new Map())}` });
   if (q.price) out.push({ param: "price", text: `Price: ${rangeText(q.price, money)}` });
   if (q.listed) out.push({ param: "listed", text: `Listed: ${rangeText(q.listed, day)}` });
   if (q.days) out.push({ param: "days", text: `Days listed: ${rangeText(q.days, String)}` });

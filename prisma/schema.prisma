@@ -180,21 +180,24 @@ model PendingUpload {
 /// One of the shop's outlets (outlets design, 2 Dec 2026). Closing one sets `active` false: it stays in history, takes
 /// no new stock or collections and is hidden from shoppers. The founding two are created by the outlets migration.
 model Outlet {
-  id           String   @id @default(cuid(2))
+  id           String              @id @default(cuid(2))
   /// "Changi Road (Hexacube)".
   name         String
   /// What shoppers read on cards and filters: "Changi Road".
   shortName    String
-  slug         String   @unique
+  slug         String              @unique
   /// The street lines, without "Singapore" and the postal code.
   addressLines String[]
   postalCode   String
   /// Opening hours by day, Singapore time: { "Monday": { "opens": "12:00", "closes": "20:00" }, ... }; a missing day is closed.
   hours        Json
-  sortOrder    Int      @default(0)
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  sortOrder    Int                 @default(0)
+  active       Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  specimens    Specimen[]
+  movesFrom    InventoryMovement[] @relation("MovementFromOutlet")
+  movesTo      InventoryMovement[] @relation("MovementToOutlet")
 
   @@index([active, sortOrder])
 }
@@ -359,6 +362,9 @@ model Specimen {
   code              String              @unique // CF-SPS-0142
   productId         String
   product           Product             @relation(fields: [productId], references: [id])
+  /// Where the piece physically is (outlets design, decision 2). Staff move it with "Move to outlet".
+  outletId          String
+  outlet            Outlet              @relation(fields: [outletId], references: [id])
   priceCents        Int
   costCents         Int?
   status            SpecimenStatus      @default(DRAFT)
@@ -387,6 +393,7 @@ model Specimen {
 
   @@index([status, publishedAt(sort: Desc)])
   @@index([productId, status])
+  @@index([outletId, status])
   @@index([reservedUntil])
   @@index([code(ops: raw("gin_trgm_ops"))], type: Gin, map: "Specimen_code_trgm_idx")
 }
@@ -414,6 +421,8 @@ enum MovementType {
   RETURN
   STATUS_CHANGE
   REVERSAL
+  /// A move between outlets: a coral's one row, or a stock transfer's two rows (out of one outlet, into the other).
+  TRANSFER
 }
 
 model InventoryItem {
@@ -461,6 +470,11 @@ model InventoryMovement {
   reference       String?
   orderId         String?
   userId          String?
+  /// On a TRANSFER: where the item moved from and to.
+  fromOutletId    String?
+  fromOutlet      Outlet?         @relation("MovementFromOutlet", fields: [fromOutletId], references: [id], onDelete: Restrict)
+  toOutletId      String?
+  toOutlet        Outlet?         @relation("MovementToOutlet", fields: [toOutletId], references: [id], onDelete: Restrict)
   createdAt       DateTime        @default(now())
 
   @@index([inventoryItemId, createdAt(sort: Desc)])

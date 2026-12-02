@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
-import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp } from "./helpers";
+import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp, CHANGI_ROAD } from "./helpers";
 import { GET as exportRoute } from "@/app/api/reports/export/route";
 import { exportReport } from "@/modules/reports/export";
 import { livestockReport } from "@/modules/reports/livestock";
@@ -87,7 +87,9 @@ async function fixtures() {
 
   // ── Corals ──
   const coral = (n: number, data: object) =>
-    db.specimen.create({ data: { code: `CF-SPS-${String(n).padStart(4, "0")}`, productId: species.id, priceCents: 12_000, status: "AVAILABLE", ...data } });
+    db.specimen.create({
+      data: { code: `CF-SPS-${String(n).padStart(4, "0")}`, outletId: CHANGI_ROAD, productId: species.id, priceCents: 12_000, status: "AVAILABLE", ...data },
+    });
   const c1 = await coral(1, {
     firstPublishedAt: at("2026-10-20T02:00:00Z"),
     status: "SOLD",
@@ -130,7 +132,9 @@ async function fixtures() {
   await loss(c6.id, "2026-11-16T05:00:00Z", "REVERSAL");
   // Unique fish: one published and sold online, one published and lost, both in the range.
   const fishSpecimen = (n: number, data: object) =>
-    db.specimen.create({ data: { code: `CF-FSH-${String(n).padStart(4, "0")}`, productId: mandarin.id, priceCents: 8_000, status: "AVAILABLE", ...data } });
+    db.specimen.create({
+      data: { code: `CF-FSH-${String(n).padStart(4, "0")}`, outletId: CHANGI_ROAD, productId: mandarin.id, priceCents: 8_000, status: "AVAILABLE", ...data },
+    });
   await fishSpecimen(1, {
     firstPublishedAt: at("2026-11-03T00:00:00Z"),
     status: "SOLD",

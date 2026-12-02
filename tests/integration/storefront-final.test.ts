@@ -8,7 +8,7 @@ import { BagProvider } from "@/components/store/bag";
 import CoralPage from "@/app/(store)/corals/[type]/[species]/[code]/page";
 import NewArrivalsPage from "@/app/(store)/new-arrivals/page";
 import { ProductDetailPage } from "@/components/store/ProductPages";
-import { db, resetData } from "./helpers";
+import { db, resetData, CHANGI_ROAD } from "./helpers";
 
 beforeEach(async () => {
   await resetData();
@@ -109,6 +109,7 @@ describe("final review fixes", () => {
       await db.specimen.create({
         data: {
           code: `CF-SPS-${9000 + i}`,
+          outletId: CHANGI_ROAD,
           productId: product.id,
           priceCents: 1000,
           status: "SOLD",

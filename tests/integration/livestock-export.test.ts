@@ -18,6 +18,7 @@ const HEADERS = [
   "Species",
   "Scientific name",
   "Size",
+  "Outlet",
   "Status",
   "Reason",
   "Listed price",
@@ -128,7 +129,7 @@ describe("Excel export", () => {
     const sps = await db.category.findFirstOrThrow({ where: { name: "SPS" } });
     const { ws, about, r } = await sheetOf({ categoryIds: [sps.id], status: ["AVAILABLE"] });
     expect(ws.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
-    expect(ws.autoFilter).toBe(`A1:Q${ws.rowCount}`);
+    expect(ws.autoFilter).toBe(`A1:R${ws.rowCount}`);
     const facts = Object.fromEntries(
       about
         .getSheetValues()
@@ -181,7 +182,7 @@ describe("export route", () => {
     expect(res.status).toBe(200);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await res.arrayBuffer());
-    const statuses = wb.worksheets[0]!.getColumn(7).values.slice(2);
+    const statuses = wb.worksheets[0]!.getColumn(HEADERS.indexOf("Status") + 1).values.slice(2);
     expect(statuses.length).toBe(await db.specimen.count({ where: { status: "SOLD" } }));
     expect(new Set(statuses)).toEqual(new Set(["Sold"]));
   });

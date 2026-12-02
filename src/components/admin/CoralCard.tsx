@@ -35,6 +35,7 @@ export function CoralCard({ c }: { c: CoralListItem }) {
           <span className="tabular text-[14px]">{formatPrice(c.priceCents)}</span>
           <SpecimenStatusPill status={c.status} variant="admin" />
         </div>
+        <p className="truncate text-[12px] text-fg-2">At {c.outlet}</p>
         {c.reservedBy && <p className="text-[12px] text-attention">In checkout {c.reservedBy}</p>}
       </div>
     </Link>

@@ -26,6 +26,7 @@ import {
 } from "@/modules/livestock/actions";
 import type { CoralAction, SpecimenStatus } from "@/modules/livestock/transitions";
 import { ACTION_FAILED } from "@/lib/action-failed";
+import { MoveToOutlet } from "./MoveToOutlet";
 
 type Coral = {
   code: string;
@@ -40,6 +41,7 @@ type Coral = {
   reservedBy: string | null;
   reservedUntil: Date | null;
   soldOrder: string | null;
+  outlet: { id: string; name: string };
   species: { id: string; name: string; scientificName: string | null };
   images: { id: string; keyBase: string; altText: string; isPrimary: boolean }[];
   history: { at: Date; label: string; by: string }[];
@@ -68,8 +70,14 @@ export function CoralDetail({
   editable,
   canEditPrice,
   canSetSalePrice,
+  outlets,
+  canMove,
 }: {
   coral: Coral;
+  /** The open outlets, for "Move to outlet". */
+  outlets: { id: string; name: string }[];
+  /** May move the piece (livestock.status). */
+  canMove: boolean;
   allowed: Record<CoralAction, boolean>;
   editable: boolean;
   canEditPrice: boolean;
@@ -320,6 +328,7 @@ export function CoralDetail({
         </div>
 
         <div className="space-y-6 lg:col-span-2">
+          <MoveToOutlet code={c.code} outlet={c.outlet} outlets={outlets} canMove={canMove} />
           <Card>
             <CardHeader>
               <CardTitle>Details</CardTitle>
