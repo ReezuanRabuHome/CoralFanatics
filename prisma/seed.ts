@@ -17,6 +17,7 @@ import { basename, join } from "node:path";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import type { FulfilmentStatus, OrderStatus, PaymentStatus } from "../src/generated/prisma/enums";
+import { foundingOutletsSql } from "./founding-outlets";
 import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "./seed-data";
 import { limitConcurrency } from "../src/lib/queue";
 import { baseCategory } from "../src/modules/catalog/base-catalogue";
@@ -93,6 +94,9 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
   // One clock for the whole run. Items listed on the same day are a millisecond apart, in the sample's
   // order (first is newest), so the shop's newest-first lists keep the approved order.
   const now = Date.now();
+
+  // ── The founding outlets (the outlets migration's own rows; put back after a database was emptied) ──
+  await prisma.$executeRawUnsafe(foundingOutletsSql());
 
   // ── Real shop photos, all made up front (a few at a time) ──
   const photo = seedPhotos(opts.storage ?? mediaStorage());

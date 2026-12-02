@@ -558,6 +558,11 @@ describe("HitPay webhook", () => {
       },
       customerNote: "Please call on arrival",
       reviewReason: null,
+      // The open outlets, one line each, as the email prints them.
+      outlets: [
+        "Changi Road (Hexacube): 160 Changi Road, #B1-04 Hexacube, Singapore 419728. Monday to Sunday, 12pm to 8pm.",
+        "Yishun: 236 Yishun Ring Road, Singapore 760236. Monday to Saturday, 12pm to 7pm. Closed on Sunday.",
+      ],
     };
     expect(emails[0]!.payload).toEqual(payload);
     expect(emails[1]!.payload).toEqual(payload);

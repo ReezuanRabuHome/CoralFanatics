@@ -1,5 +1,4 @@
-import { store, stores } from "@/config/placeholders";
-import { storeSummary } from "@/lib/stores";
+import { store } from "@/config/placeholders";
 import { formatPrice } from "@/lib/money";
 import {
   ORDER_CANCELLED_TEMPLATE,
@@ -61,7 +60,7 @@ function fulfilmentRows(p: OrderEmailPayload, audience: "customer" | "owner"): {
   if (f.method === "COLLECTION") {
     const rows = [{ label: "Collect in store", lines: [when || "Date and time to be confirmed"] }];
     // Q17: which store handles collections isn't decided yet, so the email says so and lists both stores.
-    if (audience === "customer") rows.push({ label: "Collect from", lines: ["Store to be confirmed. Our stores:", ...stores.map(storeSummary)] });
+    if (audience === "customer") rows.push({ label: "Collect from", lines: ["Store to be confirmed. Our stores:", ...(p.outlets ?? [])] });
     return rows;
   }
   return [
@@ -150,7 +149,7 @@ function confirmation(p: OrderEmailPayload): RenderedEmail {
     ...(p.customerNote ? [{ heading: "Your note", lines: [p.customerNote] }] : []),
     {
       heading: "Questions about your order",
-      lines: [`Contact us and quote ${p.number}.`, [`Phone: ${store.phone}`, `Email: ${store.email}`, ...stores.map(storeSummary)].join("\n"), store.name],
+      lines: [`Contact us and quote ${p.number}.`, [`Phone: ${store.phone}`, `Email: ${store.email}`, ...(p.outlets ?? [])].join("\n"), store.name],
     },
   ];
   const { html, text } = layout(`Your order ${p.number} is confirmed`, p, blocks);

@@ -1,41 +1,50 @@
 import { describe, expect, test } from "vitest";
-import { fulfilment, stores } from "@/config/placeholders";
-import { storeAddress, storeAddressLines, storeHoursLines, storeSummary } from "@/lib/stores";
+import { readHours, storeAddress, storeAddressLines, storeHoursLines, storeSummary } from "@/lib/stores";
 import { storesJsonLd } from "@/modules/storefront/seo";
+import { CHANGI, FOUNDING, YISHUN } from "./outlet-fixtures";
 
-/** The shop's two stores, confirmed by the owner on 2 Dec 2026. */
-describe("the stores", () => {
-  test("are Changi Road (Hexacube) and Yishun, with their addresses and opening hours", () => {
-    expect(stores.map((s) => s.name)).toEqual(["Changi Road (Hexacube)", "Yishun"]);
-    const [changi, yishun] = stores;
-    expect(storeAddressLines(changi!)).toEqual(["160 Changi Road", "#B1-04 Hexacube", "Singapore 419728"]);
-    expect(storeAddress(changi!)).toBe("160 Changi Road, #B1-04 Hexacube, Singapore 419728");
-    expect(storeHoursLines(changi!)).toEqual(["Monday to Sunday, 12pm to 8pm"]);
-    expect(storeAddress(yishun!)).toBe("236 Yishun Ring Road, Singapore 760236");
-    expect(storeHoursLines(yishun!)).toEqual(["Monday to Saturday, 12pm to 7pm", "Closed on Sunday"]);
-    expect(storeSummary(yishun!)).toBe("Yishun: 236 Yishun Ring Road, Singapore 760236. Monday to Saturday, 12pm to 7pm. Closed on Sunday.");
+/** How an outlet reads (the founding two, confirmed by the owner on 2 Dec 2026, are rows of the Outlet table now). */
+describe("outlet facts", () => {
+  test("Changi Road (Hexacube) and Yishun read with their addresses and opening hours", () => {
+    expect(storeAddressLines(CHANGI)).toEqual(["160 Changi Road", "#B1-04 Hexacube", "Singapore 419728"]);
+    expect(storeAddress(CHANGI)).toBe("160 Changi Road, #B1-04 Hexacube, Singapore 419728");
+    expect(storeHoursLines(CHANGI)).toEqual(["Monday to Sunday, 12pm to 8pm"]);
+    expect(storeAddress(YISHUN)).toBe("236 Yishun Ring Road, Singapore 760236");
+    expect(storeHoursLines(YISHUN)).toEqual(["Monday to Saturday, 12pm to 7pm", "Closed on Sunday"]);
+    expect(storeSummary(YISHUN)).toBe("Yishun: 236 Yishun Ring Road, Singapore 760236. Monday to Saturday, 12pm to 7pm. Closed on Sunday.");
   });
 
-  test("are confirmed facts: no 'to be confirmed' in their addresses or hours", () => {
-    for (const s of stores) {
-      expect([...storeAddressLines(s), ...storeHoursLines(s)].join(" ")).not.toMatch(/confirm/i);
-    }
+  test("a day off in the middle splits the runs; no open day at all reads as closed every day", () => {
+    const hours = { ...CHANGI.hours };
+    delete hours.Wednesday;
+    expect(storeHoursLines({ hours })).toEqual(["Monday to Tuesday, 12pm to 8pm", "Thursday to Sunday, 12pm to 8pm", "Closed on Wednesday"]);
+    expect(storeHoursLines({ hours: {} })).toEqual(["Closed every day"]);
   });
 
-  test("collection names no store yet: which one is still to be confirmed", () => {
-    expect(fulfilment.collection.detail).toMatch(/to be confirmed/);
-    for (const s of stores) expect(fulfilment.collection.detail).not.toContain(s.addressLines[0]!);
+  test("stored hours are read strictly: unknown days, bad times and a close before the open are dropped", () => {
+    expect(readHours(CHANGI.hours)).toEqual(CHANGI.hours);
+    expect(
+      readHours({
+        Monday: { opens: "12:00", closes: "19:00" },
+        Tuesday: { opens: "19:00", closes: "12:00" },
+        Wednesday: { opens: "9", closes: "17:00" },
+        Thursday: { opens: "12:00" },
+        Funday: { opens: "12:00", closes: "13:00" },
+      }),
+    ).toEqual({ Monday: { opens: "12:00", closes: "19:00" } });
+    for (const bad of [null, "x", 3, []]) expect(readHours(bad)).toEqual({});
   });
 });
 
-describe("the stores' JSON-LD", () => {
-  test("is one Store per branch with its postal address and opening hours", () => {
-    const data = storesJsonLd();
+describe("the outlets' JSON-LD", () => {
+  test("is one Store per outlet with its postal address and opening hours", () => {
+    const data = storesJsonLd(FOUNDING);
     expect(data).toHaveLength(2);
     const [changi, yishun] = data;
     expect(changi).toMatchObject({
       "@context": "https://schema.org",
       "@type": "Store",
+      "@id": "https://coralfanatics.com.sg/#store-changi-road",
       name: "Coral Fanatics, Changi Road (Hexacube)",
       url: "https://coralfanatics.com.sg/",
       address: {

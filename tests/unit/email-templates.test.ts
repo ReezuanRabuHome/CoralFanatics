@@ -3,8 +3,9 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { store, stores } from "@/config/placeholders";
-import { storeAddress } from "@/lib/stores";
+import { store } from "@/config/placeholders";
+import { storeAddress, storeSummary } from "@/lib/stores";
+import { FOUNDING as stores } from "./outlet-fixtures";
 import type { OrderEmailPayload } from "@/modules/checkout/order-email";
 import { isEmailTemplate, renderEmail, renderOutboxEmail } from "@/modules/email/templates";
 import { isValidRecipient, logTransport, logTransportWarning, resendTransport } from "@/modules/email/transport";
@@ -30,6 +31,7 @@ const payload = (over: Partial<OrderEmailPayload> = {}): OrderEmailPayload => ({
   },
   customerNote: null,
   reviewReason: null,
+  outlets: stores.map(storeSummary),
   ...over,
 });
 

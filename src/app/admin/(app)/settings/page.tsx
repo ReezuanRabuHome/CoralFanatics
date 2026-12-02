@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import { fulfilment, policies, siteUrl, store, stores } from "@/config/placeholders";
+import { fulfilment, policies, siteUrl, store } from "@/config/placeholders";
 import { storeAddress, storeHoursLines } from "@/lib/stores";
 import { env } from "@/env";
 import { cn } from "@/lib/cn";
@@ -10,6 +10,7 @@ import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
 import { MAX_RECIPIENTS } from "@/modules/settings/notifications";
 import { notificationSettings, paymentsStatus, staffPermissions } from "@/modules/settings/service";
+import { allOutlets } from "@/modules/outlets/read";
 import { placedAtLong } from "../orders/format";
 import { Notifications } from "./Notifications";
 import { StaffPermissions } from "./StaffPermissions";
@@ -19,12 +20,10 @@ export const metadata: Metadata = { title: "Settings" };
 /** A read-only fact and whether the owner has confirmed it ("to be confirmed" until then, Phase 8). */
 type Fact = { label: string; value: string; confirmed?: boolean; setting?: boolean; note?: string };
 
-const STORE: Fact[] = [
+const STORE_FACTS: Fact[] = [
   { label: "Shop name", value: store.name, confirmed: true },
   { label: "Website", value: siteUrl, confirmed: true },
   { label: "Legal entity", value: store.legalName },
-  // Confirmed by the owner on 2 Dec 2026.
-  ...stores.map((s) => ({ label: s.name, value: `${storeAddress(s)}. ${storeHoursLines(s).join(". ")}.`, confirmed: true })),
   { label: "Phone", value: store.phone },
   { label: "Email", value: store.email },
   { label: "WhatsApp", value: store.whatsapp ?? "Not provided yet" },
@@ -82,7 +81,23 @@ const sgTime = (d: Date) => `${placedAtLong(d)} (Singapore time)`;
 
 export default async function SettingsPage() {
   const actor = await requirePermission("settings.manage");
-  const [staff, notifications, payments] = await Promise.all([staffPermissions(actor), notificationSettings(actor), paymentsStatus(actor)]);
+  const [staff, notifications, payments, outlets] = await Promise.all([
+    staffPermissions(actor),
+    notificationSettings(actor),
+    paymentsStatus(actor),
+    allOutlets(),
+  ]);
+  // The outlets come from Settings → Outlets (the founding two were confirmed by the owner on 2 Dec 2026).
+  const STORE: Fact[] = [
+    ...STORE_FACTS.slice(0, 3),
+    ...outlets.map((s) => ({
+      label: s.name,
+      value: `${storeAddress(s)}. ${storeHoursLines(s).join(". ")}.${s.active ? "" : " Closed."}`,
+      setting: true,
+      note: "Change it in Outlets.",
+    })),
+    ...STORE_FACTS.slice(3),
+  ];
   if (!staff.ok) throw new Error(staff.error);
   if (!notifications.ok) throw new Error(notifications.error);
   if (!payments.ok) throw new Error(payments.error);
@@ -181,6 +196,22 @@ export default async function SettingsPage() {
         <h3 className="mt-4 font-semibold">Policies</h3>
         <Facts facts={POLICIES} />
       </Section>
+
+      <Card className="mt-6">
+        <Link href="/admin/settings/outlets" className="flex min-h-11 items-center gap-4 px-5 py-4 hover:bg-surface-3/50">
+          <div className="flex-1">
+            <p className="font-semibold">Outlets</p>
+            <p className="text-[13px] text-fg-2">
+              {outlets
+                .filter((o) => o.active)
+                .map((o) => o.name)
+                .join(", ")}
+              : add, edit, close or reopen an outlet, and its opening hours.
+            </p>
+          </div>
+          <ChevronRight className="size-4 text-fg-3" aria-hidden />
+        </Link>
+      </Card>
 
       <Card className="mt-6">
         <Link href="/admin/settings/audit" className="flex min-h-11 items-center gap-4 px-5 py-4 hover:bg-surface-3/50">

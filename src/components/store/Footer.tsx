@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { store, stores } from "@/config/placeholders";
-import { storeAddressLines, storeHoursLines } from "@/lib/stores";
+import { store } from "@/config/placeholders";
+import { storeAddressLines, storeHoursLines, type OutletFacts } from "@/lib/stores";
 import { LogoBubbles } from "@/components/motion/LogoBubbles";
 
 const cols = [
@@ -39,7 +39,7 @@ const cols = [
 ] as const;
 
 /** Compact actinic footer: small type, hairline dividers, the logo with its bubbles. */
-export function Footer() {
+export function Footer({ outlets }: { outlets: (OutletFacts & { id: string })[] }) {
   return (
     <footer className="border-t border-line bg-surface text-[12px] leading-[1.35] text-fg-2">
       <div className="container-wide py-10">
@@ -62,7 +62,7 @@ export function Footer() {
           <div className="col-span-2 md:col-span-1">
             <h2 className="mb-3 font-semibold text-fg">Visit</h2>
             <div className="space-y-4">
-              {stores.map((s) => (
+              {outlets.map((s) => (
                 <address key={s.id} className="not-italic">
                   <p className="font-medium text-fg">{s.name}</p>
                   {[...storeAddressLines(s), ...storeHoursLines(s)].map((l) => (

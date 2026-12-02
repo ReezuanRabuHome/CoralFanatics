@@ -6,8 +6,7 @@ import { useEffect, useState } from "react";
 import { Search, ShoppingBag } from "lucide-react";
 import { Badge } from "@/components/brand/Badge";
 import { useBag } from "@/components/store/bag";
-import { stores } from "@/config/placeholders";
-import { storeAddress, storeHoursLines } from "@/lib/stores";
+import { storeAddress, storeHoursLines, type OutletFacts } from "@/lib/stores";
 
 /** Top menu. The words are gold on every page (client request, 30 Nov). */
 export const navItems = [
@@ -27,7 +26,7 @@ type Surface = "actinic" | "reading";
  * and switch instantly (a cross-fade passed through unreadable mid-tones):
  * the innermost [data-surface] region below the bar (actinic = dark, reading = light).
  */
-export function Header() {
+export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] }) {
   const pathname = usePathname();
   // First paint guesses from the route, so reading pages never flash dark.
   const [surface, setSurface] = useState<Surface>(readingRoutes.some((r) => pathname.startsWith(r)) ? "reading" : "actinic");
@@ -129,7 +128,7 @@ export function Header() {
           </div>
           <div className="t-small hero-line mt-10 space-y-1 text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>
             <p className="font-medium text-fg">Visit our stores</p>
-            {stores.map((s) => (
+            {outlets.map((s) => (
               <div key={s.id} className="pt-2">
                 <p className="text-fg">{s.name}</p>
                 <p>{storeAddress(s)}</p>

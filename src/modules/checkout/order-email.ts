@@ -88,6 +88,11 @@ export type OrderEmailPayload = {
    * emails queued before it existed: then all of `paidCents` is still to be refunded.
    */
   refundableCents?: number;
+  /**
+   * The shop's open outlets when the email was queued, each as one line ("Yishun: 236 Yishun Ring Road, Singapore
+   * 760236. Monday to Saturday, 12pm to 7pm. Closed on Sunday."). Absent on emails queued before outlets were data.
+   */
+  outlets?: string[];
   /** On the paid-late email: why the order couldn't be had. Absent: some items had sold. */
   lateBecause?: "cancelled";
 };

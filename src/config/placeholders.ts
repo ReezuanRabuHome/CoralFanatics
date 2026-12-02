@@ -2,44 +2,12 @@
  * The shop's business facts, in one place.
  *
  * Values still awaiting confirmation from Coral Fanatics say "to be confirmed"
- * (see docs/planning/placeholders.md, Q2–Q12), so they stay identifiable. The
- * stores' addresses and opening hours were confirmed by the owner on 2 Dec 2026.
+ * (see docs/planning/placeholders.md, Q2–Q12), so they stay identifiable. The outlets (their addresses and
+ * opening hours, confirmed by the owner on 2 Dec 2026) are data since the outlets design: the Outlet table, managed
+ * in Settings → Outlets (src/modules/outlets/).
  */
 /** Confirmed 29 Nov 2026: registered with Vodien (see docs/planning/domain-and-dns.md). */
 export const siteUrl = "https://coralfanatics.com.sg";
-
-export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
-export type Day = (typeof DAYS)[number];
-
-/** One of the shop's stores. Times are 24-hour "HH:MM", Singapore time; a day missing from `hours` is a closed day. */
-export type ShopStore = {
-  id: string;
-  name: string;
-  /** The street lines, without "Singapore" and the postal code. */
-  addressLines: readonly string[];
-  postalCode: string;
-  hours: Partial<Record<Day, { opens: string; closes: string }>>;
-};
-
-const everyDay = (days: readonly Day[], opens: string, closes: string) => Object.fromEntries(days.map((d) => [d, { opens, closes }]));
-
-/** The shop's stores, confirmed by the owner on 2 Dec 2026. Which one handles collections is still open (Q17). */
-export const stores: readonly ShopStore[] = [
-  {
-    id: "changi",
-    name: "Changi Road (Hexacube)",
-    addressLines: ["160 Changi Road", "#B1-04 Hexacube"],
-    postalCode: "419728",
-    hours: everyDay(DAYS, "12:00", "20:00"),
-  },
-  {
-    id: "yishun",
-    name: "Yishun",
-    addressLines: ["236 Yishun Ring Road"],
-    postalCode: "760236",
-    hours: everyDay(DAYS.slice(0, 6), "12:00", "19:00"),
-  },
-];
 
 export const store = {
   name: "Coral Fanatics",

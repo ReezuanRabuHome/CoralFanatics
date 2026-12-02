@@ -3,6 +3,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { orderEmailPayload, type OrderEmailPayload } from "@/modules/checkout/order-email";
 import { ascending } from "@/modules/checkout/service";
 import { isValidRecipient } from "@/modules/email/transport";
+import { storeSummary } from "@/lib/stores";
+import { toOutlet } from "@/modules/outlets/read";
 
 /**
  * Order emails read from the database, inside the transaction that causes them (the payment webhook and the orders
@@ -27,7 +29,8 @@ export async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<
       ascending(a.productName, b.productName) ||
       ascending(a.variantName ?? "", b.variantName ?? ""),
   );
-  return orderEmailPayload(full, now);
+  const outlets = await tx.outlet.findMany({ where: { active: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
+  return { ...orderEmailPayload(full, now), outlets: outlets.map((o) => storeSummary(toOutlet(o))) };
 }
 
 /** Whether the order's customer can be emailed: not anonymised, and an address that is an email address. */

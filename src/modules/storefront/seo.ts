@@ -4,7 +4,8 @@
  * unit-tested directly. Addresses are built from `siteUrl` (src/config/placeholders.ts).
  */
 import type { Metadata, MetadataRoute } from "next";
-import { DAYS, siteUrl, stores } from "@/config/placeholders";
+import { siteUrl } from "@/config/placeholders";
+import { DAYS, type OutletFacts } from "@/lib/stores";
 import { mediaUrl, photoWidths } from "@/modules/media/widths";
 import type { PhotoRef, ProductView, SpecimenStatus, SpecimenView } from "./types";
 
@@ -115,8 +116,8 @@ export function productJsonLd(p: ProductView, path: string) {
  * same hours share one OpeningHoursSpecification. Unconfirmed facts (phone, email) are left out, not published as
  * placeholders.
  */
-export function storesJsonLd() {
-  return stores.map((s) => {
+export function storesJsonLd(outlets: readonly (OutletFacts & { slug: string })[]) {
+  return outlets.map((s) => {
     const specs = new Map<string, string[]>();
     for (const d of DAYS) {
       const h = s.hours[d];
@@ -127,7 +128,7 @@ export function storesJsonLd() {
     return {
       "@context": "https://schema.org",
       "@type": "Store",
-      "@id": absoluteUrl(`/#store-${s.id}`),
+      "@id": absoluteUrl(`/#store-${s.slug}`),
       name: `Coral Fanatics, ${s.name}`,
       url: absoluteUrl("/"),
       address: {

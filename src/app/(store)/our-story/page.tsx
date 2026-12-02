@@ -4,8 +4,8 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Photo } from "@/components/Photo";
 import { DiveTorch } from "@/components/story/DiveTorch";
-import { stores } from "@/config/placeholders";
 import { storeAddress, storeHoursLines } from "@/lib/stores";
+import { shopOutlets } from "@/modules/outlets/shop";
 
 export const metadata: Metadata = pageMetadata({
   title: "Our story",
@@ -13,7 +13,8 @@ export const metadata: Metadata = pageMetadata({
   path: "/our-story",
 });
 
-export default function OurStoryPage() {
+export default async function OurStoryPage() {
+  const outlets = await shopOutlets();
   return (
     <>
       <section className="pt-32 pb-16 lg:pt-40 lg:pb-20">
@@ -60,7 +61,7 @@ export default function OurStoryPage() {
           <p className="eyebrow">Visit</p>
           <h2 className="t-title mt-3">Come and see the tanks</h2>
           <div className="mt-5 grid gap-6 sm:grid-cols-2 sm:gap-10">
-            {stores.map((s) => (
+            {outlets.map((s) => (
               <div key={s.id}>
                 <h3 className="text-[17px] font-medium text-fg">{s.name}</h3>
                 <address className="t-sub mt-1 text-fg-2 not-italic">{storeAddress(s)}</address>

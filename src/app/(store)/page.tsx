@@ -9,7 +9,8 @@ import { featuredProduct, listProducts } from "@/modules/storefront/products";
 import { loadCategoryTree } from "@/modules/storefront/visibility";
 import { fromPrice, listedChildren, productHref } from "@/modules/storefront/map";
 import { formatPriceShort } from "@/lib/money";
-import { store, stores } from "@/config/placeholders";
+import { store } from "@/config/placeholders";
+import { activeOutlets } from "@/modules/outlets/read";
 import { storeAddressLines, storeHoursLines } from "@/lib/stores";
 import { JsonLd } from "@/components/store/JsonLd";
 import { pageMetadata, storesJsonLd } from "@/modules/storefront/seo";
@@ -33,12 +34,14 @@ const depthCopy: Record<string, { line: string; photo: string }> = {
 
 export default async function HomePage() {
   // Homepage only features pieces with real photographs: the newest on sale, newest first.
-  const [rail, coralTypes, fish, featured, tree] = await Promise.all([
+  const [rail, coralTypes, fish, featured, tree, outlets] = await Promise.all([
     newCorals({ availableOnly: true, withPhoto: true, take: 12 }),
     listCoralTypes(),
     listProducts("fish"),
     featuredProduct(),
     loadCategoryTree(),
+    // The page is force-dynamic already, so no connection() wait is needed here.
+    activeOutlets(),
   ]);
   const heroPiece = rail[0] ?? null;
 
@@ -80,7 +83,7 @@ export default async function HomePage() {
 
   return (
     <>
-      <JsonLd data={storesJsonLd()} />
+      <JsonLd data={storesJsonLd(outlets)} />
       <LightsOnHero piece={heroPiece} shopHref={coralTypes[0] ? `/corals/${coralTypes[0].slug}` : "/new-arrivals"} />
 
       {rail.length > 0 && <CurrentRail items={rail} />}
@@ -149,7 +152,7 @@ export default async function HomePage() {
             </Link>
           </div>
           <dl id="visit" className="grid scroll-mt-20 content-start gap-6 border-t border-line pt-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
-            {stores.map((s) => (
+            {outlets.map((s) => (
               <div key={s.id}>
                 <dt className="eyebrow">{s.name}</dt>
                 <dd className="mt-1 text-[17px]">

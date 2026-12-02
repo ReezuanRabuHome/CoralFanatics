@@ -175,6 +175,30 @@ model PendingUpload {
   @@index([userId, status])
 }
 
+// ───────────── Outlets ─────────────
+
+/// One of the shop's outlets (outlets design, 2 Dec 2026). Closing one sets `active` false: it stays in history, takes
+/// no new stock or collections and is hidden from shoppers. The founding two are created by the outlets migration.
+model Outlet {
+  id           String   @id @default(cuid(2))
+  /// "Changi Road (Hexacube)".
+  name         String
+  /// What shoppers read on cards and filters: "Changi Road".
+  shortName    String
+  slug         String   @unique
+  /// The street lines, without "Singapore" and the postal code.
+  addressLines String[]
+  postalCode   String
+  /// Opening hours by day, Singapore time: { "Monday": { "opens": "12:00", "closes": "20:00" }, ... }; a missing day is closed.
+  hours        Json
+  sortOrder    Int      @default(0)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([active, sortOrder])
+}
+
 // ───────────── Catalogue ─────────────
 
 enum InventoryModel {
