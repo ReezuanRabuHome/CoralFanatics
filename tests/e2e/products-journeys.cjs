@@ -482,7 +482,9 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
 
   // ── Inventory screens ──
   const stockRegion = (page) => page.getByRole("region", { name: "Stock", exact: true });
-  const adjustButton = (page, product, sizeName) => page.getByRole("button", { name: `Adjust ${product}, ${sizeName}`, exact: true });
+  // One stock row per size and outlet: the journey's product has its stock at Changi Road (the first outlet).
+  const adjustButton = (page, product, sizeName, outlet = "Changi Road (Hexacube)") =>
+    page.getByRole("button", { name: `Adjust ${product}, ${sizeName} at ${outlet}`, exact: true });
   const CLOWN = "Journey Pair of Clownfish";
   /** Opens the adjust dialog for a size, picks the reason by its plain name, and returns the dialog. */
   async function openAdjust(page, sizeName, reason) {
@@ -569,7 +571,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
         .fill(String(qty[i]));
     await invOwner.getByLabel("Reference").fill("INV-JOURNEY-1");
     await invOwner.getByRole("button", { name: "Receive", exact: true }).click();
-    await invOwner.getByText("Received 3 sizes.").waitFor();
+    await invOwner.getByText("Received 3 sizes at Changi Road (Hexacube).").waitFor();
     await go(invOwner, BASE + "/admin/inventory/history?ref=INV-JOURNEY-1");
     const n = await invOwner.locator("tr[data-movement-id]").count();
     expect(n === 3, `expected 3 history rows for the delivery, saw ${n}`);
@@ -578,6 +580,34 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
       text.every((t) => /Received delivery/.test(t) && /INV-JOURNEY-1/.test(t)),
       `rows: ${text.join(" | ")}`,
     );
+  });
+
+  await check("Move stock: two from Changi Road to Yishun makes the Yishun row; a delivery arrives at Yishun", async () => {
+    await go(invOwner, needUrl());
+    await invOwner
+      .getByRole("button", { name: `Move ${CLOWN}, Small from Changi Road (Hexacube)`, exact: true })
+      .first()
+      .click();
+    const dialog = invOwner.getByRole("dialog", { name: "Move stock" });
+    await dialog.getByLabel("To outlet").selectOption({ label: "Yishun" });
+    await dialog.getByLabel("Quantity").fill("2");
+    await dialog.getByRole("button", { name: "Move stock" }).click();
+    await dialog.getByText(/^Moved 2 to Yishun\./).waitFor();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await adjustButton(invOwner, CLOWN, "Small", "Yishun").first().waitFor();
+    await go(invOwner, BASE + "/admin/inventory/receive");
+    await invOwner.getByLabel("Arrived at").selectOption({ label: "Yishun" });
+    await invOwner.getByLabel("Search sizes").fill("Journey Pair");
+    await invOwner.getByRole("button", { name: `Add ${CLOWN}, Large`, exact: true }).click();
+    await invOwner
+      .getByRole("list", { name: "Sizes in this delivery" })
+      .getByLabel(/^Quantity/)
+      .fill("3");
+    await invOwner.getByRole("button", { name: "Receive", exact: true }).click();
+    await invOwner.getByText("Received 1 size at Yishun.").waitFor();
+    await go(invOwner, BASE + "/admin/inventory/history?outlet=outlet_yishun&type=TRANSFER,RECEIVED");
+    const outlets = await invOwner.locator("tr[data-movement-id] [data-outlet-cell]").allInnerTexts();
+    expect(outlets.length >= 2 && outlets.every((t) => t.trim() === "Yishun"), `history outlets: ${outlets.join(", ")}`);
   });
 
   await check("A sale bigger than what's available is refused in words", async () => {
@@ -610,7 +640,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     const rows = invOwner.locator("tr[data-movement-id]");
     const n = await rows.count();
     expect(n >= 1, "no in-store sales shown");
-    const kinds = await rows.locator("td:nth-child(4)").allInnerTexts();
+    const kinds = await rows.locator("td:nth-child(5)").allInnerTexts();
     expect(
       kinds.every((k) => k.trim().startsWith("In-store sale")),
       `types shown: ${kinds.join(", ")}`,
@@ -628,7 +658,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     expect(JSON.stringify(names) === JSON.stringify(shown), `sheet ${names} vs screen ${shown}`);
     expect(
       sheet
-        .getColumn(8)
+        .getColumn(9)
         .values.slice(2)
         .every((v) => typeof v === "number" && v > 0),
       "the sheet has no price paid for a sale",

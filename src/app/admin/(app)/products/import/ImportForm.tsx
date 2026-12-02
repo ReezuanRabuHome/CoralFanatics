@@ -30,7 +30,7 @@ function Details({ row: r }: { row: ImportRow }) {
   if (r.outcome === "error") return <span className="text-fg">{r.message}</span>;
   return (
     <span className="text-fg-2">
-      <span className="text-fg">{r.sku}</span> · {formatPrice(r.priceCents ?? 0)} · {r.stock} in stock
+      <span className="text-fg">{r.sku}</span> · {formatPrice(r.priceCents ?? 0)} · {r.stock} in stock{r.outlet ? ` at ${r.outlet}` : ""}
     </span>
   );
 }

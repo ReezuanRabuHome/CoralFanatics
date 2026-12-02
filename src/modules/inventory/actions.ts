@@ -36,3 +36,10 @@ export async function setThresholdAction(input: unknown) {
   refresh();
   return r;
 }
+
+export async function transferStockAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await stock.transferStock(actor, input);
+  refresh();
+  return r;
+}

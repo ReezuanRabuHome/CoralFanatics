@@ -360,6 +360,9 @@ export const specimens: Specimen[] = rows.map(([slug, n, price, status, sizeCm, 
   };
 });
 
+/** TEST stock held at Yishun, by size id (taken out of the size's `stock`; the rest is at Changi Road). */
+export const yishunStock: Record<string, number> = { "rs-7": 4, ts: 8, "oc-s": 2, atk: 3, ebh: 4 };
+
 /** Real photographs supplied by Coral Fanatics, keyed by specimen ID. */
 const photos: Record<string, string> = {
   "CF-SPS-0146": "/photos/acropora-lime.jpg",

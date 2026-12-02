@@ -5,7 +5,7 @@ import { seed } from "../../prisma/seed";
 import { adjustStock, applyOrRefuse, countStock, listMovements, listStock, lowStockSummary, receiveStock, setThreshold } from "@/modules/inventory/service";
 import { MOVEMENT_EXPORT_LIMIT, MOVEMENT_PAGE_LIMIT, movementTruncationNote } from "@/modules/inventory/query";
 import { movementsExport, stockExport } from "@/modules/inventory/export";
-import { actorOf, createUser, db, resetData } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD } from "./helpers";
 
 type U = Awaited<ReturnType<typeof createUser>>;
 let owner: U, staff: U, disabled: U;
@@ -36,7 +36,7 @@ async function mk(
   });
   const v = await db.productVariant.create({ data: { productId: p.id, name: "Standard", sku: `S-${++sku}`, priceCents: o.price ?? 2500 } });
   const item = await db.inventoryItem.create({
-    data: { variantId: v.id, onHand: o.onHand ?? 5, reserved: o.reserved ?? 0, lowStockThreshold: o.threshold ?? 0 },
+    data: { outletId: CHANGI_ROAD, variantId: v.id, onHand: o.onHand ?? 5, reserved: o.reserved ?? 0, lowStockThreshold: o.threshold ?? 0 },
   });
   return { product: p, variant: v, item };
 }
@@ -282,7 +282,8 @@ describe("archived sizes and products", () => {
     ]);
     expect(live.item.id).toBeTruthy();
     const x = ok(await stockExport(actorOf(staff), {}));
-    const cols = (await sheet(x.file)).map((r) => [r[0], r[11] ?? null]);
+    // Column 13 since the Outlet column (outlets design).
+    const cols = (await sheet(x.file)).map((r) => [r[0], r[12] ?? null]);
     expect(cols.sort()).toEqual([
       ["Held old", "Archived"],
       ["Live filter", null],

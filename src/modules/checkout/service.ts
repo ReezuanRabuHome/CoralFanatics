@@ -14,6 +14,7 @@ import { MAX_BAG_LINES, MAX_LINE_QTY } from "@/modules/storefront/bag-lines";
 import { categoryTree } from "@/modules/storefront/map";
 import { isVisibleSpecimen, visibleProductWhere } from "@/modules/storefront/visibility";
 import { PHONE_MESSAGE, POSTAL_MESSAGE, type CheckoutCode } from "./contact";
+import { allocate } from "@/modules/inventory/stock";
 import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
 
 /**
@@ -33,7 +34,10 @@ import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersio
  *      Only placeOrder takes these, always at this point and before any stock or coral, so they can't form a
  *      cycle with anyone. The order must exist before step 4: a reserved coral points at it (foreign key and the
  *      Specimen_reservation check).
- *   3. the stock rows (InventoryItem), one conditional UPDATE each, in ascending id.
+ *   3. the stock rows (InventoryItem): every row of the order's sizes at an open outlet, locked FOR UPDATE in one
+ *      statement in ascending id; then each line takes its units from those rows (allocate: the collection outlet
+ *      first, then the outlet with the most), one conditional UPDATE and one StockReservation per row used. A line may
+ *      span outlets.
  *   4. the corals (Specimen), one conditional UPDATE each, in ascending id.
  *   5. the remaining inserts (order lines, stock reservations, history, movements, audit).
  * Staff stock writers take product share -> stock row; staff catalogue edits take the product FOR UPDATE; so every
@@ -198,9 +202,7 @@ export type PricedItem = {
   maxPerOrder: number | null;
   collectionOnly: boolean;
   imageKey: string | null;
-} & (
-  { kind: "specimen"; specimenId: string; code: string } | { kind: "variant"; variantId: string; variantName: string; sku: string; inventoryItemId: string }
-);
+} & ({ kind: "specimen"; specimenId: string; code: string } | { kind: "variant"; variantId: string; variantName: string; sku: string });
 
 /** Merges repeated lines: one coral once, one size with its quantities added. Request order is kept. */
 function mergeLines(lines: Line[]): { codes: string[]; qty: Map<string, number>; keys: string[] } {
@@ -265,7 +267,6 @@ export async function priceOrder(
         priceCents: true,
         status: true,
         productId: true,
-        inventoryItem: { select: { id: true } },
         product: { select: { ...productSelect, _count: { select: { variants: { where: { status: "ACTIVE" } } } } } },
       },
     }),
@@ -307,14 +308,13 @@ export async function priceOrder(
     const v = sizes.find((x) => x.id === variantId);
     const key = `v:${variantId}`;
     const label = v ? (v.product._count.variants > 1 ? `${v.product.name} (${v.name})` : v.product.name) : "An item in your bag";
-    if (v && v.status === "ACTIVE" && v.inventoryItem && visibleProducts.has(v.productId) && tree.section(v.product.categoryId)) {
+    if (v && v.status === "ACTIVE" && visibleProducts.has(v.productId) && tree.section(v.product.categoryId)) {
       found.set(key, {
         key,
         kind: "variant",
         variantId,
         variantName: v.name,
         sku: v.sku,
-        inventoryItemId: v.inventoryItem.id,
         productId: v.productId,
         productName: v.product.name,
         label,
@@ -370,6 +370,53 @@ async function checkOpenHolds(tx: Tx, ipKey: string | null, email: string, now: 
   const open = { status: "PENDING_PAYMENT" as const, reservationExpiresAt: { gt: now } };
   if ((await tx.order.count({ where: { ...open, contactEmail: email } })) >= MAX_OPEN_HOLDS) refuse(TOO_MANY_HOLDS);
   if (ipKey && (await tx.order.count({ where: { ...open, placedIpKey: ipKey } })) >= MAX_OPEN_HOLDS) refuse(TOO_MANY_HOLDS);
+}
+
+/** A stock row of an order's size, as locked: what is left there and where it is. */
+type LockedRow = { id: string; variantId: string; outletId: string; onHand: number; reserved: number };
+
+/**
+ * Plans counted stock for the sizes, without changing anything (step 3 above): locks every row of these sizes at an
+ * open outlet FOR UPDATE, in ascending id, in one statement, then works out each size's rows with allocate (the
+ * preferred outlet first, then the most stocked). `plan` has the sizes that can be covered, `available` what each
+ * size has across the open outlets. Shared by placeOrder and the late-payment sale in the webhook.
+ */
+export async function planStock(
+  tx: Tx,
+  sizes: { variantId: string; qty: number }[],
+  preferOutletId: string | null,
+): Promise<{ plan: Map<string, { id: string; qty: number }[]>; available: Map<string, number> }> {
+  const variantIds = [...new Set(sizes.map((s) => s.variantId))];
+  const locked = variantIds.length
+    ? await tx.$queryRaw<LockedRow[]>`
+        SELECT i.id, i."variantId", i."outletId", i."onHand", i."reserved" FROM "InventoryItem" i
+        JOIN "Outlet" o ON o.id = i."outletId"
+        WHERE i."variantId" = ANY(${variantIds}::text[]) AND o.active
+        ORDER BY i.id FOR UPDATE OF i`
+    : [];
+  const available = new Map<string, number>();
+  const plan = new Map<string, { id: string; qty: number }[]>();
+  for (const s of sizes) {
+    const rows = locked.filter((r) => r.variantId === s.variantId).map((r) => ({ id: r.id, outletId: r.outletId, available: r.onHand - r.reserved }));
+    available.set(
+      s.variantId,
+      rows.reduce((n, r) => n + Math.max(0, r.available), 0),
+    );
+    const take = allocate(rows, s.qty, preferOutletId);
+    if (take) plan.set(s.variantId, take);
+  }
+  return { plan, available };
+}
+
+/** Reserves the planned rows, ascending id, one conditional UPDATE each (the rows are locked already). */
+async function applyHolds(tx: Tx, taken: { id: string; qty: number }[]): Promise<void> {
+  for (const t of [...taken].sort((a, b) => ascending(a.id, b.id))) {
+    const held = await tx.$queryRaw<{ id: string }[]>`
+      UPDATE "InventoryItem" SET "reserved" = "reserved" + ${t.qty}, "updatedAt" = (now() AT TIME ZONE 'UTC')
+      WHERE id = ${t.id} AND "onHand" - "reserved" >= ${t.qty}
+      RETURNING id`;
+    if (held.length !== 1) throw new Error("A locked stock row changed during checkout");
+  }
 }
 
 /** The one transaction: locks, checks, reserves every line or nothing, and writes the order. */
@@ -448,19 +495,16 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
     },
   });
 
-  // 3. Stock, ascending id. The conditional UPDATE is the only test: no row back means not enough is left.
+  // 3. Stock: every row of these sizes at an open outlet, locked in ascending id in one statement; then each line takes
+  //    its units (allocate: the collection outlet first, then the most stocked), one conditional UPDATE per row used.
   const gone = new Map<string, GoneLine>(priced.unavailable.map((g) => [g.key, g]));
-  const sizes = priced.items.flatMap((i) => (i.kind === "variant" ? [i] : [])).sort((a, b) => ascending(a.inventoryItemId, b.inventoryItemId));
-  for (const s of sizes) {
-    const held = await tx.$queryRaw<{ id: string }[]>`
-      UPDATE "InventoryItem" SET "reserved" = "reserved" + ${s.qty}, "updatedAt" = (now() AT TIME ZONE 'UTC')
-      WHERE id = ${s.inventoryItemId} AND "onHand" - "reserved" >= ${s.qty}
-      RETURNING id`;
-    if (held.length) continue;
-    const [left] = await tx.$queryRaw<{ available: number }[]>`
-      SELECT GREATEST("onHand" - "reserved", 0)::int AS available FROM "InventoryItem" WHERE id = ${s.inventoryItemId}`;
-    gone.set(s.key, shortOf(s.variantId, s.label, left?.available ?? 0));
-  }
+  const sizes = priced.items.flatMap((i) => (i.kind === "variant" ? [i] : []));
+  // Until the shopper picks where to collect (outlets design, decision 5), no outlet is preferred: the most stocked first.
+  const preferOutletId: string | null = null;
+  const stock = await planStock(tx, sizes, preferOutletId);
+  for (const s of sizes) if (!stock.plan.has(s.variantId)) gone.set(s.key, shortOf(s.variantId, s.label, stock.available.get(s.variantId) ?? 0));
+  const taken = [...stock.plan.values()].flat();
+  if (!gone.size) await applyHolds(tx, taken);
 
   // 4. Corals, ascending id: AVAILABLE to RESERVED for this order, in one conditional UPDATE each.
   const corals = priced.items.flatMap((i) => (i.kind === "specimen" ? [i] : [])).sort((a, b) => ascending(a.specimenId, b.specimenId));
@@ -492,9 +536,9 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       ...(i.kind === "specimen" ? { specimenId: i.specimenId, specimenCode: i.code } : { variantId: i.variantId, variantName: i.variantName, sku: i.sku }),
     })),
   });
-  if (sizes.length)
+  if (taken.length)
     await tx.stockReservation.createMany({
-      data: sizes.map((s) => ({ orderId: order.id, inventoryItemId: s.inventoryItemId, quantity: s.qty, status: "ACTIVE" as const, expiresAt: holdEndsAt })),
+      data: taken.map((t) => ({ orderId: order.id, inventoryItemId: t.id, quantity: t.qty, status: "ACTIVE" as const, expiresAt: holdEndsAt })),
     });
   if (corals.length)
     await tx.inventoryMovement.createMany({

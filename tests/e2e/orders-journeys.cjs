@@ -337,7 +337,8 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     );
     const coral = rows.find((r) => r.code);
     const counted = rows.find((r) => !r.code);
-    const onHand = async () => (await db.query(`SELECT "onHand" FROM "InventoryItem" WHERE "variantId" = $1`, [counted.variant])).rows[0].onHand;
+    const onHand = async () =>
+      (await db.query(`SELECT SUM("onHand")::int AS "onHand" FROM "InventoryItem" WHERE "variantId" = $1`, [counted.variant])).rows[0].onHand;
     const before = await onHand();
 
     await go(owner, `${BASE}/admin/orders/${n}`);

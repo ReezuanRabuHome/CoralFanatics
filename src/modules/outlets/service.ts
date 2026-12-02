@@ -98,7 +98,15 @@ export async function outletHoldings(db: Tx | typeof prisma, outletId: string): 
     select: { code: true },
     orderBy: { code: "asc" },
   });
-  return { corals: corals.map((c) => c.code), stock: [] };
+  const rows = await db.inventoryItem.findMany({
+    where: { outletId, OR: [{ onHand: { gt: 0 } }, { reserved: { gt: 0 } }] },
+    select: { onHand: true, reserved: true, variant: { select: { name: true, product: { select: { name: true } } } } },
+    orderBy: [{ variant: { product: { name: "asc" } } }, { variant: { sortOrder: "asc" } }],
+  });
+  return {
+    corals: corals.map((c) => c.code),
+    stock: rows.map((r) => ({ label: `${r.variant.product.name} (${r.variant.name})`, onHand: r.onHand, reserved: r.reserved })),
+  };
 }
 
 const list = (items: string[], max = 5) => (items.length > max ? `${items.slice(0, max).join(", ")} and ${items.length - max} more` : items.join(", "));

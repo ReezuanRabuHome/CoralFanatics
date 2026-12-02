@@ -67,7 +67,7 @@ async function fixtures() {
     archived = false,
   ) => {
     const v = await db.productVariant.create({ data: { productId, name, sku, priceCents, costCents, status: archived ? "ARCHIVED" : "ACTIVE" } });
-    if (onHand !== null) await db.inventoryItem.create({ data: { variantId: v.id, onHand } });
+    if (onHand !== null) await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand } });
     return v;
   };
   const vClown = await variant(clown.id, "Each", "SKU-CLOWN", 3_500, 1_500, 6);
@@ -478,12 +478,14 @@ describe("livestock, valuation and payments", () => {
 
   test("inventory valuation: active sizes with a cost price, at cost, and a count of those without", async () => {
     const r = ok(await inventoryValuation(actorOf(owner)));
-    expect(r.rows.map((x) => [x.product, x.size, x.sku, x.onHand, x.costCents, x.valueCents])).toEqual([
-      ["Return Pump", "DC 6000", "SKU-PUMP", 3, 18_000, 54_000],
-      ["Reef Salt", "20 kg", "SKU-SALT20", 10, 3_000, 30_000],
-      ["Ocellaris Clownfish", "Each", "SKU-CLOWN", 6, 1_500, 9_000],
-      ["Return Pump", "Doser", "SKU-DOSER", 0, 5_000, 0],
+    // One row per size and outlet (all at Changi Road here); a size no outlet has held is listed with none, outlet "—".
+    expect(r.rows.map((x) => [x.product, x.size, x.sku, x.outlet, x.onHand, x.costCents, x.valueCents])).toEqual([
+      ["Return Pump", "DC 6000", "SKU-PUMP", "Changi Road (Hexacube)", 3, 18_000, 54_000],
+      ["Reef Salt", "20 kg", "SKU-SALT20", "Changi Road (Hexacube)", 10, 3_000, 30_000],
+      ["Ocellaris Clownfish", "Each", "SKU-CLOWN", "Changi Road (Hexacube)", 6, 1_500, 9_000],
+      ["Return Pump", "Doser", "SKU-DOSER", "—", 0, 5_000, 0],
     ]);
+    expect(r.byOutlet).toEqual([{ outlet: "Changi Road (Hexacube)", units: 19, valueCents: 93_000 }]);
     expect(r.totalCents).toBe(93_000);
     expect(r.units).toBe(19);
     expect(r.noCost).toBe(2); // the shrimp and the 10 kg salt; the archived 5 kg isn't counted at all
@@ -647,12 +649,13 @@ describe("permissions and exports", () => {
     const valuationFile = await file(q({ report: "valuation" }));
     expect(valuationFile.filename).toBe("coral-fanatics-inventory-valuation-2026-12-01.xlsx");
     expect(await sheetRows(valuationFile.file, "Inventory valuation")).toEqual([
-      ["Product", "Size", "SKU", "On hand", "Cost", "Value"],
-      ["Return Pump", "DC 6000", "SKU-PUMP", 3, 180, 540],
-      ["Reef Salt", "20 kg", "SKU-SALT20", 10, 30, 300],
-      ["Ocellaris Clownfish", "Each", "SKU-CLOWN", 6, 15, 90],
-      ["Return Pump", "Doser", "SKU-DOSER", 0, 50, 0],
-      ["Total", undefined, undefined, 19, undefined, 930],
+      ["Product", "Size", "SKU", "Outlet", "On hand", "Cost", "Value"],
+      ["Return Pump", "DC 6000", "SKU-PUMP", "Changi Road (Hexacube)", 3, 180, 540],
+      ["Reef Salt", "20 kg", "SKU-SALT20", "Changi Road (Hexacube)", 10, 30, 300],
+      ["Ocellaris Clownfish", "Each", "SKU-CLOWN", "Changi Road (Hexacube)", 6, 15, 90],
+      ["Return Pump", "Doser", "SKU-DOSER", "—", 0, 50, 0],
+      ["Total at Changi Road (Hexacube)", undefined, undefined, "Changi Road (Hexacube)", 19, undefined, 930],
+      ["Total", undefined, undefined, undefined, 19, undefined, 930],
     ]);
     const about = await sheetRows(valuationFile.file, "About this export");
     expect(about).toContainEqual(["Not counted", "2 sizes have no cost price and aren't counted."]);

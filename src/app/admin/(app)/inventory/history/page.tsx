@@ -37,6 +37,11 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
       label: "Product",
       filter: { kind: "ticks", param: "product", searchable: true, options: r.facets.products.map((p) => ({ value: p.id, label: p.name })) },
     },
+    {
+      key: "outlet",
+      label: "Outlet",
+      filter: { kind: "ticks", param: "outlet", options: r.facets.outlets.map((o) => ({ value: o.id, label: o.active ? o.name : `${o.name} (closed)` })) },
+    },
     { key: "change", label: "Change" },
     {
       key: "type",
@@ -55,8 +60,12 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
   const col = (k: string) => columns.find((c) => c.key === k)!;
   const params = movementQueryToParams(query);
   const state: TableState = { values: Object.fromEntries(params) };
-  const names = { products: new Map(r.facets.products.map((p) => [p.id, p.name])), users: new Map(r.facets.users.map((u) => [u.id, u.name])) };
-  const labels: Record<string, string> = { product: "Product", type: "Type", user: "By", on: "Date", ref: "Reference" };
+  const names = {
+    products: new Map(r.facets.products.map((p) => [p.id, p.name])),
+    users: new Map(r.facets.users.map((u) => [u.id, u.name])),
+    outlets: new Map(r.facets.outlets.map((o) => [o.id, o.name])),
+  };
+  const labels: Record<string, string> = { product: "Product", outlet: "Outlet", type: "Type", user: "By", on: "Date", ref: "Reference" };
   const chips = describeMovementFilters(query, names).map((c) => ({ ...c, label: labels[c.param] ?? c.param }));
 
   return (
@@ -87,6 +96,7 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
         <ColumnMenu column={col("when")} state={state} trigger="button" count={query.on ? 1 : undefined} />
         <ColumnMenu column={col("type")} state={state} trigger="button" count={query.types?.length} />
         <ColumnMenu column={col("product")} state={state} trigger="button" count={query.productIds?.length} />
+        <ColumnMenu column={col("outlet")} state={state} trigger="button" count={query.outletIds?.length} />
         <ColumnMenu column={col("by")} state={state} trigger="button" count={query.userIds?.length} />
         <ColumnMenu column={col("reference")} state={state} trigger="button" count={query.reference ? 1 : undefined} />
       </div>
@@ -109,7 +119,9 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
                       <p className="font-semibold">
                         {m.productName}, {m.variantName}
                       </p>
-                      <p className="text-[13px] text-fg-2">{when(m.at)}</p>
+                      <p className="text-[13px] text-fg-2">
+                        {when(m.at)} · {m.outletName}
+                      </p>
                     </div>
                     <p className="tabular font-heading text-[22px]">{signed(m.delta)}</p>
                   </div>
@@ -130,10 +142,10 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
               ))}
             </ul>
             <Card className="mt-2 hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[720px] text-left">
+              <table className="w-full min-w-[840px] text-left">
                 <thead className="text-xs text-fg-2">
                   <tr className="border-b border-line">
-                    {["When", "Product", "Change", "Type", "On hand after", "Price paid", "Reference"].map((h) => (
+                    {["When", "Product", "Outlet", "Change", "Type", "On hand after", "Price paid", "Reference"].map((h) => (
                       <th key={h} scope="col" className="px-4 py-2 font-medium whitespace-nowrap">
                         {h}
                       </th>
@@ -149,6 +161,9 @@ export default async function StockHistoryPage({ searchParams }: { searchParams:
                           {m.productName}
                         </Link>
                         <p className="text-[12px] text-fg-2">{m.variantName}</p>
+                      </td>
+                      <td className="px-4 py-2" data-outlet-cell="">
+                        {m.outletName}
                       </td>
                       <td className="tabular px-4 py-2">{signed(m.delta)}</td>
                       <td className="px-4 py-2">

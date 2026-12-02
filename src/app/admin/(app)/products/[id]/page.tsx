@@ -7,6 +7,7 @@ import { listBrands } from "@/modules/catalog/brands";
 import { listCategoryTree, type CategoryNode } from "@/modules/catalog/categories";
 import { getProduct } from "@/modules/catalog/products";
 import { productCategoryChoices } from "../category-choices";
+import { activeOutlets } from "@/modules/outlets/read";
 import { ProductForm } from "../ProductForm";
 import type { EditorProduct } from "../types";
 import { ProductStock } from "./ProductStock";
@@ -57,6 +58,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           archive: await isActorAllowed(actor, "catalog.archive"),
           price: await isActorAllowed(actor, "catalog.price"),
         }}
+        outlets={(await activeOutlets()).map((o) => ({ id: o.id, name: o.name }))}
       />
       {(await isActorAllowed(actor, "inventory.adjust")) && <ProductStock actor={actor} productId={p.id} />}
     </div>

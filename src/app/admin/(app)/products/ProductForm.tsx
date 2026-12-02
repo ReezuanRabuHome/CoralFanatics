@@ -46,7 +46,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 }
 
 /** Reads the sizes the way the server wants them, or says which one is wrong. */
-function sizesInput(rows: Row[]): { variants: Record<string, unknown>[] } | { error: string } {
+function sizesInput(rows: Row[], openingOutletId: string): { variants: Record<string, unknown>[] } | { error: string } {
   const variants: Record<string, unknown>[] = [];
   for (const [i, r] of rows.entries()) {
     const n = `Size ${i + 1}: `;
@@ -64,7 +64,7 @@ function sizesInput(rows: Row[]): { variants: Record<string, unknown>[] } | { er
       priceCents: price,
       compareAtPriceCents: compare,
       lowStockThreshold: Number(r.threshold.trim() || 0),
-      ...(r.id ? {} : { openingStock: Number(r.opening.trim() || 0) }),
+      ...(r.id ? {} : { openingStock: Number(r.opening.trim() || 0), ...(openingOutletId ? { openingOutletId } : {}) }),
       archived: r.archived,
     });
   }
@@ -84,6 +84,7 @@ export function ProductForm({
   categoryHasCode = false,
   brands: initialBrands,
   can,
+  outlets = [],
 }: {
   product?: EditorProduct;
   variants?: EditorVariant[];
@@ -94,6 +95,8 @@ export function ProductForm({
   categoryHasCode?: boolean;
   brands: BrandChoice[];
   can: EditorCan;
+  /** The open outlets: a new size's opening stock goes to the one chosen (the first by default). */
+  outlets?: { id: string; name: string }[];
 }) {
   const router = useRouter();
   // Set once React has taken over the page, so the journeys never click a button that does nothing yet.
@@ -109,6 +112,7 @@ export function ProductForm({
   const [brandOpen, setBrandOpen] = useState(false);
   const [livestock, setLivestock] = useState(product?.isLivestock ?? false);
   const [rows, setRows] = useState<Row[]>(() => (variants.length ? rowsFrom(variants) : [blankRow()]));
+  const [openingOutletId, setOpeningOutletId] = useState(outlets[0]?.id ?? "");
   const [care, setCare] = useState<Care>(product?.careProfile ?? {});
   const [description, setDescription] = useState(product?.description ?? "");
   const [highlights, setHighlights] = useState((product?.highlights ?? []).join("\n"));
@@ -147,7 +151,7 @@ export function ProductForm({
     setSaved(undefined);
     if (!name.trim()) return setError("Enter the product name.");
     if (!categoryId) return setError("Choose a category.");
-    const sizes = sizesInput(rows);
+    const sizes = sizesInput(rows, openingOutletId);
     if ("error" in sizes) return setError(sizes.error);
     const max = maxPerOrder.trim();
     if (max && !/^\d{1,3}$/.test(max)) return setError("The per-order limit is a whole number, or leave it blank.");
@@ -270,6 +274,19 @@ export function ProductForm({
 
         <Section title="Sizes and options" hint="Most products have one size. Add more for different pack sizes or fish sizes.">
           <VariantRows rows={rows} onChange={editRows} productName={name} priceLocked={priceLocked} canAdd={!priceLocked} />
+          {outlets.length > 1 && rows.some((r) => !r.id) && (
+            <div className="mt-4 max-w-sm">
+              <Label htmlFor="opening-outlet">Opening stock goes to</Label>
+              <select id="opening-outlet" className={selectClass} value={openingOutletId} onChange={(e) => setOpeningOutletId(e.target.value)}>
+                {outlets.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[13px] text-fg-2">For new sizes. Stock at other outlets is received or moved on the Inventory page.</p>
+            </div>
+          )}
         </Section>
 
         {livestock && (

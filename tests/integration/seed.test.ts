@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { seed } from "../../prisma/seed";
 import { sampleOrders, specimens } from "../../prisma/seed-data";
-import { db, resetData } from "./helpers";
+import { db, resetData, CHANGI_ROAD, YISHUN } from "./helpers";
 
 const counts = async () => ({
   products: await db.product.count(),
@@ -91,10 +91,14 @@ describe("seed", () => {
     expect(await db.payment.count({ where: { order: { paymentStatus: { notIn: ["PAID"] } } } })).toBe(0);
   });
 
-  test("quantity products have stock rows", async () => {
-    const variants = await db.productVariant.findMany({ include: { inventoryItem: true } });
+  test("quantity products have stock rows, and the TEST stock sits at both outlets", async () => {
+    const variants = await db.productVariant.findMany({ include: { inventoryItems: true } });
     expect(variants.length).toBeGreaterThan(0);
-    expect(variants.every((v) => v.inventoryItem !== null)).toBe(true);
+    expect(variants.every((v) => v.inventoryItems.length > 0)).toBe(true);
+    const at = await db.inventoryItem.groupBy({ by: ["outletId"], _sum: { onHand: true } });
+    expect(at.map((a) => a.outletId).sort()).toEqual([CHANGI_ROAD, YISHUN]);
+    const pieces = await db.specimen.groupBy({ by: ["outletId"], _count: true });
+    expect(pieces.map((a) => a.outletId).sort()).toEqual([CHANGI_ROAD, YISHUN]);
   });
 
   test("moves sequences past seeded numbers", async () => {

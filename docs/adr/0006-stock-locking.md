@@ -11,10 +11,12 @@ Three kinds of write touch the same rows:
 Without one fixed order, two of these can deadlock, or one can act on a state that changed underneath it. Examples: stock received onto a product that was just switched to unique pieces, or an SKU changed after its first sale.
 
 ## Decision
-1. **Counted stock.** Every writer takes the locks in this order, inside one transaction:
+0. **Outlets (2 Dec 2026, outlets design).** An outlet row comes before everything else. A writer that puts a coral or stock *at* an outlet (new coral, Move to outlet, receive, Move stock, a new size's opening stock) takes that outlet `FOR SHARE` and checks it is open (`lockOpenOutlet`); closing an outlet takes it `FOR UPDATE` and only then counts what it holds, taking no other lock, so it can never be part of a cycle. A catalogue edit that makes a new size's row takes the outlet after the product: safe, because a close never waits on a product.
+1. **Counted stock.** Stock is kept per outlet: one `InventoryItem` per (size, outlet), unique on the pair. Every writer takes the locks in this order, inside one transaction:
    1. a **share lock on the product row**, taken through the stock row so the lookup and the lock are one step: `SELECT p.id FROM "InventoryItem" i JOIN "ProductVariant" v … JOIN "Product" p … WHERE i.id = $1 FOR SHARE OF p`;
-   2. the **stock rows** (`InventoryItem`), always in ascending id order when there are several. The change itself is one conditional `UPDATE … WHERE "onHand" + Δ >= reserved` (or, for a reservation, `"onHand" - reserved >= q`) `… RETURNING`;
-   3. the movement and audit inserts.
+   2. rows that don't exist yet (a size's first delivery or move to an outlet) are made first, `INSERT … ON CONFLICT DO NOTHING`, in (size, outlet) order, before any row is locked for a change (`ensureRows`);
+   3. the **stock rows** (`InventoryItem`), always in ascending id order when there are several. A checkout locks every row of its sizes at an open outlet in one `SELECT … ORDER BY id FOR UPDATE`, then each line takes its units from those rows (the collection outlet first, then the one with the most; a line may span outlets, with one `StockReservation` per row). A stock move locks both rows in ascending id. The change itself is one conditional `UPDATE … WHERE "onHand" + Δ >= reserved` (or, for a reservation, `"onHand" - reserved >= q`) `… RETURNING`;
+   4. the movement and audit inserts.
 
    Product and size state (archived, unique) is read **after** the locks, never before.
 2. **Catalogue edits** that change what a stock row means take the product row `FOR UPDATE`. Before changing a size's SKU, the edit also locks that size's stock row `FOR UPDATE`, then checks it has no movements or order lines. Every stock writer updates that row, so a first sale can't slip in between.
@@ -31,6 +33,7 @@ Without one fixed order, two of these can deadlock, or one can act on a state th
 5. **Movement history is append-only** in the database (trigger `InventoryMovement_append_only`). Corrections are new movements, never edits.
 
 ## Consequences
+- Since outlets (2 Dec 2026): the payment webhook sells each size from its `ACTIVE` reservations (the rows they were held at), or, for a late payment, from the rows `planStock` picks under the same locks; a cancel returns each unit to the row its `CONSUMED` reservation names, so every outlet gets back what it gave.
 - Phase 5's `placeOrder` and paid-webhook processing take product share locks, then stock rows sorted by id, then unique pieces by id. The Phase 5 plan's Global Constraints carry this.
 - Deadlocks between staff and system writers can't form a cycle. PostgreSQL detects and aborts the rare remaining shapes, and the caller retries.
 - The code comment at the top of `src/modules/inventory/service.ts` points here.

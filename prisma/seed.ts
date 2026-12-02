@@ -18,7 +18,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import type { FulfilmentStatus, OrderStatus, PaymentStatus } from "../src/generated/prisma/enums";
 import { foundingOutletsSql } from "./founding-outlets";
-import { products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "./seed-data";
+import { yishunStock, products, sampleOrders, specimens, type CoralType, type Product as SampleProduct } from "./seed-data";
 import { limitConcurrency } from "../src/lib/queue";
 import { baseCategory } from "../src/modules/catalog/base-catalogue";
 import { processPhoto } from "../src/modules/media/process";
@@ -97,6 +97,9 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
 
   // ── The founding outlets (the outlets migration's own rows; put back after a database was emptied) ──
   await prisma.$executeRawUnsafe(foundingOutletsSql());
+
+  const changiId = (await prisma.outlet.findUniqueOrThrow({ where: { slug: "changi-road" }, select: { id: true } })).id;
+  const yishunId = (await prisma.outlet.findUniqueOrThrow({ where: { slug: "yishun" }, select: { id: true } })).id;
 
   // ── Real shop photos, all made up front (a few at a time) ──
   const photo = seedPhotos(opts.storage ?? mediaStorage());
@@ -192,11 +195,14 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
         update: { name: v.name, priceCents: v.priceCents, sortOrder: i },
         create: { productId: product.id, sku, name: v.name, priceCents: v.priceCents, sortOrder: i },
       });
-      await prisma.inventoryItem.upsert({
-        where: { variantId: variant.id },
-        update: { onHand: v.stock, reserved: 0, lowStockThreshold: p.lowStockThreshold },
-        create: { variantId: variant.id, onHand: v.stock, lowStockThreshold: p.lowStockThreshold },
-      });
+      // TEST stock per outlet: a few sizes keep part of their stock at Yishun, the rest at Changi Road.
+      const atYishun = Math.min(v.stock, yishunStock[v.id] ?? 0);
+      for (const [outletId, onHand] of [[changiId, v.stock - atYishun], ...(atYishun > 0 ? [[yishunId, atYishun] as const] : [])] as const)
+        await prisma.inventoryItem.upsert({
+          where: { variantId_outletId: { variantId: variant.id, outletId } },
+          update: { onHand, reserved: 0, lowStockThreshold: p.lowStockThreshold },
+          create: { variantId: variant.id, outletId, onHand, lowStockThreshold: p.lowStockThreshold },
+        });
     }
   }
 

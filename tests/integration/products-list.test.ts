@@ -8,7 +8,7 @@ import { PRODUCT_SORTS, type ProductQuery } from "@/modules/catalog/product-quer
 import { bulkProducts, listProducts } from "@/modules/catalog/products";
 import { GET } from "@/app/api/products/export/route";
 import { parseDayRange } from "@/modules/shared/table-query";
-import { actorOf, createUser, db, headersFor, resetData, signIn } from "./helpers";
+import { actorOf, createUser, db, headersFor, resetData, signIn, CHANGI_ROAD } from "./helpers";
 
 type U = Awaited<ReturnType<typeof createUser>>;
 let owner: U, staff: U, manager: U;
@@ -42,7 +42,9 @@ async function mk(name: string, o: { cat?: string; status?: ProductStatus; brand
         status: v.archived ? "ARCHIVED" : "ACTIVE",
       },
     });
-    await db.inventoryItem.create({ data: { variantId: variant.id, onHand: v.onHand ?? 5, reserved: v.reserved ?? 0, lowStockThreshold: v.threshold ?? 0 } });
+    await db.inventoryItem.create({
+      data: { outletId: CHANGI_ROAD, variantId: variant.id, onHand: v.onHand ?? 5, reserved: v.reserved ?? 0, lowStockThreshold: v.threshold ?? 0 },
+    });
   }
   for (let i = 0; i < (o.photos ?? 0); i++) {
     await db.productImage.create({

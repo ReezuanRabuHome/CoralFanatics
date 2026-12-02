@@ -5,13 +5,17 @@ import type { MovementType, Prisma, ProductStatus } from "@/generated/prisma/cli
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
+import { lockOpenOutlet } from "@/modules/outlets/service";
 import { MOVEMENT_PAGE_LIMIT, type MovementQuery, type StockQuery } from "./query";
 import { ADJUST_REASONS, availableOf, stockState, type AdjustReason, type StockState } from "./stock";
 
 /**
- * Lock order for anything that changes a size's stock (every writer, now and later):
+ * Lock order for anything that changes a size's stock (every writer, now and later; ADR 0006):
+ *   0. an outlet that stock goes to (receive, move), FOR SHARE, checked open (lockOpenOutlet);
  *   1. the product's row, FOR SHARE (so a type change, archive or SKU change can't slip in between a check and a write);
- *   2. then the InventoryItem rows, sorted by id (receiveStock sorts its lines; one item at a time elsewhere).
+ *   2. missing stock rows are made (one per size and outlet, ensureRows), in (size, outlet) order, before any row is
+ *      locked for a change;
+ *   3. then the InventoryItem rows, sorted by id (receiveStock and transferStock sort theirs; one item at a time elsewhere).
  * Read the size's status and the product's type only after taking the product lock, never before.
  * System writers (Phase 5 online sale, reservation expiry release, refunds) must take the same locks in the same
  * order, but skip the staff-only refusals below (archived sizes, unique products): a customer's order, release or
@@ -41,14 +45,17 @@ const countSchema = z.object({
   counted: wholeNumber.min(0, "The count can't be negative.").max(1_000_000),
   note,
 });
+/** A delivery at one outlet: each line names a size (its row at that outlet is made if needed), or an existing stock row. */
 const receiveSchema = z.object({
+  outletId: id.optional(),
   lines: z
-    .array(z.object({ inventoryItemId: id, quantity }))
+    .array(z.union([z.object({ inventoryItemId: id, quantity }), z.object({ variantId: id, quantity })]))
     .min(1, "Add at least one line.")
     .max(100, "A delivery can have up to 100 lines."),
   reference,
   note,
 });
+const transferSchema = z.object({ inventoryItemId: id, toOutletId: id, quantity, note });
 const thresholdSchema = z.object({
   inventoryItemId: id,
   lowStockThreshold: wholeNumber.min(0, "The low-stock number can't be negative.").max(100_000),
@@ -209,18 +216,135 @@ export function countStock(actor: Actor, input: unknown): Promise<Result<{ onHan
   });
 }
 
-/** A delivery: every line is added in one transaction, or none is. */
+/**
+ * The stock row of each (size, outlet), made with nothing on hand where it doesn't exist yet (a size's first delivery
+ * at an outlet, or a move there). Made in (size, outlet) order, before any row is locked for a change (ADR 0006,
+ * step 2), so two writers making rows can't wait on each other in a circle. A new row starts with the size's largest
+ * low-stock number elsewhere. Returns the row ids by "variantId:outletId".
+ */
+export async function ensureRows(tx: Tx, pairs: { variantId: string; outletId: string }[]): Promise<Map<string, string>> {
+  const key = (p: { variantId: string; outletId: string }) => `${p.variantId}:${p.outletId}`;
+  const unique = [...new Map(pairs.map((p) => [key(p), p])).values()].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  const out = new Map<string, string>();
+  for (const p of unique) {
+    const threshold = await tx.inventoryItem.aggregate({ where: { variantId: p.variantId }, _max: { lowStockThreshold: true } });
+    // INSERT … ON CONFLICT DO NOTHING: a row another writer is making at the same time is waited for, then used.
+    await tx.inventoryItem.createMany({
+      data: [{ variantId: p.variantId, outletId: p.outletId, lowStockThreshold: threshold._max.lowStockThreshold ?? 0 }],
+      skipDuplicates: true,
+    });
+    const row = await tx.inventoryItem.findUniqueOrThrow({
+      where: { variantId_outletId: { variantId: p.variantId, outletId: p.outletId } },
+      select: { id: true },
+    });
+    out.set(key(p), row.id);
+  }
+  return out;
+}
+
+/** The product share lock taken through a size (ADR 0006, step 1), before its rows are made or changed. */
+async function lockVariantProduct(tx: Tx, variantId: string): Promise<void> {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT p.id FROM "ProductVariant" v JOIN "Product" p ON p.id = v."productId" WHERE v.id = ${variantId} FOR SHARE OF p`;
+  if (!locked.length) refuse("That size no longer exists.");
+}
+
+/**
+ * A delivery at one outlet: every line is added in one transaction, or none is. A line may name a size (its row at
+ * the outlet is made if the outlet never held it) or a stock row (which must be at that outlet, when one is given).
+ */
 export function receiveStock(actor: Actor, input: unknown): Promise<Result<{ lines: number }>> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", NO_PERMISSION);
     const d = parse(receiveSchema, input);
-    // Same order every time, so two deliveries never wait on each other in a circle.
-    const lines = [...d.lines].sort((a, b) => (a.inventoryItemId < b.inventoryItemId ? -1 : a.inventoryItemId > b.inventoryItemId ? 1 : 0));
     return prisma.$transaction(async (tx) => {
+      // 0. The outlet the delivery arrives at: open, held still until we commit.
+      if (d.outletId) await lockOpenOutlet(tx, d.outletId);
+      const byVariant = d.lines.flatMap((l) => ("variantId" in l ? [l] : []));
+      if (byVariant.length && !d.outletId) refuse("Choose the outlet the delivery arrived at.");
+      // 1–2. Product share locks through the sizes, then the missing rows.
+      for (const v of [...new Set(byVariant.map((l) => l.variantId))].sort()) await lockVariantProduct(tx, v);
+      const made = await ensureRows(
+        tx,
+        byVariant.map((l) => ({ variantId: l.variantId, outletId: d.outletId! })),
+      );
+      const lines = d.lines.map((l) => ({
+        quantity: l.quantity,
+        inventoryItemId: "variantId" in l ? made.get(`${l.variantId}:${d.outletId}`)! : l.inventoryItemId,
+      }));
+      if (d.outletId) {
+        const elsewhere = await tx.inventoryItem.count({ where: { id: { in: lines.map((l) => l.inventoryItemId) }, outletId: { not: d.outletId } } });
+        if (elsewhere) refuse("A line is for another outlet. Refresh and try again.");
+      }
+      // 3. Same order every time, so two deliveries never wait on each other in a circle.
+      lines.sort((a, b) => (a.inventoryItemId < b.inventoryItemId ? -1 : a.inventoryItemId > b.inventoryItemId ? 1 : 0));
       for (const l of lines) {
         await adjustInTx(tx, actor, { inventoryItemId: l.inventoryItemId, reason: "received", quantity: l.quantity, note: d.note, reference: d.reference });
       }
       return { lines: lines.length };
+    }, TX);
+  });
+}
+
+/**
+ * "Move stock" between outlets (outlets design): one transaction, two TRANSFER movements (out of one row, into the
+ * other, each naming both outlets) and an audit row. The destination must be open; its row is made if needed. A move
+ * never takes what customers' checkouts hold at the source. Locks: the destination outlet, the product (share), the
+ * new row if any, then both stock rows FOR UPDATE in ascending id.
+ */
+export function transferStock(actor: Actor, input: unknown): Promise<Result<{ fromOnHand: number; toOnHand: number }>> {
+  return run(async () => {
+    await requireCan(actor, "inventory.adjust", NO_PERMISSION);
+    const d = parse(transferSchema, input);
+    return prisma.$transaction(async (tx) => {
+      const to = await lockOpenOutlet(tx, d.toOutletId);
+      const item = await lockItem(tx, d.inventoryItemId, "remove");
+      const src = await tx.inventoryItem.findUniqueOrThrow({ where: { id: item.id }, select: { outletId: true, outlet: { select: { name: true } } } });
+      if (src.outletId === to.id) refuse("Choose another outlet to move it to.");
+      const destId = (await ensureRows(tx, [{ variantId: item.variant.id, outletId: to.id }])).get(`${item.variant.id}:${to.id}`)!;
+      const rows = new Map<string, { onHand: number; reserved: number }>();
+      for (const rid of [item.id, destId].sort()) {
+        const [r] = await tx.$queryRaw<{ onHand: number; reserved: number }[]>`SELECT "onHand", "reserved" FROM "InventoryItem" WHERE id = ${rid} FOR UPDATE`;
+        rows.set(rid, r!);
+      }
+      const from = rows.get(item.id)!;
+      const movable = Math.max(0, from.onHand - from.reserved);
+      if (d.quantity > movable)
+        refuse(
+          from.reserved > 0
+            ? `Only ${movable} can move: ${from.reserved} ${from.reserved === 1 ? "is in a customer's checkout" : "are in customers' checkouts"}.`
+            : `Only ${movable} on hand at ${src.outlet.name}.`,
+        );
+      const fromOnHand = await applyOrRefuse(tx, item.id, -d.quantity);
+      const [after] = await tx.$queryRaw<{ onHand: number }[]>`
+        UPDATE "InventoryItem" SET "onHand" = "onHand" + ${d.quantity}, "updatedAt" = (now() AT TIME ZONE 'UTC') WHERE id = ${destId} RETURNING "onHand"`;
+      const toOnHand = after!.onHand;
+      const reason = d.note || `Moved from ${src.outlet.name} to ${to.name}`;
+      for (const [rowId, delta, onHandAfter] of [
+        [item.id, -d.quantity, fromOnHand],
+        [destId, d.quantity, toOnHand],
+      ] as const)
+        await tx.inventoryMovement.create({
+          data: {
+            inventoryItemId: rowId,
+            type: "TRANSFER",
+            quantityDelta: delta,
+            onHandAfter,
+            fromOutletId: src.outletId,
+            toOutletId: to.id,
+            reason,
+            userId: actor.id,
+          },
+        });
+      await auditStock(
+        tx,
+        actor,
+        "inventory.transferred",
+        item.id,
+        { outlet: src.outlet.name, onHand: fromOnHand + d.quantity },
+        { item: label(item), quantity: d.quantity, from: src.outlet.name, to: to.name, toItem: destId },
+      );
+      return { fromOnHand, toOnHand };
     }, TX);
   });
 }
@@ -260,9 +384,14 @@ export type StockRow = {
   /** The top category, e.g. "Fish". */
   topCategory: string;
   subCategory: string | null;
+  variantId: string;
   variantName: string;
   sku: string;
   priceCents: number;
+  /** The outlet this row counts (one row per size and outlet). */
+  outletId: string;
+  outletName: string;
+  outletActive: boolean;
   onHand: number;
   reserved: number;
   available: number;
@@ -273,7 +402,7 @@ export type StockRow = {
 };
 export type StockList = {
   rows: StockRow[];
-  facets: { categories: { id: string; name: string }[]; products: { id: string; name: string }[] };
+  facets: { categories: { id: string; name: string }[]; products: { id: string; name: string }[]; outlets: { id: string; name: string; active: boolean }[] };
 };
 
 /** A category's path from the top, plus every category at or under each given id. */
@@ -304,61 +433,74 @@ const cmp = (a: string | number, b: string | number) =>
   typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "en", { sensitivity: "base", numeric: true });
 const STATE_RANK: Record<StockState, number> = { out: 0, low: 1, ok: 2 };
 
+/** All outlets for the filters: open ones first, then closed, each in the shop's order. */
+const outletFacets = () =>
+  prisma.outlet.findMany({ orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, active: true } });
+
+/**
+ * One row per size and outlet. Listed: active sizes of live products at open outlets, and any row (an archived size,
+ * a closed outlet) that still has stock or stock in checkouts.
+ */
 async function stockRows(query: StockQuery): Promise<StockList> {
   const cats = await categories();
   const text = query.q?.trim();
-  // Active sizes of live products, and any archived size (or size of an archived product) that still has stock.
   const holdsStock: Prisma.InventoryItemWhereInput = { OR: [{ onHand: { gt: 0 } }, { reserved: { gt: 0 } }] };
-  const variantWhere: Prisma.ProductVariantWhereInput = {
-    inventoryItem: { isNot: null },
-    product: {
-      inventoryModel: "QUANTITY",
-      ...(query.categoryIds?.length ? { categoryId: { in: cats.within(query.categoryIds) } } : {}),
-      ...(query.productIds?.length ? { id: { in: query.productIds } } : {}),
-    },
-    AND: [
-      {
-        OR: [{ status: "ACTIVE", product: { status: { not: "ARCHIVED" } } }, { inventoryItem: holdsStock }],
+  const itemWhere: Prisma.InventoryItemWhereInput = {
+    ...(query.outletIds?.length ? { outletId: { in: query.outletIds } } : {}),
+    variant: {
+      product: {
+        inventoryModel: "QUANTITY",
+        ...(query.categoryIds?.length ? { categoryId: { in: cats.within(query.categoryIds) } } : {}),
+        ...(query.productIds?.length ? { id: { in: query.productIds } } : {}),
       },
       ...(text
-        ? [
-            {
-              OR: [
-                { sku: { contains: text, mode: "insensitive" as const } },
-                { name: { contains: text, mode: "insensitive" as const } },
-                { product: { name: { contains: text, mode: "insensitive" as const } } },
-              ],
-            },
-          ]
-        : []),
-    ],
+        ? {
+            OR: [
+              { sku: { contains: text, mode: "insensitive" as const } },
+              { name: { contains: text, mode: "insensitive" as const } },
+              { product: { name: { contains: text, mode: "insensitive" as const } } },
+            ],
+          }
+        : {}),
+    },
+    OR: [{ variant: { status: "ACTIVE", product: { status: { not: "ARCHIVED" } } }, outlet: { active: true } }, holdsStock],
   };
-  const [variants, products] = await Promise.all([
-    prisma.productVariant.findMany({
-      where: variantWhere,
+  const [items, products, outlets] = await Promise.all([
+    prisma.inventoryItem.findMany({
+      where: itemWhere,
       select: {
-        name: true,
-        sku: true,
-        priceCents: true,
-        sortOrder: true,
-        status: true,
-        inventoryItem: { select: { id: true, onHand: true, reserved: true, lowStockThreshold: true } },
-        product: { select: { id: true, name: true, status: true, isLivestock: true, categoryId: true } },
+        id: true,
+        onHand: true,
+        reserved: true,
+        lowStockThreshold: true,
+        outlet: { select: { id: true, name: true, active: true, sortOrder: true } },
+        variant: {
+          select: {
+            id: true,
+            name: true,
+            sku: true,
+            priceCents: true,
+            sortOrder: true,
+            status: true,
+            product: { select: { id: true, name: true, status: true, isLivestock: true, categoryId: true } },
+          },
+        },
       },
     }),
     prisma.product.findMany({
       where: {
         inventoryModel: "QUANTITY",
-        OR: [{ status: { not: "ARCHIVED" } }, { variants: { some: { inventoryItem: holdsStock } } }],
+        OR: [{ status: { not: "ARCHIVED" } }, { variants: { some: { inventoryItems: { some: holdsStock } } } }],
       },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    outletFacets(),
   ]);
 
-  const order = new Map(variants.map((v) => [v.inventoryItem!.id, v.sortOrder]));
-  let rows: StockRow[] = variants.map((v) => {
-    const i = v.inventoryItem!;
+  const order = new Map(items.map((i) => [i.id, { size: i.variant.sortOrder, outlet: i.outlet.sortOrder }]));
+  let rows: StockRow[] = items.map((i) => {
+    const v = i.variant;
     const path = cats.path(v.product.categoryId);
     return {
       inventoryItemId: i.id,
@@ -369,9 +511,13 @@ async function stockRows(query: StockQuery): Promise<StockList> {
       categoryId: v.product.categoryId,
       topCategory: path[0] ?? "",
       subCategory: path.length > 1 ? path.slice(1).join(" › ") : null,
+      variantId: v.id,
       variantName: v.name,
       sku: v.sku,
       priceCents: v.priceCents,
+      outletId: i.outlet.id,
+      outletName: i.outlet.name,
+      outletActive: i.outlet.active,
       onHand: i.onHand,
       reserved: i.reserved,
       available: availableOf(i),
@@ -381,7 +527,7 @@ async function stockRows(query: StockQuery): Promise<StockList> {
     };
   });
   if (query.state?.length) rows = rows.filter((r) => query.state!.includes(r.state));
-  if (query.published) rows = rows.filter((r) => !r.archived && r.productStatus === "PUBLISHED");
+  if (query.published) rows = rows.filter((r) => !r.archived && r.productStatus === "PUBLISHED" && r.outletActive);
 
   const keyOf: Record<NonNullable<StockQuery["sort"]>["key"], (r: StockRow) => string | number> = {
     product: (r) => r.productName,
@@ -400,13 +546,16 @@ async function stockRows(query: StockQuery): Promise<StockList> {
     (a, b) =>
       (primary ? sign * cmp(primary(a), primary(b)) : 0) ||
       cmp(a.productName, b.productName) ||
-      order.get(a.inventoryItemId)! - order.get(b.inventoryItemId)! ||
-      cmp(a.sku, b.sku),
+      order.get(a.inventoryItemId)!.size - order.get(b.inventoryItemId)!.size ||
+      cmp(a.sku, b.sku) ||
+      Number(b.outletActive) - Number(a.outletActive) ||
+      order.get(a.inventoryItemId)!.outlet - order.get(b.inventoryItemId)!.outlet ||
+      cmp(a.outletName, b.outletName),
   );
 
   return {
     rows,
-    facets: { categories: cats.all.map((c) => ({ id: c.id, name: cats.path(c.id).join(" › ") })), products },
+    facets: { categories: cats.all.map((c) => ({ id: c.id, name: cats.path(c.id).join(" › ") })), products, outlets },
   };
 }
 
@@ -421,6 +570,9 @@ export type MovementRow = {
   id: string;
   at: Date;
   type: MovementType;
+  /** The outlet whose stock changed. */
+  outletId: string;
+  outletName: string;
   productId: string;
   productName: string;
   variantName: string;
@@ -437,7 +589,7 @@ export type MovementList = {
   rows: MovementRow[];
   /** True when more matched than the rows returned (the newest are shown: 500 on the page, more in the export). */
   truncated: boolean;
-  facets: { products: { id: string; name: string }[]; users: { id: string; name: string }[] };
+  facets: { products: { id: string; name: string }[]; users: { id: string; name: string }[]; outlets: { id: string; name: string; active: boolean }[] };
 };
 
 export function listMovements(actor: Actor, query: MovementQuery = {}, limit: number = MOVEMENT_PAGE_LIMIT): Promise<Result<MovementList>> {
@@ -446,27 +598,44 @@ export function listMovements(actor: Actor, query: MovementQuery = {}, limit: nu
     const ref = query.reference?.trim();
     const where: Prisma.InventoryMovementWhereInput = {
       inventoryItemId: { not: null },
-      ...(query.productIds?.length ? { inventoryItem: { variant: { productId: { in: query.productIds } } } } : {}),
+      ...(query.productIds?.length || query.outletIds?.length
+        ? {
+            inventoryItem: {
+              ...(query.productIds?.length ? { variant: { productId: { in: query.productIds } } } : {}),
+              ...(query.outletIds?.length ? { outletId: { in: query.outletIds } } : {}),
+            },
+          }
+        : {}),
       ...(query.types?.length ? { type: { in: query.types } } : {}),
       ...(query.userIds?.length ? { userId: { in: query.userIds } } : {}),
       ...(query.on ? { createdAt: { ...(query.on.from ? { gte: query.on.from } : {}), ...(query.on.to ? { lte: query.on.to } : {}) } } : {}),
       ...(ref ? { reference: { contains: ref, mode: "insensitive" } } : {}),
     };
-    const [found, products, staff] = await Promise.all([
+    const [found, products, staff, outlets] = await Promise.all([
       prisma.inventoryMovement.findMany({
         where,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
-        include: { inventoryItem: { select: { variant: { select: { name: true, sku: true, product: { select: { id: true, name: true } } } } } } },
+        include: {
+          inventoryItem: {
+            select: {
+              outlet: { select: { id: true, name: true } },
+              variant: { select: { name: true, sku: true, product: { select: { id: true, name: true } } } },
+            },
+          },
+        },
       }),
       prisma.product.findMany({ where: { inventoryModel: "QUANTITY" }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
       prisma.user.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      outletFacets(),
     ]);
     const names = new Map(staff.map((u) => [u.id, u.name]));
     const rows: MovementRow[] = found.slice(0, limit).map((m) => ({
       id: m.id,
       at: m.createdAt,
       type: m.type,
+      outletId: m.inventoryItem!.outlet.id,
+      outletName: m.inventoryItem!.outlet.name,
       productId: m.inventoryItem!.variant.product.id,
       productName: m.inventoryItem!.variant.product.name,
       variantName: m.inventoryItem!.variant.name,
@@ -479,21 +648,24 @@ export function listMovements(actor: Actor, query: MovementQuery = {}, limit: nu
       userId: m.userId,
       userName: m.userId ? (names.get(m.userId) ?? null) : null,
     }));
-    return { rows, truncated: found.length > limit, facets: { products, users: staff } };
+    return { rows, truncated: found.length > limit, facets: { products, users: staff, outlets } };
   });
 }
 
-/** For the dashboard: how many sizes are low and out, and the five with the least available. */
-export function lowStockSummary(actor: Actor): Promise<Result<{ low: number; out: number; items: { name: string; size: string; available: number }[] }>> {
+/** For the dashboard: how many stock rows (a size at an outlet) are low and out, and the five with the least available. */
+export function lowStockSummary(
+  actor: Actor,
+): Promise<Result<{ low: number; out: number; items: { name: string; size: string; outlet: string; available: number }[] }>> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
-    // Published products' active sizes only: a draft that was never stocked, or old stock, isn't a shortage.
+    // Published products' active sizes at open outlets only: a draft that was never stocked, or old stock, isn't a
+    // shortage. Each outlet's row counts on its own: low at Yishun is low, whatever Changi holds.
     const { rows } = await stockRows({ published: true });
     const flagged = rows.filter((r) => r.state !== "ok").sort((a, b) => a.available - b.available || cmp(a.productName, b.productName));
     return {
       low: rows.filter((r) => r.state === "low").length,
       out: rows.filter((r) => r.state === "out").length,
-      items: flagged.slice(0, 5).map((r) => ({ name: r.productName, size: r.variantName, available: r.available })),
+      items: flagged.slice(0, 5).map((r) => ({ name: r.productName, size: r.variantName, outlet: r.outletName, available: r.available })),
     };
   });
 }

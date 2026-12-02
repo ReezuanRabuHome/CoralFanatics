@@ -25,7 +25,7 @@ vi.mock("@/modules/catalog/products", async (importOriginal) => {
 const { seed } = await import("../../prisma/seed");
 const imp = await import("@/modules/catalog/import");
 const products = await import("@/modules/catalog/products");
-const { actorOf, createUser, db, resetData } = await import("./helpers");
+const { actorOf, CHANGI_ROAD, createUser, db, resetData, YISHUN } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
 let owner: U, staff: U;
@@ -68,6 +68,49 @@ const GOOD = csv(
   "Marine life › Invertebrates › Snails,Nassarius Snail Pack,,Pack of 5,,S$15,,6,2,,yes",
 );
 
+describe("product import: the outlet column (outlets design)", () => {
+  const WITH_OUTLET = `${HEADER},outlet`;
+  const file = (...rows: string[]) => [WITH_OUTLET, ...rows].join("\r\n") + "\r\n";
+
+  test("each row's opening stock goes to the outlet it names; empty is the first open outlet; files without the column still import", async () => {
+    const r = ok(
+      await imp.commitImport(
+        actorOf(owner),
+        file("Equipment > Pumps,Wavemaker 4000,Sample Brand,,,129.00,,4,1,,no,Yishun", "Equipment > Pumps,Wavemaker 6000,Sample Brand,,,149.00,,2,1,,no,"),
+      ),
+    );
+    expect(r).toMatchObject({ products: 2, sizes: 2 });
+    const at = async (name: string) =>
+      (await db.inventoryItem.findMany({ where: { variant: { product: { name } } }, select: { outletId: true, onHand: true } })).map((i) => [
+        i.outletId,
+        i.onHand,
+      ]);
+    expect(await at("Wavemaker 4000")).toEqual([[YISHUN, 4]]);
+    expect(await at("Wavemaker 6000")).toEqual([[CHANGI_ROAD, 2]]);
+    ok(await imp.commitImport(actorOf(owner), csv("Equipment > Pumps,Wavemaker 8000,Sample Brand,,,169.00,,1,1,,no")));
+    expect(await at("Wavemaker 8000")).toEqual([[CHANGI_ROAD, 1]]);
+  });
+
+  test("an unknown or closed outlet is a row error; the preview names the outlet", async () => {
+    await db.outlet.update({ where: { id: YISHUN }, data: { active: false } });
+    const r = ok(
+      await imp.previewImport(
+        actorOf(owner),
+        file(
+          "Equipment > Pumps,Wavemaker 4000,Sample Brand,,,129.00,,4,1,,no,Tampines",
+          "Equipment > Pumps,Wavemaker 5000,Sample Brand,,,129.00,,4,1,,no,yishun",
+          "Equipment > Pumps,Wavemaker 6000,Sample Brand,,,129.00,,4,1,,no,changi road",
+        ),
+      ),
+    );
+    expect(errorsOf(r)).toEqual([
+      [2, 'Unknown outlet "Tampines". Use an outlet\'s name from Settings → Outlets, like Changi Road or Yishun.'],
+      [3, "Yishun is closed. Choose an open outlet for the opening stock."],
+    ]);
+    expect(r.rows.find((x) => x.line === 4)).toMatchObject({ outcome: "new product", outlet: "Changi Road (Hexacube)" });
+  });
+});
+
 describe("product import", () => {
   test("preview writes nothing", async () => {
     const before = await counts();
@@ -91,7 +134,7 @@ describe("product import", () => {
 
     const made = await db.product.findMany({
       where: { name: { in: ["Wavemaker 4000", "Magnesium Supplement", "Nassarius Snail Pack"] } },
-      include: { brand: true, category: true, variants: { include: { inventoryItem: { include: { movements: true } } }, orderBy: { sortOrder: "asc" } } },
+      include: { brand: true, category: true, variants: { include: { inventoryItems: { include: { movements: true } } }, orderBy: { sortOrder: "asc" } } },
       orderBy: { name: "asc" },
     });
     expect(made.map((p) => [p.name, p.status, p.inventoryModel, p.isLivestock, p.brand?.name ?? null, p.category.name, p.slug])).toEqual([
@@ -110,8 +153,8 @@ describe("product import", () => {
         v.priceCents,
         v.compareAtPriceCents,
         v.status,
-        v.inventoryItem?.onHand,
-        v.inventoryItem?.lowStockThreshold,
+        v.inventoryItems[0]?.onHand,
+        v.inventoryItems[0]?.lowStockThreshold,
       ]),
     );
     expect(sizes).toEqual([
@@ -122,7 +165,7 @@ describe("product import", () => {
     ]);
     // Opening stock: one RECEIVED movement per size with stock, none for the size that starts at 0.
     const moves = made.flatMap((p) =>
-      p.variants.flatMap((v) => v.inventoryItem!.movements.map((m) => [v.sku, m.type, m.quantityDelta, m.onHandAfter, m.reason, m.userId])),
+      p.variants.flatMap((v) => v.inventoryItems[0]!.movements.map((m) => [v.sku, m.type, m.quantityDelta, m.onHandAfter, m.reason, m.userId])),
     );
     expect(moves.sort()).toEqual(
       [
@@ -312,7 +355,7 @@ describe("product import", () => {
     const r = ok(await imp.previewImport(actorOf(owner), csv(",,,,,,,,,,", "Equipment > Pumps,Pump A,,,,10,,1,,,no", "")));
     expect(r.rows.map((x) => [x.line, x.outcome])).toEqual([[3, "new product"]]);
     expect(fail(await imp.previewImport(actorOf(owner), "name,price\nPump,10\n"))).toBe(
-      "Line 1 must be the header: category path, name, brand, size, sku, price, compare at, stock, low stock at, description, livestock. Download the template to start from it.",
+      "Line 1 must be the header: category path, name, brand, size, sku, price, compare at, stock, low stock at, description, livestock (and, if you like, outlet). Download the template to start from it.",
     );
     expect(fail(await imp.previewImport(actorOf(owner), ""))).toBe("The file is empty.");
     expect(fail(await imp.previewImport(actorOf(owner), csv()))).toBe("The file has a header but no products.");

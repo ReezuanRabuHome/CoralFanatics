@@ -98,16 +98,19 @@ afterAll(async () => {
 describe("products", () => {
   test("a product with two sizes and opening stock creates variants, stock and one movement each", async () => {
     const { id } = ok(await svc.createProduct(actorOf(staff), base()));
-    const p = await db.product.findUniqueOrThrow({ where: { id }, include: { variants: { include: { inventoryItem: true }, orderBy: { sortOrder: "asc" } } } });
+    const p = await db.product.findUniqueOrThrow({
+      where: { id },
+      include: { variants: { include: { inventoryItems: true }, orderBy: { sortOrder: "asc" } } },
+    });
     expect(p.status).toBe("DRAFT");
     expect(p.firstPublishedAt).toBeNull();
     expect(p.slug).toBe("test-pump");
-    expect(p.variants.map((v) => [v.name, v.sku, v.inventoryItem?.onHand, v.inventoryItem?.lowStockThreshold])).toEqual([
+    expect(p.variants.map((v) => [v.name, v.sku, v.inventoryItems[0]?.onHand, v.inventoryItems[0]?.lowStockThreshold])).toEqual([
       ["Small", "TES-PUM-SMA", 5, 2],
       ["Large", "TES-PUM-LAR", 8, 0],
     ]);
     const moves = await db.inventoryMovement.findMany({
-      where: { inventoryItemId: { in: p.variants.map((v) => v.inventoryItem!.id) } },
+      where: { inventoryItemId: { in: p.variants.map((v) => v.inventoryItems[0]!.id) } },
       orderBy: { quantityDelta: "asc" },
     });
     expect(moves.map((m) => [m.type, m.reason, m.quantityDelta, m.onHandAfter, m.userId])).toEqual([

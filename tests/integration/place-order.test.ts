@@ -76,7 +76,7 @@ async function fixtures(): Promise<Fixture> {
   const counted = async (categoryId: string, name: string, slug: string, priceCents: number, onHand: number, extra: Record<string, unknown> = {}) => {
     const p = await db.product.create({ data: { categoryId, name, slug, inventoryModel: "QUANTITY", status: "PUBLISHED", ...extra } });
     const v = await db.productVariant.create({ data: { productId: p.id, name: "Standard", sku: `SKU-${slug}`, priceCents } });
-    const i = await db.inventoryItem.create({ data: { variantId: v.id, onHand } });
+    const i = await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand } });
     return { variant: v.id, item: i.id };
   };
   const fish = await counted(fishCat.id, "Royal Gramma", "royal-gramma", 3_500, 10, { isLivestock: true, maxPerOrder: 2 });

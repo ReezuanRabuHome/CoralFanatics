@@ -63,7 +63,7 @@ async function fixtures(coralCount = 3): Promise<Fixture> {
     data: { categoryId: equipment.id, name: "Reef Salt", slug: "reef-salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },
   });
   const v = await db.productVariant.create({ data: { productId: salt.id, name: "20 kg", sku: "SKU-SALT", priceCents: 4_500 } });
-  const item = await db.inventoryItem.create({ data: { variantId: v.id, onHand: 50 } });
+  const item = await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand: 50 } });
   return { corals: made.map((c) => ({ id: c.id, code: c.code })), salt: v.id, saltItem: item.id };
 }
 

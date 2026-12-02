@@ -196,6 +196,7 @@ model Outlet {
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
   specimens    Specimen[]
+  stock        InventoryItem[]
   movesFrom    InventoryMovement[] @relation("MovementFromOutlet")
   movesTo      InventoryMovement[] @relation("MovementToOutlet")
 
@@ -294,18 +295,19 @@ model Product {
 }
 
 model ProductVariant {
-  id                  String         @id @default(cuid(2))
+  id                  String          @id @default(cuid(2))
   productId           String
-  product             Product        @relation(fields: [productId], references: [id])
+  product             Product         @relation(fields: [productId], references: [id])
   name                String
   optionValues        Json?
-  sku                 String         @unique
+  sku                 String          @unique
   priceCents          Int
   compareAtPriceCents Int?
   costCents           Int?
-  sortOrder           Int            @default(0)
-  status              VariantStatus  @default(ACTIVE)
-  inventoryItem       InventoryItem?
+  sortOrder           Int             @default(0)
+  status              VariantStatus   @default(ACTIVE)
+  /// One stock row per outlet that has held this size (outlets design, decision 3).
+  inventoryItems      InventoryItem[]
   cartItems           CartItem[]
   orderItems          OrderItem[]
 
@@ -425,10 +427,14 @@ enum MovementType {
   TRANSFER
 }
 
+/// A size's stock at one outlet (outlets design, decision 3). A row is made when stock first arrives at an outlet
+/// (opening stock, a delivery, a move); writers lock rows in ascending id (ADR 0006).
 model InventoryItem {
   id                String              @id @default(cuid(2))
-  variantId         String              @unique
+  variantId         String
   variant           ProductVariant      @relation(fields: [variantId], references: [id])
+  outletId          String
+  outlet            Outlet              @relation(fields: [outletId], references: [id])
   onHand            Int                 @default(0)
   reserved          Int                 @default(0)
   lowStockThreshold Int                 @default(0)
@@ -436,6 +442,9 @@ model InventoryItem {
   reservations      StockReservation[]
   movements         InventoryMovement[]
   updatedAt         DateTime            @updatedAt
+
+  @@unique([variantId, outletId])
+  @@index([outletId])
 }
 
 model StockReservation {

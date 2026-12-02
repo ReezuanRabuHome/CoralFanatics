@@ -7,7 +7,8 @@ import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, Refusal, requireCan, run, type Result } from "@/modules/shared/service";
 import { slugify } from "./categories";
 import { audit, CHANGED, CORALS_ELSEWHERE, UNIQUE_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, NO_IMPORT, TX, type Tx } from "./product-common";
-import { rollUpStock, type StockState } from "@/modules/inventory/stock";
+import { combineRows, rollUpStock, type StockState } from "@/modules/inventory/stock";
+import { lockOpenOutlet } from "@/modules/outlets/service";
 import type { ProductQuery, ProductSortKey, ProductType } from "./product-query";
 import { requireCodedCategory, requireSameGroup, uniqueCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
 import { suggestSku } from "./sku";
@@ -46,6 +47,8 @@ export const variantSchema = z.object({
   compareAtPriceCents: cents.nullable().optional(),
   lowStockThreshold: count("The low-stock number can't be negative."),
   openingStock: count("Stock can't be negative.").optional(),
+  /** Where a new size's opening stock goes (outlets design). Left out: the first open outlet. */
+  openingOutletId: z.string().min(1).max(40).optional(),
   archived: z.boolean().optional(),
 });
 export type VariantInput = z.input<typeof variantSchema>;
@@ -149,7 +152,17 @@ async function takenSkus(tx: Tx): Promise<Set<string>> {
   return new Set((await tx.productVariant.findMany({ select: { sku: true } })).map((v) => v.sku));
 }
 
-/** A new size: its inventory item (opening stock, low-stock number) and, if there is opening stock, one RECEIVED movement. */
+/** The first open outlet in the shop's order: where a new size's stock row goes when none is chosen. */
+async function firstOpenOutlet(tx: Tx): Promise<string> {
+  const o = await tx.outlet.findFirst({ where: { active: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true } });
+  return o?.id ?? refuse("There is no open outlet. Open one in Settings → Outlets first.");
+}
+
+/**
+ * A new size: its stock row at the chosen outlet (opening stock, low-stock number) and, if there is opening stock, one
+ * RECEIVED movement. The outlet must be open (FOR SHARE, so a close waits for us; a close never waits on a product, so
+ * taking it after the product here can't form a cycle).
+ */
 async function createVariant(
   tx: Tx,
   actor: Actor,
@@ -176,14 +189,14 @@ async function createVariant(
       compareAtPriceCents: v.compareAtPriceCents ?? null,
       sortOrder,
       status: v.archived ? "ARCHIVED" : "ACTIVE",
-      inventoryItem: { create: { onHand: stock, lowStockThreshold: v.lowStockThreshold } },
     },
-    include: { inventoryItem: true },
   });
+  const outlet = await lockOpenOutlet(tx, v.openingOutletId ?? (await firstOpenOutlet(tx)));
+  const item = await tx.inventoryItem.create({ data: { variantId: created.id, outletId: outlet.id, onHand: stock, lowStockThreshold: v.lowStockThreshold } });
   if (stock > 0) {
     await tx.inventoryMovement.create({
       data: {
-        inventoryItemId: created.inventoryItem!.id,
+        inventoryItemId: item.id,
         type: "RECEIVED",
         quantityDelta: stock,
         onHandAfter: stock,
@@ -273,10 +286,10 @@ async function clearRepresentative(tx: Tx, productId: string): Promise<number> {
   return r.count;
 }
 
-/** How a size is used: history stops it being deleted (and, with movements or orders, its SKU changing). */
-async function usage(tx: Tx | typeof prisma, variantId: string, itemId: string | undefined, onHand: number) {
-  const movements = itemId ? await tx.inventoryMovement.count({ where: { inventoryItemId: itemId } }) : 0;
-  const reservations = itemId ? await tx.stockReservation.count({ where: { inventoryItemId: itemId } }) : 0;
+/** How a size is used, at every outlet: history stops it being deleted (and, with movements or orders, its SKU changing). */
+async function usage(tx: Tx | typeof prisma, variantId: string, onHand: number) {
+  const movements = await tx.inventoryMovement.count({ where: { inventoryItem: { variantId } } });
+  const reservations = await tx.stockReservation.count({ where: { inventoryItem: { variantId } } });
   const orders = await tx.orderItem.count({ where: { variantId } });
   const carts = await tx.cartItem.count({ where: { variantId } });
   return { skuLocked: movements > 0 || orders > 0, hasHistory: movements > 0 || reservations > 0 || orders > 0 || carts > 0 || onHand > 0 };
@@ -309,7 +322,13 @@ async function syncVariants(
   input: z.infer<typeof variantSchema>[],
   dry: boolean,
 ) {
-  const existing = await tx.productVariant.findMany({ where: { productId: product.id }, include: { inventoryItem: true }, orderBy: { sortOrder: "asc" } });
+  const existing = (
+    await tx.productVariant.findMany({
+      where: { productId: product.id },
+      include: { inventoryItems: { orderBy: { id: "asc" } } },
+      orderBy: { sortOrder: "asc" },
+    })
+  ).map((v) => ({ ...v, stock: v.inventoryItems.length ? combineRows(v.inventoryItems) : null }));
   const byId = new Map(existing.map((v) => [v.id, v]));
   const ids = input.filter((v) => v.id).map((v) => v.id!);
   if (new Set(ids).size !== ids.length || ids.some((i) => !byId.has(i))) refuse(CHANGED);
@@ -320,7 +339,7 @@ async function syncVariants(
 
   // Sizes left out of the list: archived if they have history, otherwise deleted.
   for (const cur of existing.filter((e) => !ids.includes(e.id))) {
-    const u = await usage(tx, cur.id, cur.inventoryItem?.id, cur.inventoryItem?.onHand ?? 0);
+    const u = await usage(tx, cur.id, cur.stock?.onHand ?? 0);
     if (u.hasHistory) {
       if (cur.status === "ARCHIVED") continue;
       out.archived.push(cur.name);
@@ -329,14 +348,14 @@ async function syncVariants(
     } else {
       out.deleted.push(cur.name);
       if (!dry) {
-        if (cur.inventoryItem) await tx.inventoryItem.delete({ where: { id: cur.inventoryItem.id } });
+        await tx.inventoryItem.deleteMany({ where: { variantId: cur.id } });
         await tx.productVariant.delete({ where: { id: cur.id } });
       }
     }
   }
 
   for (const { v, cur, index } of kept) {
-    const item = cur.inventoryItem;
+    const item = cur.stock;
     const status = v.archived ? "ARCHIVED" : "ACTIVE";
     // Unchanged means exactly as stored: seeded or older SKUs may not be upper case.
     const sku = v.sku && v.sku.trim() !== cur.sku ? normSku(v.sku) : cur.sku;
@@ -353,8 +372,9 @@ async function syncVariants(
     if ("priceCents" in data || "compareAtPriceCents" in data) out.priceChanged = true;
     if (data.sku) {
       // Every stock writer updates this row, so holding it makes the movement count below final: a first movement can't land after the check.
-      if (item) await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${item.id} FOR UPDATE`;
-      const u = await usage(tx, cur.id, item?.id, item?.onHand ?? 0);
+      // Every outlet's row, ascending id.
+      await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE "variantId" = ${cur.id} ORDER BY id FOR UPDATE`;
+      const u = await usage(tx, cur.id, item?.onHand ?? 0);
       if (u.skuLocked) refuse("This SKU is in use and can't change.");
       if (taken.has(sku)) refuse(SKU_USED);
       taken.add(sku);
@@ -372,8 +392,12 @@ async function syncVariants(
     if (dry) continue;
     if (Object.keys(data).length) await tx.productVariant.update({ where: { id: cur.id }, data });
     if (thresholdChanged) {
-      if (item) await tx.inventoryItem.update({ where: { id: item.id }, data: { lowStockThreshold: v.lowStockThreshold } });
-      else await tx.inventoryItem.create({ data: { variantId: cur.id, lowStockThreshold: v.lowStockThreshold } });
+      // The editor's low-stock number is each outlet's (the stock list can set one outlet's on its own).
+      if (item) await tx.inventoryItem.updateMany({ where: { variantId: cur.id }, data: { lowStockThreshold: v.lowStockThreshold } });
+      else {
+        const outlet = await lockOpenOutlet(tx, v.openingOutletId ?? (await firstOpenOutlet(tx)));
+        await tx.inventoryItem.create({ data: { variantId: cur.id, outletId: outlet.id, lowStockThreshold: v.lowStockThreshold } });
+      }
     }
   }
 
@@ -598,7 +622,10 @@ export function getProduct(actor: Actor, id: string) {
         include: {
           category: { select: { name: true } },
           brand: { select: { name: true } },
-          variants: { orderBy: { sortOrder: "asc" }, include: { inventoryItem: true } },
+          variants: {
+            orderBy: { sortOrder: "asc" },
+            include: { inventoryItems: { include: { outlet: { select: { id: true, name: true, active: true, sortOrder: true } } } } },
+          },
           images: { orderBy: { sortOrder: "asc" } },
         },
       })) ?? refuse("That product no longer exists.");
@@ -634,20 +661,33 @@ export function getProduct(actor: Actor, id: string) {
       },
       variants: await Promise.all(
         p.variants.map(async (v) => {
-          const onHand = v.inventoryItem?.onHand ?? 0;
-          const reserved = v.inventoryItem?.reserved ?? 0;
-          const u = await usage(prisma, v.id, v.inventoryItem?.id, onHand);
+          const all = combineRows(v.inventoryItems);
+          const { onHand, reserved } = all;
+          const u = await usage(prisma, v.id, onHand);
           return {
             id: v.id,
             name: v.name,
             sku: v.sku,
             priceCents: v.priceCents,
             compareAtPriceCents: v.compareAtPriceCents,
-            lowStockThreshold: v.inventoryItem?.lowStockThreshold ?? 0,
+            lowStockThreshold: all.lowStockThreshold,
             archived: v.status === "ARCHIVED",
             onHand,
             reserved,
             available: onHand - reserved,
+            /** Each outlet's row: the product shows the total, and each outlet's stock below it. */
+            outlets: v.inventoryItems
+              .sort((a, b) => Number(b.outlet.active) - Number(a.outlet.active) || a.outlet.sortOrder - b.outlet.sortOrder)
+              .map((i) => ({
+                inventoryItemId: i.id,
+                outletId: i.outlet.id,
+                outletName: i.outlet.name,
+                outletActive: i.outlet.active,
+                onHand: i.onHand,
+                reserved: i.reserved,
+                available: i.onHand - i.reserved,
+                lowStockThreshold: i.lowStockThreshold,
+              })),
             /** False once stock, an order or a cart has touched the size: it is then archived instead of removed. */
             hasHistory: u.hasHistory,
             /** True once a movement or order uses the SKU: it can't change. */
@@ -795,7 +835,7 @@ export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & {
           brand: { select: { name: true } },
           images: { orderBy: { sortOrder: "asc" }, select: { r2KeyBase: true, isPrimary: true } },
           variants: {
-            select: { status: true, priceCents: true, inventoryItem: { select: { onHand: true, reserved: true, lowStockThreshold: true } } },
+            select: { status: true, priceCents: true, inventoryItems: { select: { onHand: true, reserved: true, lowStockThreshold: true } } },
           },
         },
       }),
@@ -816,9 +856,9 @@ export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & {
       const active = p.variants.filter((v) => v.status === "ACTIVE");
       const archivedWithStock = unique
         ? 0
-        : p.variants.filter((v) => v.status === "ARCHIVED" && ((v.inventoryItem?.onHand ?? 0) > 0 || (v.inventoryItem?.reserved ?? 0) > 0)).length;
+        : p.variants.filter((v) => v.status === "ARCHIVED" && v.inventoryItems.some((i) => i.onHand > 0 || i.reserved > 0)).length;
       const prices = active.map((v) => v.priceCents);
-      const roll = unique ? null : rollUpStock(active.map((v) => v.inventoryItem ?? { onHand: 0, reserved: 0, lowStockThreshold: 0 }));
+      const roll = unique ? null : rollUpStock(active.map((v) => combineRows(v.inventoryItems)));
       const mine = onSale.get(p.id);
       return {
         id: p.id,

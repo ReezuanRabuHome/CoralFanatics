@@ -23,6 +23,7 @@ const STOCK_COLUMNS: SheetColumn[] = [
   { header: "Product", key: "product", type: "text", width: 32 },
   { header: "Size", key: "size", type: "text", width: 18 },
   { header: "SKU", key: "sku", type: "text", width: 16 },
+  { header: "Outlet", key: "outlet", type: "text", width: 22 },
   { header: "Category", key: "category", type: "text", width: 16 },
   { header: "Sub-category", key: "subCategory", type: "text", width: 20 },
   { header: "Price", key: "price", type: "money", width: 12 },
@@ -39,6 +40,7 @@ const MOVEMENT_COLUMNS: SheetColumn[] = [
   { header: "Product", key: "product", type: "text", width: 32 },
   { header: "Size", key: "size", type: "text", width: 18 },
   { header: "SKU", key: "sku", type: "text", width: 16 },
+  { header: "Outlet", key: "outlet", type: "text", width: 22 },
   { header: "Type", key: "type", type: "text", width: 16 },
   { header: "Change", key: "delta", type: "int", width: 10 },
   { header: "On hand after", key: "after", type: "int", width: 14 },
@@ -63,6 +65,7 @@ export function stockExport(actor: Actor, query: StockQuery): Promise<Exported> 
       product: r.productName,
       size: r.variantName,
       sku: r.sku,
+      outlet: r.outletActive ? r.outletName : `${r.outletName} (closed)`,
       category: r.topCategory,
       subCategory: r.subCategory,
       price: r.priceCents,
@@ -76,6 +79,7 @@ export function stockExport(actor: Actor, query: StockQuery): Promise<Exported> 
     const names = {
       categories: new Map(listed.facets.categories.map((c) => [c.id, c.name])),
       products: new Map(listed.facets.products.map((p) => [p.id, p.name])),
+      outlets: new Map(listed.facets.outlets.map((o) => [o.id, o.name])),
     };
     const filters =
       describeStockFilters(query, names)
@@ -112,6 +116,7 @@ export function movementsExport(actor: Actor, query: MovementQuery, limit: numbe
       product: m.productName,
       size: m.variantName,
       sku: m.sku,
+      outlet: m.outletName,
       type: MOVEMENT_LABEL[m.type],
       delta: m.delta,
       after: m.onHandAfter,
@@ -123,6 +128,7 @@ export function movementsExport(actor: Actor, query: MovementQuery, limit: numbe
     const names = {
       products: new Map(listed.facets.products.map((p) => [p.id, p.name])),
       users: new Map(listed.facets.users.map((u) => [u.id, u.name])),
+      outlets: new Map(listed.facets.outlets.map((o) => [o.id, o.name])),
     };
     const filters =
       describeMovementFilters(query, names)

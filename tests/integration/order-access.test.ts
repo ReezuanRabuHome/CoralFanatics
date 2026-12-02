@@ -77,7 +77,7 @@ beforeEach(async () => {
     data: { categoryId: equipment.id, name: "Reef Salt", slug: "reef-salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },
   });
   const v = await db.productVariant.create({ data: { productId: salt.id, name: "20 kg", sku: "SKU-SALT", priceCents: 4_500 } });
-  const i = await db.inventoryItem.create({ data: { variantId: v.id, onHand: 10 } });
+  const i = await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand: 10 } });
   f = { coral: coral.code, salt: v.id, saltItem: i.id };
   jar.cookie = undefined;
   jar.set = [];

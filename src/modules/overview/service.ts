@@ -28,7 +28,7 @@ export type NeedsAttention = {
   needsReview: number;
   awaitingPayment: number;
   /** Null for someone who can't see stock (every admin role can today). */
-  lowStock: { low: number; out: number; items: { name: string; size: string; available: number }[] } | null;
+  lowStock: { low: number; out: number; items: { name: string; size: string; outlet: string; available: number }[] } | null;
   missingPhotos: { corals: number; products: number };
   links: Record<
     "collectionsToday" | "deliveriesToday" | "needsReview" | "awaitingPayment" | "lowStock" | "coralsWithoutPhotos" | "productsWithoutPhotos",

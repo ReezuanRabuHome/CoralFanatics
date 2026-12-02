@@ -16,6 +16,8 @@ export type AdjustTarget = {
   inventoryItemId: string;
   productName: string;
   variantName: string;
+  /** The outlet whose stock this is (one row per size and outlet). */
+  outletName?: string;
   onHand: number;
   reserved: number;
   priceCents: number;
@@ -101,7 +103,7 @@ export function AdjustDialog({ target }: { target: AdjustTarget }) {
   }
 
   const id = (n: string) => `${uid}-${n}`;
-  const label = `${target.productName}, ${target.variantName}`;
+  const label = `${target.productName}, ${target.variantName}${target.outletName ? ` at ${target.outletName}` : ""}`;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>

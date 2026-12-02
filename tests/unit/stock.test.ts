@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ADJUST_REASONS, rollUpStock, stockState } from "@/modules/inventory/stock";
+import { allocate, combineRows } from "@/modules/inventory/stock";
 
 const v = (onHand: number, reserved = 0, lowStockThreshold = 0) => ({ onHand, reserved, lowStockThreshold });
 
@@ -51,5 +52,42 @@ describe("ADJUST_REASONS", () => {
       expect(r.label.length).toBeGreaterThan(0);
       expect(Boolean(r.livestockOnly)).toBe(k === "livestock_loss");
     }
+  });
+});
+
+describe("stock across outlets (outlets design, decision 3)", () => {
+  const row = (id: string, outletId: string, available: number) => ({ id, outletId, available });
+
+  test("a line is taken from the preferred outlet first, then from the outlet with the most, and spans outlets when it must", () => {
+    const rows = [row("a", "changi", 3), row("b", "yishun", 4), row("c", "tampines", 1)];
+    expect(allocate(rows, 2, "changi")).toEqual([{ id: "a", qty: 2 }]);
+    expect(allocate(rows, 5, "changi")).toEqual([
+      { id: "a", qty: 3 },
+      { id: "b", qty: 2 },
+    ]);
+    expect(allocate(rows, 2, null)).toEqual([{ id: "b", qty: 2 }]);
+    expect(allocate(rows, 8, "tampines")).toEqual([
+      { id: "c", qty: 1 },
+      { id: "b", qty: 4 },
+      { id: "a", qty: 3 },
+    ]);
+    // Ties on stock are broken by row id, so two checkouts choose alike.
+    expect(allocate([row("z", "x", 2), row("y", "w", 2)], 1, null)).toEqual([{ id: "y", qty: 1 }]);
+  });
+
+  test("not enough across every outlet: nothing is taken", () => {
+    expect(allocate([row("a", "changi", 3), row("b", "yishun", 4)], 8, "changi")).toBeNull();
+    expect(allocate([], 1, null)).toBeNull();
+    expect(allocate([row("a", "changi", -2), row("b", "yishun", 1)], 1, null)).toEqual([{ id: "b", qty: 1 }]);
+  });
+
+  test("a size's rows add up: on hand and reserved summed, the largest low-stock number", () => {
+    expect(
+      combineRows([
+        { onHand: 3, reserved: 1, lowStockThreshold: 2 },
+        { onHand: 4, reserved: 0, lowStockThreshold: 5 },
+      ]),
+    ).toEqual({ onHand: 7, reserved: 1, lowStockThreshold: 5 });
+    expect(combineRows([])).toEqual({ onHand: 0, reserved: 0, lowStockThreshold: 0 });
   });
 });

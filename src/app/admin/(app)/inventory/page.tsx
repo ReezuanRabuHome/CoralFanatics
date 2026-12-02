@@ -12,7 +12,9 @@ import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { describeStockFilters, parseStockQuery, STATE_LABEL, STOCK_SORT_LABEL, stockQueryToParams, type StockQuery } from "@/modules/inventory/query";
 import { listStock, type StockRow } from "@/modules/inventory/service";
 import type { StockState } from "@/modules/inventory/stock";
+import { activeOutlets } from "@/modules/outlets/read";
 import { AdjustDialog } from "./AdjustDialog";
+import { MoveStockDialog } from "./MoveStockDialog";
 import { StatePill } from "./StatePill";
 
 export const metadata: Metadata = { title: "Inventory" };
@@ -29,6 +31,7 @@ const target = (r: StockRow, canSetPrice: boolean) => ({
   inventoryItemId: r.inventoryItemId,
   productName: r.productName,
   variantName: r.variantName,
+  outletName: r.outletName,
   onHand: r.onHand,
   reserved: r.reserved,
   priceCents: r.priceCents,
@@ -40,10 +43,22 @@ function ArchivedLabel() {
   return <span className="text-[12px] font-semibold text-fg-2">Archived</span>;
 }
 
-function Actions({ r, canSetPrice }: { r: StockRow; canSetPrice: boolean }) {
+function Actions({ r, canSetPrice, outlets }: { r: StockRow; canSetPrice: boolean; outlets: { id: string; name: string }[] }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <AdjustDialog target={target(r, canSetPrice)} />
+      <MoveStockDialog
+        target={{
+          inventoryItemId: r.inventoryItemId,
+          productName: r.productName,
+          variantName: r.variantName,
+          outletId: r.outletId,
+          outletName: r.outletName,
+          onHand: r.onHand,
+          reserved: r.reserved,
+        }}
+        outlets={outlets}
+      />
       <Link
         href={`/admin/inventory/history?product=${r.productId}`}
         aria-label={`History for ${r.productName}`}
@@ -61,6 +76,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   const query = parseStockQuery(await searchParams);
   const r = await listStock(actor, query);
   if (!r.ok) throw new Error(r.error);
+  const open = (await activeOutlets()).map((o) => ({ id: o.id, name: o.name }));
 
   const columns: TableColumn[] = [
     {
@@ -71,6 +87,11 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
     },
     { key: "size", label: "Size", sort: "size" },
     { key: "sku", label: "SKU", sort: "sku" },
+    {
+      key: "outlet",
+      label: "Outlet",
+      filter: { kind: "ticks", param: "outlet", options: r.facets.outlets.map((o) => ({ value: o.id, label: o.active ? o.name : `${o.name} (closed)` })) },
+    },
     { key: "onHand", label: "On hand", sort: "onHand" },
     { key: "reserved", label: "Reserved", sort: "reserved" },
     { key: "available", label: "Available", sort: "available" },
@@ -92,7 +113,11 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   const col = (k: string) => columns.find((c) => c.key === k)!;
   const state: TableState = { values: Object.fromEntries(stockQueryToParams(query)), sort: query.sort };
   const sorts = sortOptions(columns);
-  const names = { categories: new Map(r.facets.categories.map((c) => [c.id, c.name])), products: new Map(r.facets.products.map((p) => [p.id, p.name])) };
+  const names = {
+    categories: new Map(r.facets.categories.map((c) => [c.id, c.name])),
+    products: new Map(r.facets.products.map((p) => [p.id, p.name])),
+    outlets: new Map(r.facets.outlets.map((o) => [o.id, o.name])),
+  };
   const chips = describeStockFilters(query, names).map((c) => ({ ...c, label: c.text.split(":")[0]! }));
   const hidden = [...stockQueryToParams({ ...query, q: undefined })];
 
@@ -160,6 +185,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
             );
           })}
         </div>
+        <ColumnMenu column={col("outlet")} state={state} trigger="button" count={query.outletIds?.length} />
         <ColumnMenu column={{ ...col("category"), sort: undefined }} state={state} trigger="button" count={query.categoryIds?.length} />
         <FilterPanel columns={columns} sorts={sorts} defaultSortLabel={DEFAULT_SORT} state={state} alsoClear={["q", "published"]} className="md:hidden" />
         <a
@@ -180,7 +206,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         ) : (
           <>
             <p className="text-[14px] text-fg-2">
-              {r.rows.length} {r.rows.length === 1 ? "size" : "sizes"}
+              {r.rows.length} {r.rows.length === 1 ? "stock row" : "stock rows"} (a size at an outlet)
               {query.sort ? `, sorted by ${STOCK_SORT_LABEL[query.sort.key].toLowerCase()}` : ""}
             </p>
             <ul className="mt-2 space-y-3 md:hidden">
@@ -193,6 +219,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                       </Link>
                       <p className="text-[14px] text-fg-2">
                         {row.variantName} · {row.sku}
+                      </p>
+                      <p className="text-[14px]" data-outlet-cell="">
+                        At {row.outletName}
+                        {!row.outletActive && " (closed)"}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
@@ -218,13 +248,13 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                     {formatPrice(row.priceCents)} · Low-stock number {row.lowStockThreshold || "not set"}
                   </p>
                   <div className="mt-3">
-                    <Actions r={row} canSetPrice={canSetPrice} />
+                    <Actions r={row} canSetPrice={canSetPrice} outlets={open} />
                   </div>
                 </li>
               ))}
             </ul>
             <Card className="mt-2 hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[720px] text-left">
+              <table className="w-full min-w-[860px] text-left">
                 <thead className="text-xs text-fg-2">
                   <tr className="border-b border-line">
                     {columns
@@ -256,6 +286,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                         <p className="text-[12px] break-all text-fg-2">{row.sku}</p>
                         {row.archived && <ArchivedLabel />}
                       </td>
+                      <td className="px-3 py-2" data-outlet-cell="">
+                        {row.outletName}
+                        {!row.outletActive && <p className="text-[12px] text-fg-2">Closed</p>}
+                      </td>
                       <td className="tabular px-3 py-2">{row.onHand}</td>
                       <td className="tabular px-3 py-2">{row.reserved}</td>
                       <td className="tabular px-3 py-2">{row.available}</td>
@@ -264,7 +298,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                         <StatePill state={row.state} />
                       </td>
                       <td className="px-3 py-1">
-                        <Actions r={row} canSetPrice={canSetPrice} />
+                        <Actions r={row} canSetPrice={canSetPrice} outlets={open} />
                       </td>
                     </tr>
                   ))}

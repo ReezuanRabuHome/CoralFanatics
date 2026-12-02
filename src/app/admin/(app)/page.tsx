@@ -72,7 +72,7 @@ function attentionLines(a: NeedsAttention): Line[] {
       count: flagged,
       title: flagged ? `${plural(flagged, "low-stock size")}` : "Every published size is above its low-stock number",
       detail: flagged
-        ? a.lowStock.items.map((i) => `${i.name}, ${i.size} (${i.available} available)`).join(" · ") +
+        ? a.lowStock.items.map((i) => `${i.name}, ${i.size} at ${i.outlet} (${i.available} available)`).join(" · ") +
           (flagged > a.lowStock.items.length ? ` · and ${flagged - a.lowStock.items.length} more` : "")
         : undefined,
       href: a.links.lowStock,

@@ -27,6 +27,10 @@ const NOTES: [string, string][] = [
   ["low stock at", "Optional. The size's low-stock number (empty is 0)."],
   ["description", "Plain text. Give it on the product's first row, or the same on each of its rows."],
   ["livestock", "yes or no. Empty follows the category. Livestock asks shoppers to accept the livestock terms at checkout."],
+  [
+    "outlet",
+    "Optional, and the column itself can be left out. The open outlet the opening stock is at, by its name or short name, like Changi Road or Yishun. Empty puts it at the first outlet in Settings → Outlets.",
+  ],
 ];
 
 export default async function ImportProductsPage() {

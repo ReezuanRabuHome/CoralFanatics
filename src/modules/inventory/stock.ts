@@ -44,3 +44,38 @@ export function rollUpStock(variants: StockCount[]): StockRollUp {
   const state: StockState = out ? "out" : variants.some(atOrUnderThreshold) ? "low" : "ok";
   return { available, reserved, onHand, state };
 }
+
+// ── Stock across outlets (outlets design, decision 3) ──
+
+/** A size's stock rows taken together: on hand and reserved summed; the largest low-stock number. */
+export function combineRows(rows: StockCount[]): StockCount {
+  return {
+    onHand: rows.reduce((n, r) => n + r.onHand, 0),
+    reserved: rows.reduce((n, r) => n + r.reserved, 0),
+    lowStockThreshold: rows.reduce((n, r) => Math.max(n, r.lowStockThreshold), 0),
+  };
+}
+
+/**
+ * Which stock rows a checkout line (or a late sale) takes its units from: the preferred outlet first (the one the
+ * shopper collects from), then the others with the most available, ties by row id so every writer chooses alike. A
+ * line spans outlets when one isn't enough. Null when every row together hasn't got `qty`: nothing is taken then.
+ */
+export function allocate(
+  rows: { id: string; outletId: string; available: number }[],
+  qty: number,
+  prefer: string | null,
+): { id: string; qty: number }[] | null {
+  const order = [...rows].sort(
+    (a, b) => Number(b.outletId === prefer) - Number(a.outletId === prefer) || b.available - a.available || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  const out: { id: string; qty: number }[] = [];
+  let left = qty;
+  for (const r of order) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.max(0, r.available));
+    if (take > 0) out.push({ id: r.id, qty: take });
+    left -= take;
+  }
+  return left > 0 ? null : out;
+}

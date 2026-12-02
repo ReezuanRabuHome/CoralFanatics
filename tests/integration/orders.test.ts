@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { actorOf, createUser, db, resetData, CHANGI_ROAD } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD, YISHUN } from "./helpers";
 
 /**
  * The orders service (Phase 6 Task 1) against the real test database: fulfilment, cancelling, refunds, review,
@@ -76,7 +76,7 @@ async function fixtures(): Promise<Fixture> {
     data: { categoryId: equipment.id, name: "Reef Salt", slug: "reef-salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },
   });
   const v = await db.productVariant.create({ data: { productId: salt.id, name: "20 kg", sku: "SKU-SALT", priceCents: 4_500 } });
-  const item = await db.inventoryItem.create({ data: { variantId: v.id, onHand: 50 } });
+  const item = await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand: 50 } });
   return {
     corals: made.map((c) => ({ id: c.id, code: c.code })),
     salt: v.id,
@@ -429,6 +429,39 @@ describe("cancelling and refunds", () => {
 });
 
 const fmt = formatPrice;
+
+describe("cancelling across outlets (outlets design)", () => {
+  test("a cancel returns each unit to the outlet it was sold from; kept-off-shelf units return nowhere", async () => {
+    // 3 at Yishun and 2 left at Changi: a line of 4 is held at both (Yishun, with the most, first).
+    const yishun = await db.inventoryItem.create({ data: { variantId: f.salt, outletId: YISHUN, onHand: 3 } });
+    await db.inventoryItem.update({ where: { id: f.saltItem }, data: { onHand: 2 } });
+    const p = await paidOrder([salt(4)]);
+    expect([(await saltRow()).onHand, (await db.inventoryItem.findUniqueOrThrow({ where: { id: yishun.id } })).onHand]).toEqual([1, 0]);
+    const sold = await db.inventoryMovement.findMany({ where: { orderId: p.orderId, type: "SALE_ONLINE" } });
+    expect(sold.map((m) => [m.inventoryItemId, m.quantityDelta]).sort()).toEqual(
+      [
+        [f.saltItem, -1],
+        [yishun.id, -3],
+      ].sort(),
+    );
+    ok(await cancelOrder(owner(), { number: p.number, reason: "Customer changed their mind", notReturnable: [] }));
+    expect([(await saltRow()).onHand, (await db.inventoryItem.findUniqueOrThrow({ where: { id: yishun.id } })).onHand]).toEqual([2, 3]);
+    const back = await db.inventoryMovement.findMany({ where: { orderId: p.orderId, type: "RETURN" } });
+    expect(back.map((m) => [m.inventoryItemId, m.quantityDelta, m.onHandAfter]).sort()).toEqual(
+      [
+        [f.saltItem, 1, 2],
+        [yishun.id, 3, 3],
+      ].sort(),
+    );
+
+    // Handed over already: nothing comes back anywhere.
+    const q = await paidOrder([salt(2)]);
+    for (const to of ["PREPARING", "READY_FOR_COLLECTION", "COLLECTED"] as const)
+      ok(await advanceOrder(staff(), { number: q.number, to, emailCustomer: false }));
+    ok(await cancelOrder(owner(), { number: q.number, reason: "x", notReturnable: [], keepOffShelf: [f.salt], fulfilmentStatus: "COLLECTED" }));
+    expect(await db.inventoryMovement.count({ where: { orderId: q.orderId, type: "RETURN" } })).toBe(0);
+  });
+});
 
 describe("needs review", () => {
   /** A payment that arrives after the hold ended. `gone`: the coral sold in store meanwhile, so the order can't be had. */

@@ -13,7 +13,7 @@ beforeEach(async () => {
 afterAll(() => db.$disconnect());
 
 const variantOf = async (slug: string, orderBy: "asc" | "desc" = "asc") =>
-  db.productVariant.findFirstOrThrow({ where: { product: { slug }, status: "ACTIVE" }, orderBy: { sortOrder: orderBy }, include: { inventoryItem: true } });
+  db.productVariant.findFirstOrThrow({ where: { product: { slug }, status: "ACTIVE" }, orderBy: { sortOrder: orderBy }, include: { inventoryItems: true } });
 
 function post(body: unknown, ip = "203.0.113.7") {
   return POST(
@@ -54,7 +54,7 @@ describe("bag resolve", () => {
     expect(c.href).toBe("/corals/sps/fox-flame-acropora/cf-sps-0142");
     expect(f).toMatchObject({ key: `v:${v.id}`, title: "Royal Gramma", unitCents: v.priceCents, qty: 2, isLivestock: true });
     expect(f.href).toBe("/marine-life/fish/royal-gramma");
-    expect(f.maxQty).toBe(v.inventoryItem!.onHand - v.inventoryItem!.reserved);
+    expect(f.maxQty).toBe(v.inventoryItems[0]!.onHand - v.inventoryItems[0]!.reserved);
     expect(JSON.stringify(body)).not.toContain("Free");
     expect(JSON.stringify(body)).not.toContain("evil.example");
   });
@@ -75,7 +75,7 @@ describe("bag resolve", () => {
 
   test("a quantity above stock is capped", async () => {
     const v = await variantOf("reef-salt-mix", "desc");
-    const stock = v.inventoryItem!.onHand - v.inventoryItem!.reserved;
+    const stock = v.inventoryItems[0]!.onHand - v.inventoryItems[0]!.reserved;
     expect(stock).toBeGreaterThan(0);
     expect(stock).toBeLessThan(90);
     const r = await resolveBag([{ kind: "variant", variantId: v.id, qty: stock + 5 }]);
@@ -90,13 +90,13 @@ describe("bag resolve", () => {
     expect(merged.lines).toHaveLength(1);
     expect(merged.lines[0]!.qty).toBe(Math.min(2, stock));
     // What checkouts hold is not for sale.
-    await db.inventoryItem.update({ where: { id: v.inventoryItem!.id }, data: { reserved: v.inventoryItem!.onHand } });
+    await db.inventoryItem.update({ where: { id: v.inventoryItems[0]!.id }, data: { reserved: v.inventoryItems[0]!.onHand } });
     expect(await resolveBag([{ kind: "variant", variantId: v.id, qty: 1 }])).toEqual({ lines: [], removed: 1, capped: 0 });
   });
 
   test("with 150 in stock a line holds at most 99 and survives", async () => {
     const v = await variantOf("reef-salt-mix", "desc");
-    await db.inventoryItem.update({ where: { id: v.inventoryItem!.id }, data: { onHand: 150, reserved: 0 } });
+    await db.inventoryItem.update({ where: { id: v.inventoryItems[0]!.id }, data: { onHand: 150, reserved: 0 } });
     const r = await resolveBag(parseBagLines([{ kind: "variant", variantId: v.id, qty: 150 }]));
     expect(r.removed).toBe(0);
     expect(r.lines[0]).toMatchObject({ qty: 99, maxQty: 99 });

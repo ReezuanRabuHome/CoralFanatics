@@ -10,15 +10,22 @@ import { Label } from "@/components/ui/label";
 import { receiveStockAction } from "@/modules/inventory/actions";
 import { useHydrated } from "@/lib/use-hydrated";
 
-type Size = { id: string; product: string; size: string; sku: string; onHand: number };
+/** A size (by its id), with what each outlet holds now. */
+type Size = { id: string; product: string; size: string; sku: string; onHandAt: Record<string, number> };
 const WHOLE = /^\d{1,6}$/;
 const MAX_SHOWN = 6;
 
-/** A delivery: search for sizes, add them, type how many arrived, one reference, Receive. All of it is saved together or not at all. */
-export function ReceiveForm({ sizes }: { sizes: Size[] }) {
+/**
+ * A delivery at one outlet: choose the outlet, search for sizes, add them, type how many arrived, one reference,
+ * Receive. All of it is saved together or not at all. A size the outlet never held gets its stock row there.
+ */
+export function ReceiveForm({ sizes, outlets }: { sizes: Size[]; outlets: { id: string; name: string }[] }) {
   const router = useRouter();
   const ready = useHydrated();
   const uid = useId();
+  const [outletId, setOutletId] = useState(outlets[0]?.id ?? "");
+  const outletName = outlets.find((o) => o.id === outletId)?.name ?? "";
+  const onHand = (s: Size) => s.onHandAt[outletId] ?? 0;
   const [search, setSearch] = useState("");
   const [lines, setLines] = useState<{ id: string; quantity: string }[]>([]);
   const [reference, setReference] = useState("");
@@ -51,12 +58,13 @@ export function ReceiveForm({ sizes }: { sizes: Size[] }) {
     setBusy(true);
     try {
       const r = await receiveStockAction({
-        lines: lines.map((l) => ({ inventoryItemId: l.id, quantity: Number(l.quantity) })),
+        outletId,
+        lines: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })),
         reference: reference.trim() || undefined,
         note: note.trim() || undefined,
       });
       if (!r.ok) return setError(r.error);
-      setDone(`Received ${r.lines} ${r.lines === 1 ? "size" : "sizes"}.`);
+      setDone(`Received ${r.lines} ${r.lines === 1 ? "size" : "sizes"} at ${outletName}.`);
       setLines([]);
       setReference("");
       setNote("");
@@ -74,6 +82,22 @@ export function ReceiveForm({ sizes }: { sizes: Size[] }) {
         {error && <Alert>{error}</Alert>}
         {done && <Alert tone="success">{done}</Alert>}
       </div>
+
+      <section className="rounded-[10px] border border-line bg-surface-2 p-4">
+        <Label htmlFor={`${uid}-outlet`}>Arrived at</Label>
+        <select
+          id={`${uid}-outlet`}
+          value={outletId}
+          onChange={(e) => setOutletId(e.target.value)}
+          className="h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-fg focus:border-focus focus:outline-none"
+        >
+          {outlets.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </section>
 
       <section className="rounded-[10px] border border-line bg-surface-2 p-4">
         <Label htmlFor={`${uid}-search`}>Search sizes</Label>
@@ -107,7 +131,7 @@ export function ReceiveForm({ sizes }: { sizes: Size[] }) {
                       {s.product}, {s.size}
                     </span>
                     <span className="block text-[13px] text-fg-2">
-                      {s.sku} · {s.onHand} on hand
+                      {s.sku} · {onHand(s)} on hand at {outletName}
                     </span>
                   </span>
                 </button>
@@ -131,7 +155,7 @@ export function ReceiveForm({ sizes }: { sizes: Size[] }) {
                       {s.product}, {s.size}
                     </p>
                     <p className="text-[13px] text-fg-2">
-                      {s.sku} · {s.onHand} on hand now
+                      {s.sku} · {onHand(s)} on hand at {outletName} now
                     </p>
                   </div>
                   <button

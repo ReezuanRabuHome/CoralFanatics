@@ -8,7 +8,7 @@ async function fixtures() {
     data: { categoryId: category.id, name: "Salt", slug: "salt", inventoryModel: "QUANTITY", status: "PUBLISHED" },
   });
   const variant = await db.productVariant.create({ data: { productId: product.id, name: "22 kg", sku: "salt-22", priceCents: 9000 } });
-  const item = await db.inventoryItem.create({ data: { variantId: variant.id, onHand: 2 } });
+  const item = await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: variant.id, onHand: 2 } });
   const species = await db.product.create({
     data: { categoryId: category.id, name: "Acropora", slug: "acropora", inventoryModel: "SPECIMEN", isLivestock: true },
   });

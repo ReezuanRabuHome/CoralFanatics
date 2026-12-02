@@ -161,7 +161,8 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   const stock = async (slug, size) =>
     (
       await q(
-        `SELECT i."onHand" AS "onHand", i.reserved FROM "InventoryItem" i JOIN "ProductVariant" v ON v.id = i."variantId" JOIN "Product" p ON p.id = v."productId" WHERE p.slug = $1 AND v.name = $2`,
+        // A size's stock across every outlet (one row per outlet since the outlets design).
+        `SELECT SUM(i."onHand")::int AS "onHand", SUM(i.reserved)::int AS reserved FROM "InventoryItem" i JOIN "ProductVariant" v ON v.id = i."variantId" JOIN "Product" p ON p.id = v."productId" WHERE p.slug = $1 AND v.name = $2`,
         [slug, size],
       )
     )[0];

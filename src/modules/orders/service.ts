@@ -370,8 +370,13 @@ async function cancelPaidTx(
       sku: true,
       productName: true,
       variantName: true,
-      variant: { select: { inventoryItem: { select: { id: true } } } },
     },
+  });
+  // Where each size's units were taken from: the sale's CONSUMED reservations, one per stock row (a line can span
+  // outlets). Returns go back to those rows, so each outlet gets back what it gave (outlets design).
+  const consumed = await tx.stockReservation.findMany({
+    where: { orderId: o.id, status: "CONSUMED" },
+    select: { inventoryItemId: true, quantity: true, inventoryItem: { select: { variantId: true } } },
   });
   const corals = lines.flatMap((l) => (l.specimenId && l.specimenCode ? [{ ...l, specimenId: l.specimenId, code: l.specimenCode }] : []));
   const codes = new Set(corals.map((c) => c.code));
@@ -390,15 +395,17 @@ async function cancelPaidTx(
   const stock = new Map<string, { qty: number; label: string }>();
   const kept = new Map<string, { item: string; qty: number }>();
   for (const l of lines) {
-    const itemId = l.variant?.inventoryItem?.id;
-    if (l.specimenId || !itemId) continue;
+    if (l.specimenId || !l.variantId) continue;
     const label = l.sku ?? `${l.productName} (${l.variantName ?? ""})`;
-    if (l.variantId && offShelf.has(l.variantId)) {
-      kept.set(itemId, { item: label, qty: (kept.get(itemId)?.qty ?? 0) + l.quantity });
-      continue;
+    for (const c of consumed.filter((x) => x.inventoryItem.variantId === l.variantId)) {
+      const itemId = c.inventoryItemId;
+      if (offShelf.has(l.variantId)) {
+        kept.set(itemId, { item: label, qty: (kept.get(itemId)?.qty ?? 0) + c.quantity });
+        continue;
+      }
+      const s = stock.get(itemId) ?? { qty: 0, label };
+      stock.set(itemId, { ...s, qty: s.qty + c.quantity });
     }
-    const s = stock.get(itemId) ?? { qty: 0, label };
-    stock.set(itemId, { ...s, qty: s.qty + l.quantity });
   }
   const returnedStock: { item: string; qty: number }[] = [];
   for (const id of [...stock.keys()].sort(ascending)) {

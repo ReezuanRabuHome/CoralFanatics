@@ -35,7 +35,16 @@ export const productInclude = (photos: number) =>
     variants: {
       where: { status: "ACTIVE" },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      select: { id: true, name: true, priceCents: true, inventoryItem: { select: { onHand: true, reserved: true, lowStockThreshold: true } } },
+      select: {
+        id: true,
+        name: true,
+        priceCents: true,
+        // Open outlets only: stock at a closed outlet isn't for sale until staff move it (outlets design).
+        inventoryItems: {
+          where: { outlet: { active: true } },
+          select: { onHand: true, reserved: true, lowStockThreshold: true, outlet: { select: { shortName: true, sortOrder: true } } },
+        },
+      },
     },
     images: { select: imageSelect, orderBy: imageOrder, take: photos },
   }) satisfies Prisma.ProductInclude;
@@ -221,8 +230,9 @@ export function toProductView(row: ProductRow, section: Section, tree: CategoryT
       id: v.id,
       name: v.name,
       priceCents: v.priceCents,
-      stock: Math.max(0, (v.inventoryItem?.onHand ?? 0) - (v.inventoryItem?.reserved ?? 0)),
-      lowStockThreshold: v.inventoryItem?.lowStockThreshold ?? 0,
+      // What can be bought: the sum across open outlets of each one's on hand less what checkouts hold there.
+      stock: v.inventoryItems.reduce((n, i) => n + Math.max(0, i.onHand - i.reserved), 0),
+      lowStockThreshold: v.inventoryItems.reduce((n, i) => Math.max(n, i.lowStockThreshold), 0),
     })),
     description: descriptionText(row.descriptionJson),
     highlights: row.highlights,

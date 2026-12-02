@@ -21,6 +21,12 @@ const outletOf = async (code: string) => (await db.specimen.findUniqueOrThrow({ 
 const draft = async (u: U, extra: Record<string, unknown> = {}) =>
   ok(await svc.createCoral(actorOf(u), { speciesId: await speciesId("fox-flame-acropora"), priceCents: 8_500, uploadIds: [], publish: false, ...extra })).code;
 
+/** Yishun empty of the seed's pieces and stock, so it can be closed. */
+async function emptyYishun() {
+  await db.specimen.updateMany({ where: { outletId: YISHUN }, data: { outletId: CHANGI_ROAD } });
+  await db.inventoryItem.updateMany({ where: { outletId: YISHUN }, data: { onHand: 0, reserved: 0 } });
+}
+
 beforeEach(async () => {
   await resetData();
   await seed(db);
@@ -41,7 +47,7 @@ describe("a coral's outlet", () => {
 
   test("a closed outlet takes no new corals", async () => {
     // Yishun is closed (nothing is there yet in this test's own corals: the seed's are moved off first).
-    await db.specimen.updateMany({ where: { outletId: YISHUN }, data: { outletId: CHANGI_ROAD } });
+    await emptyYishun();
     ok(await closeOutlet(actorOf(owner), { id: YISHUN }));
     expect(await svc.createCoral(actorOf(staff), { speciesId: await speciesId("fox-flame-acropora"), priceCents: 8_500, outletId: YISHUN })).toEqual({
       ok: false,
@@ -87,14 +93,14 @@ describe("moving a coral", () => {
       ok: false,
       error: "You don't have permission to move livestock.",
     });
-    await db.specimen.updateMany({ where: { outletId: YISHUN }, data: { outletId: CHANGI_ROAD } });
+    await emptyYishun();
     ok(await closeOutlet(actorOf(owner), { id: YISHUN }));
     expect(await svc.moveCoral(actorOf(staff), { code, outletId: YISHUN })).toEqual({ ok: false, error: "Yishun is closed." });
     expect(await db.inventoryMovement.count({ where: { type: "TRANSFER" } })).toBe(0);
   });
 
   test("closing an outlet that holds a coral is refused, naming it; once moved, the close goes through", async () => {
-    await db.specimen.updateMany({ where: { outletId: YISHUN }, data: { outletId: CHANGI_ROAD } });
+    await emptyYishun();
     const code = await draft(staff, { outletId: YISHUN });
     const refused = await closeOutlet(actorOf(owner), { id: YISHUN });
     expect(refused).toEqual({ ok: false, error: `Yishun still holds 1 coral (${code}). Move them to another outlet first.` });
@@ -103,7 +109,7 @@ describe("moving a coral", () => {
   });
 
   test("sold and lost pieces don't count as held", async () => {
-    await db.specimen.updateMany({ where: { outletId: YISHUN }, data: { outletId: CHANGI_ROAD } });
+    await emptyYishun();
     const lost = await draft(staff, { outletId: YISHUN });
     await db.specimen.update({ where: { code: lost }, data: { status: "UNAVAILABLE", unavailableReason: "LOST" } });
     expect(await closeOutlet(actorOf(owner), { id: YISHUN })).toEqual({ ok: true });

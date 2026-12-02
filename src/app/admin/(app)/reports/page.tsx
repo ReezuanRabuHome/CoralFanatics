@@ -315,6 +315,7 @@ async function Valuation({ actor }: { actor: Actor }) {
         items={[
           { label: "Value at cost", value: formatPrice(r.totalCents) },
           { label: "Units on hand", value: r.units },
+          ...r.byOutlet.map((o) => ({ label: `At ${o.outlet}`, value: `${formatPrice(o.valueCents)} (${o.units} units)` })),
         ]}
       />
       {r.noCost > 0 && (
@@ -331,16 +332,17 @@ async function Valuation({ actor }: { actor: Actor }) {
             { label: "Product" },
             { label: "Size" },
             { label: "SKU" },
+            { label: "Outlet" },
             { label: "On hand", numeric: true },
             { label: "Cost", numeric: true },
             { label: "Value", numeric: true },
           ]}
           rows={r.rows.map((x) => ({
-            key: x.sku,
+            key: `${x.sku}-${x.outlet}`,
             id: x.sku,
-            cells: [x.product, x.size, x.sku, x.onHand, formatPrice(x.costCents), formatPrice(x.valueCents)],
+            cells: [x.product, x.size, x.sku, x.outlet, x.onHand, formatPrice(x.costCents), formatPrice(x.valueCents)],
           }))}
-          foot={["Total", null, null, r.units, null, formatPrice(r.totalCents)]}
+          foot={["Total", null, null, null, r.units, null, formatPrice(r.totalCents)]}
         />
       )}
       <Capped show={r.capped} snapshot />

@@ -100,7 +100,7 @@ describe("Overview", () => {
         const v = await db.productVariant.create({
           data: { productId: p.id, name: "One", sku: `SKU-${slug}`, priceCents: 1_000, status: stock.variant ?? "ACTIVE" },
         });
-        await db.inventoryItem.create({ data: { variantId: v.id, onHand: stock.onHand, lowStockThreshold: stock.threshold ?? 0 } });
+        await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand: stock.onHand, lowStockThreshold: stock.threshold ?? 0 } });
       }
       if (withPhoto) await photo({ productId: p.id });
       return p;

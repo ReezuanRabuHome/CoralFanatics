@@ -4,7 +4,7 @@ import type { OrderStatus, PaymentStatus, Prisma } from "@/generated/prisma/clie
 import { prisma } from "@/lib/db";
 import { ORDER_CONFIRMATION_TEMPLATE, ORDER_NEW_OWNER_TEMPLATE, ORDER_PAID_LATE_TEMPLATE } from "@/modules/checkout/order-email";
 import { withDeadlockRetry } from "@/lib/db-retry";
-import { ascending } from "@/modules/checkout/service";
+import { ascending, planStock } from "@/modules/checkout/service";
 import { scrubHitPayPayload } from "@/modules/customers/anonymise";
 import { emailPayload } from "@/modules/orders/email";
 import { addReviewReason, isPaidStatus } from "@/modules/orders/fulfilment";
@@ -536,41 +536,55 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
     ORDER BY p.id FOR SHARE OF p`;
   const lines = await tx.orderItem.findMany({
     where: { orderId: o.id },
-    select: {
-      id: true,
-      specimenId: true,
-      variantId: true,
-      quantity: true,
-      unitPriceCents: true,
-      lineTotalCents: true,
-      variant: { select: { inventoryItem: { select: { id: true } } } },
-    },
+    select: { id: true, specimenId: true, variantId: true, quantity: true, unitPriceCents: true, lineTotalCents: true },
   });
-  const stock = new Map<string, { qty: number; amountCents: number }>();
-  for (const l of lines.filter((x) => x.variantId)) {
-    const itemId = l.variant?.inventoryItem?.id ?? null;
-    if (!itemId) throw new WebhookInvariantError(`${o.number}: an order line has no stock row`);
-    const s = stock.get(itemId) ?? { qty: 0, amountCents: 0 };
-    stock.set(itemId, { qty: s.qty + l.quantity, amountCents: s.amountCents + l.lineTotalCents });
-  }
-  const stockIds = [...stock.keys()].sort(ascending);
+  const sizeLines = lines.flatMap((l) => (l.variantId && !l.specimenId ? [{ ...l, variantId: l.variantId }] : []));
   const corals = lines.flatMap((l) => (l.specimenId ? [{ ...l, specimenId: l.specimenId }] : [])).sort((a, b) => ascending(a.specimenId, b.specimenId));
   const holds =
     mode === "held"
       ? await tx.stockReservation.findMany({ where: { orderId: o.id, status: "ACTIVE" }, select: { id: true, inventoryItemId: true, quantity: true } })
       : [];
 
-  // 3. Lock and check: stock rows ascending, then corals ascending.
+  // 3. Lock and check: stock rows ascending, then corals ascending. Each size's units come from the rows they were
+  //    held at ("held": its ACTIVE reservations, one per stock row, possibly at several outlets), or, for a late
+  //    payment, from the rows allocate picks now (the collection outlet first, then the most stocked).
   let ok = true;
-  for (const id of stockIds) {
-    const want = stock.get(id)!.qty;
-    const [row] = await tx.$queryRaw<{ onHand: number; reserved: number }[]>`SELECT "onHand", "reserved" FROM "InventoryItem" WHERE id = ${id} FOR UPDATE`;
-    if (!row) ok = false;
-    else if (mode === "held") {
-      const held = holds.filter((h) => h.inventoryItemId === id).reduce((n, h) => n + h.quantity, 0);
-      if (held !== want || row.reserved < want || row.onHand < want) ok = false;
-    } else if (row.onHand - row.reserved < want) ok = false;
+  const stock = new Map<string, { qty: number; amountCents: number }>();
+  const take = (itemId: string, qty: number, unitCents: number) => {
+    const s = stock.get(itemId) ?? { qty: 0, amountCents: 0 };
+    stock.set(itemId, { qty: s.qty + qty, amountCents: s.amountCents + qty * unitCents });
+  };
+  if (mode === "held") {
+    const ids = [...new Set(holds.map((h) => h.inventoryItemId))].sort(ascending);
+    const rows = new Map<string, { onHand: number; reserved: number; variantId: string }>();
+    for (const id of ids) {
+      const [row] = await tx.$queryRaw<{ onHand: number; reserved: number; variantId: string }[]>`
+        SELECT "onHand", "reserved", "variantId" FROM "InventoryItem" WHERE id = ${id} FOR UPDATE`;
+      if (row) rows.set(id, row);
+      else ok = false;
+    }
+    for (const l of sizeLines) {
+      const mine = holds.filter((h) => rows.get(h.inventoryItemId)?.variantId === l.variantId);
+      if (mine.reduce((n, h) => n + h.quantity, 0) !== l.quantity) ok = false;
+      for (const h of mine) take(h.inventoryItemId, h.quantity, l.unitPriceCents);
+    }
+    for (const [id, { qty }] of stock) {
+      const row = rows.get(id)!;
+      if (row.reserved < qty || row.onHand < qty) ok = false;
+    }
+  } else if (sizeLines.length) {
+    const planned = await planStock(
+      tx,
+      sizeLines.map((l) => ({ variantId: l.variantId, qty: l.quantity })),
+      null, // the collection outlet, once orders carry one (outlets design, decision 5)
+    );
+    for (const l of sizeLines) {
+      const rows = planned.plan.get(l.variantId);
+      if (!rows) ok = false;
+      else for (const r of rows) take(r.id, r.qty, l.unitPriceCents);
+    }
   }
+  const stockIds = [...stock.keys()].sort(ascending);
   for (const c of corals) {
     const [row] = await tx.$queryRaw<{ status: string; reservedOrderId: string | null }[]>`
       SELECT "status"::text AS status, "reservedOrderId" FROM "Specimen" WHERE id = ${c.specimenId} FOR UPDATE`;

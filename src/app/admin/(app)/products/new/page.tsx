@@ -5,6 +5,7 @@ import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { listBrands } from "@/modules/catalog/brands";
 import { listCategoryTree } from "@/modules/catalog/categories";
 import { productCategoryChoices } from "../category-choices";
+import { activeOutlets } from "@/modules/outlets/read";
 import { ProductForm } from "../ProductForm";
 
 export const metadata: Metadata = { title: "New product" };
@@ -30,6 +31,7 @@ export default async function NewProductPage() {
           archive: await isActorAllowed(actor, "catalog.archive"),
           price: await isActorAllowed(actor, "catalog.price"),
         }}
+        outlets={(await activeOutlets()).map((o) => ({ id: o.id, name: o.name }))}
       />
     </div>
   );

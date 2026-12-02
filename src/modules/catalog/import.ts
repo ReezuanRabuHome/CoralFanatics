@@ -19,6 +19,11 @@ import { suggestSku } from "./sku";
  */
 
 export const COLUMNS = ["category path", "name", "brand", "size", "sku", "price", "compare at", "stock", "low stock at", "description", "livestock"] as const;
+/**
+ * An optional last column (outlets design): the outlet the size's opening stock is at, by its name or short name.
+ * Empty, or a file without the column, means the first open outlet.
+ */
+export const OUTLET_COLUMN = "outlet";
 export const MAX_ROWS = 2000;
 export const MAX_BYTES = 1_000_000;
 /** The size a product gets when its row leaves "size" empty. */
@@ -40,6 +45,8 @@ export type ImportRow = {
   sku?: string;
   priceCents?: number;
   stock?: number;
+  /** Where the opening stock goes: the outlet's name. */
+  outlet?: string;
 };
 export type ImportSummary = { products: number; sizes: number; errors: number };
 /** `ready`: no row has an error, so Import can be pressed. (Not `ok`, which the Result shape already uses.) */
@@ -82,17 +89,25 @@ type Snapshot = {
   skus: Set<string>;
   /** Existing products, by category id and lower-cased name. */
   products: Set<string>;
+  /** Outlets by lower-cased name, short name and slug. */
+  outlets: Map<string, { id: string; name: string; active: boolean }>;
+  /** Where opening stock goes when a row names no outlet. */
+  firstOpen: { id: string; name: string } | null;
 };
 const fold = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 const productKey = (categoryId: string, name: string) => `${categoryId}\u0000${fold(name)}`;
 
 async function snapshot(db: Tx | typeof prisma): Promise<Snapshot> {
-  const [cats, brands, variants, products] = await Promise.all([
+  const [cats, brands, variants, products, outletRows] = await Promise.all([
     db.category.findMany({ select: { id: true, name: true, slug: true, parentId: true } }),
     db.brand.findMany({ select: { id: true, name: true } }),
     db.productVariant.findMany({ select: { sku: true } }),
     db.product.findMany({ select: { categoryId: true, name: true } }),
+    db.outlet.findMany({ select: { id: true, name: true, shortName: true, slug: true, active: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
   ]);
+  const outlets = new Map<string, { id: string; name: string; active: boolean }>();
+  for (const o of outletRows) for (const k of [o.name, o.shortName, o.slug]) outlets.set(fold(k), { id: o.id, name: o.name, active: o.active });
+  const open = outletRows.find((o) => o.active);
   const byId = new Map(cats.map((c) => [c.id, c]));
   const categories = new Map<string, Category | null>();
   for (const c of cats) {
@@ -107,6 +122,8 @@ async function snapshot(db: Tx | typeof prisma): Promise<Snapshot> {
     brands: new Map(brands.map((b) => [fold(b.name), b])),
     skus: new Set(variants.map((v) => v.sku.toUpperCase())),
     products: new Set(products.map((p) => productKey(p.categoryId, p.name))),
+    outlets,
+    firstOpen: open ? { id: open.id, name: open.name } : null,
   };
 }
 
@@ -160,9 +177,10 @@ type Parsed = {
   lowStock: number;
   description: string;
   livestock?: boolean;
+  outlet?: { id: string; name: string };
 };
 
-function readRow(row: CsvRow, snap: Snapshot): Parsed {
+function readRow(row: CsvRow, snap: Snapshot, width: number): Parsed {
   const cell = (i: number) => (row.cells[i] ?? "").trim();
   const errors: string[] = [];
   const out: Parsed = {
@@ -230,7 +248,19 @@ function readRow(row: CsvRow, snap: Snapshot): Parsed {
   else if (NO.has(live)) out.livestock = false;
   else if (live) errors.push(`Livestock should be yes or no, not "${cell(10)}".`);
 
-  if (row.cells.slice(COLUMNS.length).some((c) => c.trim())) {
+  if (width > COLUMNS.length) {
+    const named = cell(COLUMNS.length);
+    if (named) {
+      const o = snap.outlets.get(fold(named));
+      if (!o) errors.push(`Unknown outlet "${named}". Use an outlet's name from Settings → Outlets, like Changi Road or Yishun.`);
+      else if (!o.active) errors.push(`${o.name} is closed. Choose an open outlet for the opening stock.`);
+      else out.outlet = { id: o.id, name: o.name };
+    }
+  }
+  out.outlet ??= snap.firstOpen ?? undefined;
+  if (!out.outlet && out.stock > 0) errors.push("There is no open outlet for the opening stock. Open one in Settings → Outlets first.");
+
+  if (row.cells.slice(width).some((c) => c.trim())) {
     errors.push("This row has more columns than the header. A comma that isn't inside quotes splits a field.");
   }
   return out;
@@ -265,14 +295,16 @@ function plan(text: string, snap: Snapshot): Plan {
   }
   if (!all.length) refuse("The file is empty.");
   const header = all[0]!.cells.map(fold);
-  if (COLUMNS.some((c, i) => header[i] !== c) || header.slice(COLUMNS.length).some(Boolean)) {
-    refuse(`Line ${all[0]!.line} must be the header: ${COLUMNS.join(", ")}. Download the template to start from it.`);
+  // The outlet column is optional: files made before it existed still import (their stock goes to the first open outlet).
+  const width = header[COLUMNS.length] === OUTLET_COLUMN ? COLUMNS.length + 1 : COLUMNS.length;
+  if (COLUMNS.some((c, i) => header[i] !== c) || header.slice(width).some(Boolean)) {
+    refuse(`Line ${all[0]!.line} must be the header: ${COLUMNS.join(", ")} (and, if you like, ${OUTLET_COLUMN}). Download the template to start from it.`);
   }
   const data = all.slice(1).filter((r) => r.cells.some((c) => c.trim()));
   if (!data.length) refuse("The file has a header but no products.");
   if (data.length > MAX_ROWS) refuse(`The file has ${plural(data.length, "row")}. Import up to 2,000 at a time.`);
 
-  const parsed = data.map((r) => readRow(r, snap));
+  const parsed = data.map((r) => readRow(r, snap, width));
 
   // Rows with the same category, name and brand are one product; its sizes, description and livestock must agree.
   const groups = new Map<string, Group>();
@@ -337,7 +369,14 @@ function plan(text: string, snap: Snapshot): Plan {
       continue;
     }
     const key = keyOf.get(p)!;
-    rows.push({ ...base, outcome: started.has(key) ? "new size" : "new product", sku: p.sku, priceCents: p.priceCents, stock: p.stock });
+    rows.push({
+      ...base,
+      outcome: started.has(key) ? "new size" : "new product",
+      sku: p.sku,
+      priceCents: p.priceCents,
+      stock: p.stock,
+      outlet: p.outlet?.name,
+    });
     started.add(key);
     sizes++;
   }
@@ -388,6 +427,7 @@ export function commitImport(actor: Actor, csvText: string, fileName = ""): Prom
               compareAtPriceCents: r.compareAtPriceCents,
               lowStockThreshold: r.lowStock,
               openingStock: r.stock,
+              openingOutletId: r.outlet?.id,
             })),
           })),
           OPENING_NOTE,
