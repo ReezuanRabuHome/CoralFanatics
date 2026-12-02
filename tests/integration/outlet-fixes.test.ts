@@ -186,7 +186,9 @@ describe("M2: collection hours are checked in the transaction; an hours edit war
   test("a booking made against hours that changed in the meantime is refused", async () => {
     await db.specimen.update({ where: { id: coral.id }, data: { outletId: CHANGI_ROAD } });
     // The shopper picked an evening window at Changi; the Owner has since closed Changi at 4pm (another process, cache).
-    const input = order();
+    // A day after today, so the same-day cut-off can't refuse the date first (CI runs at any hour).
+    const later = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS).at(-1)!;
+    const input = order({ date: later.value });
     await db.outlet.update({
       where: { id: CHANGI_ROAD },
       data: { hours: Object.fromEntries(Object.keys(CHANGI_HOURS).map((d) => [d, { opens: "12:00", closes: "16:00" }])) },
