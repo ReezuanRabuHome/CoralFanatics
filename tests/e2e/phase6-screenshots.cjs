@@ -8,7 +8,9 @@
  *
  * Adds the journey orders first (`npm run e2e:setup -- --paid-orders`, paid and scheduled today, written straight to
  * the test database), then writes <n>-<screen>-<desktop|ipad|phone>.jpg: the Overview, the orders list, an order, its
- * packing slip, the customers list, a customer with the PDPA tools, Reports, Settings, the audit log and System.
+ * packing slip, the customers list, a customer with the PDPA tools, Reports, Settings, the audit log and System; then
+ * the outlets screens: Settings → Outlets, Inventory by outlet, a collection order with its moves, the livestock board
+ * with its Outlet column, and the shop's outlet filter and "At Yishun".
  * Re-run e2e:setup before running it again.
  */
 const fs = require("node:fs");
@@ -82,6 +84,13 @@ async function freshCode(secret) {
         await page.locator("[data-audit-id]").filter({ visible: true }).first().getByText("Show details").click();
       });
       await shot("10-system", "/admin/system");
+      // The outlets screens (outlets design, 2 Dec).
+      await shot("11-outlets", "/admin/settings/outlets");
+      await shot("12-inventory-outlets", "/admin/inventory");
+      await shot("13-order-collection-moves", `/admin/orders/${ORDERS.collection}`);
+      await shot("14-livestock-outlets", "/admin/livestock?status=ALL&view=table");
+      await shot("15-shop-equipment-yishun", "/equipment?outlet=yishun");
+      await shot("16-shop-coral", "/corals/sps/yellow-purple-acropora/cf-sps-0144");
       await context.close();
     }
   } finally {

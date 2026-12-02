@@ -83,7 +83,7 @@ Agree this with the owner first. Everything written after the backup was taken (
    dc up -d
    ```
 6. **Take the key away.**
-7. **Catch up on what the backup missed.** In HitPay's dashboard, list the payments made after the backup's time. Each one is an order the shop no longer has: contact the customer, and refund or re-enter it with the owner. Re-enter stock changes and new corals from the day. Photos uploaded after the backup stay in R2 unused (harmless); photos deleted after it show as missing on the corals that the backup brings back.
+7. **Catch up on what the backup missed.** In HitPay's dashboard, list the payments made after the backup's time. Each one is an order the shop no longer has: contact the customer, and refund or re-enter it with the owner. Re-enter stock changes, moves between outlets and new corals from the day. Photos uploaded after the backup stay in R2 unused (harmless); photos deleted after it show as missing on the corals that the backup brings back.
 
 ## How to check it worked
 

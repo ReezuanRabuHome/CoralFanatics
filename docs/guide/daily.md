@@ -19,7 +19,7 @@ Each coral is a single piece with its own ID, for example `CF-SPS-0142`. The ID 
 1. Press **New coral** at the top of any admin page.
 2. Under **1. Photos**, press **Take photos** to use the camera, or **Choose from library**. Up to 8. They upload while you carry on. Photos are never recoloured or cropped, so take them under the light you want shoppers to see.
 3. Under **2. Species**, type part of the name, for example "fox flame", and pick it from the list. If it isn't there, press **New species** and fill in its details once; every coral of that species then shares them.
-4. Under **3. Price and details**, enter the **Price (S$)**, and if you like the **Approximate size** and **Notes for this piece** (notes are shown on the shop).
+4. Under **3. Price and details**, choose the **Outlet** where the piece is (it starts at the outlet you used last), then enter the **Price (S$)**, and if you like the **Approximate size** and **Notes for this piece** (notes are shown on the shop).
 5. Press **Publish now** to put it on sale, or **Save as draft** to finish later. Publishing needs at least one photo. Staff can publish new corals, with the price they set, unless the Owner has turned off **Publish** for Staff; then **Publish now** isn't there, so press **Save as draft** and the Owner publishes it. Once a coral has been on sale, only the Owner (or Staff with **Change prices**) can change its price.
 6. You land on the coral's page, with its new ID.
 
@@ -28,6 +28,24 @@ Each coral is a single piece with its own ID, for example `CF-SPS-0142`. The ID 
 There is a screen recording of these steps on an iPad in the docs folder: [adding a coral](../design/phase3/new-coral-ipad.webm).
 
 To list another piece of the same species, open a coral and press **Duplicate as new coral**: same species, new photos, a new ID, as a draft.
+
+## Moving items between outlets
+
+The shop has two outlets, Changi Road (Hexacube) and Yishun. Every coral, and every unit of stock, is at one of them, and shoppers see where ("At Yishun", "In stock at Changi Road, Yishun"). When you carry something to the other outlet, record it so the shop stays right.
+
+A coral or unique fish:
+
+1. Open it on **Livestock**.
+2. Under **Outlet**, choose the outlet in **Move to outlet** and press **Move**.
+3. Its page now says where it is, and its history says "Moved from … to …".
+
+Counted stock:
+
+1. **Inventory**. Each size has one row per outlet; the **Outlet** filter shows one outlet's rows.
+2. On the row you are taking stock from, press **Move**.
+3. Choose **To outlet** and the **Quantity**, and press **Move stock**. Both rows change together, and the history shows the move at both outlets.
+
+What is in a customer's checkout can't be moved: wait for the order, or move what is left. An order collected at one outlet with items at the other lists what to bring under **To bring to …** on the order and the packing slip, for example "Move CF-SPS-0142 from Yishun to Changi Road". Move a coral with **Move to outlet** when you carry it over; for stock already sold to the order, just bring it.
 
 ## Marking a coral sold in store
 
@@ -58,18 +76,18 @@ To put it back, press **Make available**. "Lost" can only be reversed by the Own
 
 Dry goods, and fish or inverts sold by quantity, are counted rather than listed one by one.
 
-1. **Inventory**, find the product and size, and press **Adjust**.
+1. **Inventory**, find the product and size at your outlet (the **Outlet** filter helps), and press **Adjust**.
 2. **Reason:** **In-store sale**.
 3. **Quantity**. If the Owner lets you change prices, also the **Price paid (S$)** (leave it blank for the list price); otherwise the sale is recorded at the list price, and the Owner records a different one.
 4. Press **Save**. The stock goes down and the sale goes into the history (the till sheet).
 
 ## Preparing and handing over orders
 
-Paid online orders wait under **Orders > To fulfil**. **Today's collections** and **Today's deliveries** show what is due today.
+Paid online orders wait under **Orders > To fulfil**. **Today's collections** and **Today's deliveries** show what is due today. On **Today's collections**, press your outlet's name to see only the collections at your outlet.
 
 ![The orders list on an iPad](../design/phase6/2-orders-list-ipad.jpg)
 
-1. Open the order. The top shows the payment, the fulfilment step and whether it is a collection or a delivery.
+1. Open the order. The top shows the payment, the fulfilment step and whether it is a collection or a delivery. A collection names the outlet it is collected from; each line says where it is held (a delivery's, where it comes from). Bring anything listed under **To bring to …** to the collection outlet first.
 2. Press **Mark preparing** and confirm.
 3. Press **Print packing slip** if you want a paper copy to pack from.
 4. When it is packed:
@@ -87,7 +105,7 @@ If an order shows **Needs review** (for example it was paid twice, or paid after
 
 When you count a shelf:
 
-1. **Inventory**, find the size, and press **Adjust**.
+1. **Inventory**, find the size at your outlet, and press **Adjust**. Each outlet is counted on its own.
 2. **Reason:** **Count correction**.
 3. **Counted number:** what is on the shelf. The difference is recorded for you.
 4. Press **Save**. If the number matches, nothing changes.
@@ -99,10 +117,11 @@ The **Low** and **Out** filters on Inventory show what needs reordering. The Ove
 ## Receiving a delivery
 
 1. **Inventory**, then **Receive stock**.
-2. **Search sizes** by product, size or SKU, and tap each size that arrived to add it.
-3. Enter the **Quantity received** for each.
-4. Add a **Reference**, for example the supplier's invoice number, and a **Note** if useful.
-5. Press **Receive**. All the sizes go up together, under one reference.
+2. Under **Arrived at**, choose the outlet the delivery came to.
+3. **Search sizes** by product, size or SKU, and tap each size that arrived to add it. A size the outlet never had before gets its own stock row there.
+4. Enter the **Quantity received** for each.
+5. Add a **Reference**, for example the supplier's invoice number, and a **Note** if useful.
+6. Press **Receive**. All the sizes go up together at that outlet, under one reference.
 
 ![Receive stock on an iPad](../design/phase3-part2/receive-ipad.jpg)
 

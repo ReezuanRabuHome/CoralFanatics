@@ -46,6 +46,16 @@ Also on Settings:
 - **Payments:** whether HitPay is "Live" or "Sandbox", and whether the key and salt are set (never their values), with the last webhook received.
 - **Store details, fulfilment and policies:** read-only for now. The two stores' addresses and opening hours are **Confirmed**. Anything marked **To be confirmed** is still waiting for your answer, including which store handles collections.
 
+## Outlets
+
+**Settings > Outlets** lists the shop's outlets: their address, opening hours and what each one holds. Only the Owner changes them.
+
+- **Add outlet:** its name (for example "Changi Road (Hexacube)"), a **Short name** shoppers read ("At Changi Road"), the street address, postal code and the opening hours of each day (untick a day it is closed). Shoppers see it straight away: in the footer, on the homepage and at checkout.
+- **Edit:** change any of these. Opening hours set the collection times shoppers can choose: each open day is split in two at about its middle (12pm to 8pm gives 12:00 – 16:00 and 16:00 – 20:00), and same-day collection closes 2 hours before a time ends.
+- **Close outlet:** shoppers stop seeing it and can't collect there; its history stays. It can only be closed once it holds no corals and no stock and has no collections waiting: the message says what is still there, so Staff can move it first. **Reopen** brings it back.
+
+Every change is in the audit log. The delivery fee is set in the code (S$15, free from S$200 of items), not here.
+
 ## Refunds and cancellations
 
 Money always goes back through **HitPay's dashboard first**. The admin then records what you did, so the reports and the order match. The admin never sends money itself.
