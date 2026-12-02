@@ -34,6 +34,8 @@ const coral = (status: SpecimenView["status"], over: Partial<SpecimenView> = {})
   listedDaysAgo: 0,
   photo,
   photos: [photo],
+  outlet: "Changi Road",
+  outletSlug: "changi-road",
   ...over,
 });
 
@@ -43,9 +45,10 @@ const product = (stocks: number[], over: Partial<ProductView> = {}): ProductView
   name: "Reef Salt Mix",
   brand: "Acme",
   section: "equipment",
+  stockAt: [],
   subCategory: "Salt",
   isLivestock: false,
-  variants: stocks.map((stock, i) => ({ id: `v${i}`, name: `Size ${i}`, priceCents: 8500 + i * 5, stock, lowStockThreshold: 2 })),
+  variants: stocks.map((stock, i) => ({ id: `v${i}`, name: `Size ${i}`, priceCents: 8500 + i * 5, stock, lowStockThreshold: 2, stockAt: [] })),
   description: "Salt for reef tanks.",
   highlights: [],
   careFacts: {},

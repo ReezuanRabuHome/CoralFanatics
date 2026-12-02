@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { MediaPhoto } from "@/components/MediaPhoto";
 import { IdDecode } from "@/components/motion/IdDecode";
-import { fromPrice, productHref, specimenHref, totalStock } from "@/modules/storefront/map";
+import { fromPrice, productHref, specimenHref, stockAtText, totalStock } from "@/modules/storefront/map";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import type { ProductView, SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
@@ -29,7 +29,7 @@ function NewLabel() {
 const titleClass = "font-heading text-[19px] leading-tight font-medium tracking-[-0.01em]";
 
 /** What a coral card needs from the shop's view of a coral. */
-export type CardSpecimen = Pick<SpecimenView, "code" | "speciesSlug" | "species" | "type" | "priceCents" | "status" | "listedDaysAgo" | "photo">;
+export type CardSpecimen = Pick<SpecimenView, "code" | "speciesSlug" | "species" | "type" | "priceCents" | "status" | "listedDaysAgo" | "photo" | "outlet">;
 
 export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen; className?: string; tabIndex?: number }) {
   const sold = s.status === "SOLD";
@@ -53,6 +53,11 @@ export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen;
             <IdDecode code={s.code} />
           </p>
           <p className="tabular mt-3 text-[17px]">{formatPriceShort(s.priceCents)}</p>
+          {!sold && (
+            <p className="t-small mt-1 text-fg-2" data-outlet="">
+              At {s.outlet}
+            </p>
+          )}
           <Availability text={note} />
         </div>
       </div>
@@ -61,7 +66,7 @@ export function SpecimenCard({ s, className = "", tabIndex }: { s: CardSpecimen;
 }
 
 /** What a product card needs from the shop's view of a product. */
-export type CardProduct = Pick<ProductView, "slug" | "name" | "section" | "isLivestock" | "brand" | "scientificName" | "variants" | "photo">;
+export type CardProduct = Pick<ProductView, "slug" | "name" | "section" | "isLivestock" | "brand" | "scientificName" | "variants" | "photo" | "stockAt">;
 
 export function ProductCard({ p, className = "" }: { p: CardProduct; className?: string }) {
   const stock = totalStock(p);
@@ -92,6 +97,7 @@ export function ProductCard({ p, className = "" }: { p: CardProduct; className?:
             {multi ? "From " : ""}
             {formatPriceShort(fromPrice(p))}
           </p>
+          <Availability text={stock > 0 ? stockAtText(p.stockAt) : null} />
           <Availability text={note} />
         </div>
       </div>

@@ -133,6 +133,11 @@ export default async function SpecimenPage({ params }: { params: Params }) {
               <StatusFlip status={s.status} />
             </div>
             <p className="t-small mt-1 text-fg-2">One of a kind. {statusCopy[s.status]}</p>
+            {s.status !== "SOLD" && (
+              <p className="t-small mt-1 text-fg-2" data-outlet="">
+                At {s.outlet}
+              </p>
+            )}
             <p className="t-small mt-1 text-fg-3">{policies.priceNote}</p>
 
             <div className="mt-8">

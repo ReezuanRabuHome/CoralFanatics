@@ -7,6 +7,7 @@ import { JsonLd } from "@/components/store/JsonLd";
 import { breadcrumbJsonLd, pageMetadata } from "@/modules/storefront/seo";
 import { coralNavLabel } from "@/modules/storefront/map";
 import { getCoralType, listCoralTypes, listCorals } from "@/modules/storefront/corals";
+import { activeOutlets } from "@/modules/outlets/read";
 
 /** Shoppers see live status: this page is read from the database on every visit. */
 export const dynamic = "force-dynamic";
@@ -21,13 +22,15 @@ export default async function CoralTypePage({
   searchParams,
 }: {
   params: Promise<{ type: string }>;
-  searchParams: Promise<{ type?: string | string[] }>;
+  searchParams: Promise<{ type?: string | string[]; outlet?: string | string[] }>;
 }) {
   const { type } = await params;
   const meta = await getCoralType(type);
   if (!meta) notFound();
-  const [types, items, query] = await Promise.all([listCoralTypes(), listCorals(type), searchParams]);
+  const [types, items, query, open] = await Promise.all([listCoralTypes(), listCorals(type), searchParams, activeOutlets()]);
   const initialType = typeof query.type === "string" ? query.type : undefined;
+  const initialOutlet = typeof query.outlet === "string" ? query.outlet : undefined;
+  const outlets = open.map((o) => ({ slug: o.slug, name: o.shortName }));
 
   return (
     <div className="bg-surface">
@@ -51,7 +54,13 @@ export default async function CoralTypePage({
         <div className="mb-8 border-b border-line">
           <SubNav current={`/corals/${type}`} items={types.map((t) => ({ label: coralNavLabel(t.label), href: `/corals/${t.slug}` }))} />
         </div>
-        <CoralListing key={initialType ?? ""} items={items} initialType={initialType} />
+        <CoralListing
+          key={`${initialType ?? ""}|${initialOutlet ?? ""}`}
+          items={items}
+          initialType={initialType}
+          initialOutlet={initialOutlet}
+          outlets={outlets}
+        />
       </div>
     </div>
   );

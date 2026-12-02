@@ -9,6 +9,7 @@ import {
   listedChildren,
   toProductView,
   toSpecimenView,
+  stockAtText,
   type CategoryNode,
   type ProductRow,
   type SpecimenRow,
@@ -34,6 +35,7 @@ const row = (careProfile: unknown): SpecimenRow => ({
   code: "CF-SPS-0146",
   productId: "p1",
   outletId: "outlet_changi_road",
+  outlet: { shortName: "Changi Road", slug: "changi-road", sortOrder: 0 },
   priceCents: 15000,
   costCents: null,
   status: "AVAILABLE",
@@ -175,5 +177,65 @@ describe("toProductView care", () => {
     const v = toProductView(prow(null), "fish", tree);
     expect(v.careFacts).toEqual({});
     expect(v.reefSafe).toBeUndefined();
+  });
+});
+
+describe("where things are (outlets design, decision 4)", () => {
+  test("a coral says the outlet it is at, by its short name", () => {
+    const v = toSpecimenView(row(null), tree, at("2026-12-01T03:00:00Z"));
+    expect(v.outlet).toBe("Changi Road");
+    expect(v.outletSlug).toBe("changi-road");
+  });
+
+  test("a product lists the outlets with any size in stock, in the shop's order; none when sold out", () => {
+    const item = (onHand: number, reserved: number, shortName: string, slug: string, sortOrder: number) => ({
+      onHand,
+      reserved,
+      lowStockThreshold: 0,
+      outlet: { shortName, slug, sortOrder },
+    });
+    const p = (variants: unknown[]) =>
+      ({
+        id: "p1",
+        slug: "reef-salt",
+        name: "Reef Salt",
+        scientificName: null,
+        categoryId: "acro",
+        isLivestock: false,
+        careProfile: null,
+        brand: null,
+        variants,
+        images: [],
+        descriptionJson: null,
+        highlights: [],
+        specs: null,
+      }) as unknown as ProductRow;
+    const v = toProductView(
+      p([
+        { id: "a", name: "7 kg", priceCents: 4800, inventoryItems: [item(2, 0, "Yishun", "yishun", 1), item(1, 1, "Changi Road", "changi-road", 0)] },
+        { id: "b", name: "22 kg", priceCents: 12000, inventoryItems: [item(3, 0, "Changi Road", "changi-road", 0)] },
+      ]),
+      "equipment",
+      tree,
+    );
+    expect(v.stockAt).toEqual([
+      { slug: "changi-road", name: "Changi Road" },
+      { slug: "yishun", name: "Yishun" },
+    ]);
+    expect(v.variants.map((x) => x.stock)).toEqual([2, 3]);
+    expect(
+      toProductView(p([{ id: "a", name: "7 kg", priceCents: 4800, inventoryItems: [item(1, 1, "Yishun", "yishun", 1)] }]), "equipment", tree).stockAt,
+    ).toEqual([]);
+  });
+
+  test("the outlet words read plainly", () => {
+    expect(stockAtText([{ slug: "changi-road", name: "Changi Road" }])).toBe("In stock at Changi Road");
+    expect(
+      stockAtText([
+        { slug: "changi-road", name: "Changi Road" },
+        { slug: "yishun", name: "Yishun" },
+      ]),
+    ).toBe("In stock at Changi Road, Yishun");
+    expect(stockAtText([])).toBeNull();
   });
 });

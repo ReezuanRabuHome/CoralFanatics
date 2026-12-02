@@ -5,7 +5,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { coralCopyFor } from "@/config/coral-copy";
 import { parseDescription } from "@/modules/catalog/description";
-import type { CareFacts, PhotoRef, ProductView, Section, SpecimenView } from "./types";
+import type { CareFacts, OutletRef, PhotoRef, ProductView, Section, SpecimenView } from "./types";
 
 // ── What the data layer loads ──
 
@@ -24,6 +24,7 @@ const imageOrder = [{ sortOrder: "asc" }, { createdAt: "asc" }] satisfies Prisma
 export const specimenInclude = (photos: number) =>
   ({
     product: { select: { slug: true, name: true, scientificName: true, categoryId: true, careProfile: true, colourTags: true, descriptionJson: true } },
+    outlet: { select: { shortName: true, slug: true, sortOrder: true } },
     images: { select: imageSelect, orderBy: imageOrder, take: photos },
   }) satisfies Prisma.SpecimenInclude;
 export type SpecimenRow = Prisma.SpecimenGetPayload<{ include: ReturnType<typeof specimenInclude> }>;
@@ -42,7 +43,7 @@ export const productInclude = (photos: number) =>
         // Open outlets only: stock at a closed outlet isn't for sale until staff move it (outlets design).
         inventoryItems: {
           where: { outlet: { active: true } },
-          select: { onHand: true, reserved: true, lowStockThreshold: true, outlet: { select: { shortName: true, sortOrder: true } } },
+          select: { onHand: true, reserved: true, lowStockThreshold: true, outlet: { select: { shortName: true, slug: true, sortOrder: true } } },
         },
       },
     },
@@ -212,6 +213,8 @@ export function toSpecimenView(row: SpecimenRow, tree: CategoryTree, now: Date =
     ...(photos[0] ? { photo: photos[0] } : {}),
     photos,
     ...(text ? { description: parseDescription(text) } : {}),
+    outlet: row.outlet.shortName,
+    outletSlug: row.outlet.slug,
   };
 }
 
@@ -233,6 +236,10 @@ export function toProductView(row: ProductRow, section: Section, tree: CategoryT
       // What can be bought: the sum across open outlets of each one's on hand less what checkouts hold there.
       stock: v.inventoryItems.reduce((n, i) => n + Math.max(0, i.onHand - i.reserved), 0),
       lowStockThreshold: v.inventoryItems.reduce((n, i) => Math.max(n, i.lowStockThreshold), 0),
+      stockAt: [...v.inventoryItems]
+        .filter((i) => i.onHand - i.reserved > 0)
+        .sort((a, b) => a.outlet.sortOrder - b.outlet.sortOrder)
+        .map((i) => i.outlet.shortName),
     })),
     description: descriptionText(row.descriptionJson),
     highlights: row.highlights,
@@ -242,8 +249,21 @@ export function toProductView(row: ProductRow, section: Section, tree: CategoryT
     ...(photos[0] ? { photo: photos[0] } : {}),
     photos,
     representativePhoto: row.images[0]?.isRepresentative ?? false,
+    stockAt: stockAt(row),
   };
 }
+
+/** The open outlets (the rows are read at open outlets only) where any of the product's sizes can be bought now. */
+function stockAt(row: ProductRow): OutletRef[] {
+  const found = new Map<string, { ref: OutletRef; order: number }>();
+  for (const v of row.variants)
+    for (const i of v.inventoryItems ?? [])
+      if (i.onHand - i.reserved > 0) found.set(i.outlet.slug, { ref: { slug: i.outlet.slug, name: i.outlet.shortName }, order: i.outlet.sortOrder });
+  return [...found.values()].sort((a, b) => a.order - b.order || a.ref.name.localeCompare(b.ref.name)).map((x) => x.ref);
+}
+
+/** "In stock at Changi Road, Yishun", or null when no outlet has any. Plain words, no badge (design rules). */
+export const stockAtText = (at: OutletRef[]): string | null => (at.length ? `In stock at ${at.map((o) => o.name).join(", ")}` : null);
 
 // ── Links and sums (safe in client components) ──
 

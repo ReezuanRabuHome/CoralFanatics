@@ -105,6 +105,47 @@ async function payAtHitPay(page) {
     expect((await cards.count()) === before, "clear all did not restore results");
   });
 
+  await check("A shopper filters by outlet: corals at Yishun, products in stock there, on a phone and with the keyboard", async () => {
+    // Coral listing: the Outlet group in the filter sheet, written into the address.
+    await m.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    await m.getByRole("button", { name: /^Filter/ }).click();
+    const sheet = m.getByRole("dialog", { name: "Filter corals" });
+    await sheet.getByRole("button", { name: /^Yishun/ }).click();
+    await m.getByRole("button", { name: /^Show \d+ results/ }).click();
+    await m.waitForURL(/outlet=yishun/);
+    const outlets = await m.locator("main ul li a[href*='/corals/'] [data-outlet]").allInnerTexts();
+    expect(outlets.length > 0 && outlets.every((t) => t.trim() === "At Yishun"), `coral outlets after the filter: ${outlets.join(", ")}`);
+    let wide = await m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(!wide, "the coral listing scrolls sideways on a phone");
+    // A coral page says where the piece is.
+    await m.goto(BASE + "/corals/sps/yellow-purple-acropora/cf-sps-0144", { waitUntil: "load" });
+    await m.locator("main [data-outlet]").filter({ hasText: "At Yishun" }).first().waitFor();
+    // Equipment: outlet chips (links), keeping the type chip; the chosen one is marked for screen readers.
+    await m.goto(BASE + "/equipment", { waitUntil: "load" });
+    const filter = m.getByRole("navigation", { name: "Filter by outlet" });
+    await filter.getByRole("link", { name: "Yishun" }).focus();
+    await m.keyboard.press("Enter");
+    await m.waitForURL(/\/equipment\?outlet=yishun/);
+    await filter.getByRole("link", { name: "Yishun" }).and(m.locator("[aria-current=page]")).waitFor();
+    const notes = await m.locator("main ul li a[href*='/equipment/']").allInnerTexts();
+    expect(notes.length > 0 && notes.every((t) => /In stock at [^\n]*Yishun/.test(t)), `products shown at Yishun: ${notes.length}`);
+    wide = await m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(!wide, "the equipment listing scrolls sideways on a phone");
+    // New arrivals and search have the same chips.
+    await m.goto(BASE + "/new-arrivals?outlet=yishun", { waitUntil: "load" });
+    const arrivals = await m.locator("main [data-outlet]").allInnerTexts();
+    expect(
+      arrivals.every((t) => t.trim() === "At Yishun"),
+      `new arrivals at Yishun: ${arrivals.join(", ")}`,
+    );
+    await m.goto(BASE + "/search?q=acropora", { waitUntil: "load" });
+    await m.getByRole("navigation", { name: "Filter by outlet" }).getByRole("link", { name: "Changi Road" }).click();
+    await m.waitForURL(/q=acropora&outlet=changi-road/);
+    // The canonical address never carries the filter.
+    const canonical = await m.goto(BASE + "/new-arrivals?outlet=yishun").then(() => m.locator('link[rel="canonical"]').getAttribute("href"));
+    expect(!canonical || !canonical.includes("outlet"), `canonical is ${canonical}`);
+  });
+
   await check("Coral page: add to bag, cannot add the same piece twice", async () => {
     await m.goto(BASE + "/corals/lps/hammer-coral/cf-lps-0089", { waitUntil: "load" });
     await m.getByRole("button", { name: "Add to bag" }).last().click();
@@ -834,6 +875,8 @@ async function payAtHitPay(page) {
       "/equipment/reef-salt-mix",
       "/equipment",
       "/new-arrivals",
+      "/new-arrivals?outlet=yishun",
+      "/equipment?outlet=yishun",
       "/search?q=acro",
     ]) {
       await a.goto(BASE + path, { waitUntil: "networkidle" });

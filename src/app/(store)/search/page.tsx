@@ -7,6 +7,8 @@ import type { Metadata } from "next";
 import { absoluteUrl } from "@/modules/storefront/seo";
 import { ProductCard, SpecimenCard } from "@/components/store/cards";
 import { search } from "@/modules/storefront/search";
+import { chosenOutlet, OutletChips } from "@/components/store/OutletChips";
+import { activeOutlets } from "@/modules/outlets/read";
 import { SearchBox } from "./SearchBox";
 
 export const dynamic = "force-dynamic";
@@ -19,17 +21,26 @@ export const metadata: Metadata = {
   robots: { index: false, follow: true },
 };
 
-export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
-  const raw = (await searchParams).q;
+export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string | string[]; outlet?: string | string[] }> }) {
+  const sp = await searchParams;
+  const raw = sp.q;
   const q = (Array.isArray(raw) ? raw[0] : raw) ?? "";
   const typed = q.trim().length >= 2;
-  const results = await search(q);
+  const [found, open] = await Promise.all([search(q), activeOutlets()]);
+  const outlets = open.map((o) => ({ slug: o.slug, name: o.shortName }));
+  // The outlet filter (outlets design): corals at that outlet, products with stock there.
+  const outlet = chosenOutlet(sp.outlet, outlets);
+  const results = outlet
+    ? { corals: found.corals.filter((s) => s.outletSlug === outlet), products: found.products.filter((p) => p.stockAt.some((o) => o.slug === outlet)) }
+    : found;
   const total = results.corals.length + results.products.length;
+  const link = (o?: string) => `/search?${new URLSearchParams([["q", q], ...(o ? [["outlet", o]] : [])])}`;
 
   return (
     <div className="bg-surface">
       <div className="container-wide min-h-[80vh] pt-24 pb-24 lg:pt-28">
         <SearchBox initial={q} />
+        {typed && <OutletChips outlets={outlets} current={outlet} href={link} className="mt-6" />}
 
         {typed &&
           (total === 0 ? (

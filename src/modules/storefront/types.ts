@@ -59,7 +59,13 @@ export type SpecimenView = CareFacts & {
   photos: PhotoRef[];
   /** The species description, when the shop has written one. */
   description?: DescriptionBlock[];
+  /** The outlet the piece is at, by its short name ("Changi Road"), and its slug for the outlet filter. */
+  outlet: string;
+  outletSlug: string;
 };
+
+/** An outlet as shoppers see it: its short name and its slug (the `?outlet=` filter). */
+export type OutletRef = { slug: string; name: string };
 
 export type VariantView = {
   id: string;
@@ -69,6 +75,8 @@ export type VariantView = {
   stock: number;
   /** This size's own low-stock number ("Only N left" when stock is at or below it). */
   lowStockThreshold: number;
+  /** The open outlets with this size in stock, by short name, in the shop's order. */
+  stockAt: string[];
 };
 
 /** A counted product (fish, invertebrates, equipment, additives) as the shop shows it. */
@@ -98,6 +106,8 @@ export type ProductView = {
   photos: PhotoRef[];
   /** The main photo shows the kind of animal, not the exact one. */
   representativePhoto: boolean;
+  /** The open outlets where any size can be bought now, in the shop's order (empty when sold out). */
+  stockAt: OutletRef[];
 };
 
 /** A coral page (a category directly under Corals) with its approved words. */

@@ -1,42 +1,45 @@
 "use client";
 
 /**
- * Sub-category chips + product grid. Filtering reads ?sub= in the browser, so
- * the listing works as a static page (preview hosting) as well as on a server.
+ * Sub-category chips, outlet chips + product grid. Filtering reads ?sub= and ?outlet= in the browser, so
+ * the listing works as a static page (preview hosting) as well as on a server. An outlet keeps the products with
+ * any size in stock there.
  */
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ProductCard } from "@/components/store/cards";
+import { chosenOutlet, OutletChips, type OutletChip } from "@/components/store/OutletChips";
 import type { ProductView } from "@/modules/storefront/types";
 
 const chip = (on: boolean) =>
   `inline-flex h-9 items-center rounded-md px-4 text-[14px] whitespace-nowrap transition-colors ${on ? "bg-fg text-surface" : "bg-surface-3 text-fg hover:bg-line"}`;
 
-export function ProductGrid({ all, base }: { all: ProductView[]; base: string }) {
+export function ProductGrid({ all, base, outlets = [] }: { all: ProductView[]; base: string; outlets?: OutletChip[] }) {
   const params = useSearchParams();
   const subs = [...new Set(all.map((p) => p.subCategory))].sort();
   const sub = params.get("sub");
   const active = sub && subs.includes(sub) ? sub : undefined;
-  const items = active ? all.filter((p) => p.subCategory === active) : all;
+  const outlet = chosenOutlet(params.get("outlet"), outlets);
+  const items = all.filter((p) => (!active || p.subCategory === active) && (!outlet || p.stockAt.some((o) => o.slug === outlet)));
+  /** The listing's address with this type and outlet. */
+  const link = (s: string | undefined, o: string | undefined) => {
+    const q = new URLSearchParams([...(s ? [["sub", s]] : []), ...(o ? [["outlet", o]] : [])]).toString();
+    return q ? `${base}?${q}` : base;
+  };
 
   return (
     <>
       {subs.length > 1 && (
-        <nav aria-label="Filter by type" className="no-scrollbar -mx-5 mb-8 overflow-x-auto px-5 md:mx-0 md:px-0">
+        <nav aria-label="Filter by type" className={`no-scrollbar -mx-5 overflow-x-auto px-5 md:mx-0 md:px-0 ${outlets.length > 1 ? "mb-4" : "mb-8"}`}>
           <ul className="flex gap-2">
             <li>
-              <Link href={base} scroll={false} aria-current={!active ? "page" : undefined} className={chip(!active)}>
+              <Link href={link(undefined, outlet)} scroll={false} aria-current={!active ? "page" : undefined} className={chip(!active)}>
                 All
               </Link>
             </li>
             {subs.map((s) => (
               <li key={s}>
-                <Link
-                  href={`${base}?sub=${encodeURIComponent(s)}`}
-                  scroll={false}
-                  aria-current={active === s ? "page" : undefined}
-                  className={chip(active === s)}
-                >
+                <Link href={link(s, outlet)} scroll={false} aria-current={active === s ? "page" : undefined} className={chip(active === s)}>
                   {s}
                 </Link>
               </li>
@@ -44,6 +47,7 @@ export function ProductGrid({ all, base }: { all: ProductView[]; base: string })
           </ul>
         </nav>
       )}
+      <OutletChips outlets={outlets} current={outlet} href={(o) => link(active, o)} className="mb-8" />
       {items.length === 0 ? (
         <p className="py-20 text-center text-fg-2">
           Nothing here at the moment.{" "}

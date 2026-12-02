@@ -2,8 +2,8 @@
 
 /**
  * Coral listing (Deliverable 4). Filters live behind one "Filter" control so the
- * page stays about the corals. Prototype filters in memory; production reads
- * filters from URL params on the server.
+ * page stays about the corals. Filters run in the browser over the corals the page sent. The outlet (outlets
+ * design, decision 4) is one choice at a time, read from and written back to `?outlet=<slug>` so it can be shared.
  */
 import { useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
@@ -18,9 +18,17 @@ const priceBands = [
   { id: "250", label: "Over S$250", test: (c: number) => c > 25000 },
 ];
 
-type Key = "sub" | "colour" | "price" | "lighting" | "flow" | "care";
+type Key = "outlet" | "sub" | "colour" | "price" | "lighting" | "flow" | "care";
 type Filters = Record<Key, string[]>;
-const empty: Filters = { sub: [], colour: [], price: [], lighting: [], flow: [], care: [] };
+const empty: Filters = { outlet: [], sub: [], colour: [], price: [], lighting: [], flow: [], care: [] };
+
+/** Writes the chosen outlet into the address (or clears it), keeping the rest, without a navigation. */
+function writeOutlet(slug: string | undefined) {
+  const url = new URL(window.location.href);
+  if (slug) url.searchParams.set("outlet", slug);
+  else url.searchParams.delete("outlet");
+  window.history.replaceState(window.history.state, "", url);
+}
 
 const sorts = {
   newest: { label: "Newest", fn: (a: Specimen, b: Specimen) => a.listedDaysAgo - b.listedDaysAgo },
@@ -30,6 +38,8 @@ const sorts = {
 
 function test(s: Specimen, key: Key, id: string) {
   switch (key) {
+    case "outlet":
+      return s.outletSlug === id;
     case "sub":
       return s.subType === id;
     case "colour":
@@ -45,9 +55,26 @@ function test(s: Specimen, key: Key, id: string) {
   }
 }
 
-/** `initialType` preselects the Type filter (?type=Mushrooms); a name no coral here has is ignored. */
-export function CoralListing({ items, initialType }: { items: Specimen[]; initialType?: string }) {
-  const [f, setF] = useState<Filters>(() => ({ ...empty, sub: initialType && items.some((s) => s.subType === initialType) ? [initialType] : [] }));
+/**
+ * `initialType` preselects the Type filter (?type=Mushrooms); a name no coral here has is ignored. `initialOutlet`
+ * preselects the Outlet filter (?outlet=yishun) when it is one of `outlets` (the open outlets).
+ */
+export function CoralListing({
+  items,
+  initialType,
+  initialOutlet,
+  outlets = [],
+}: {
+  items: Specimen[];
+  initialType?: string;
+  initialOutlet?: string;
+  outlets?: { slug: string; name: string }[];
+}) {
+  const [f, setF] = useState<Filters>(() => ({
+    ...empty,
+    sub: initialType && items.some((s) => s.subType === initialType) ? [initialType] : [],
+    outlet: initialOutlet && outlets.some((o) => o.slug === initialOutlet) ? [initialOutlet] : [],
+  }));
   const [showSold, setShowSold] = useState(false);
   const [sort, setSort] = useState<keyof typeof sorts>("newest");
   const [open, setOpen] = useState(false);
@@ -58,6 +85,7 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
   const groups = useMemo(() => {
     const uniq = (xs: string[]) => [...new Set(xs)].sort();
     return [
+      ...(outlets.length > 1 ? [{ key: "outlet" as const, label: "Outlet", options: outlets.map((o) => ({ id: o.slug, label: o.name })) }] : []),
       { key: "sub" as const, label: "Type", options: uniq(items.map((s) => s.subType)).map((v) => ({ id: v, label: v })) },
       { key: "colour" as const, label: "Colour", options: uniq(items.flatMap((s) => s.colours)).map((v) => ({ id: v, label: v })) },
       { key: "price" as const, label: "Price", options: priceBands.map((p) => ({ id: p.id, label: p.label })) },
@@ -65,7 +93,7 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
       { key: "flow" as const, label: "Flow", options: ["Low", "Medium", "High"].map((v) => ({ id: v, label: v })) },
       { key: "care" as const, label: "Care level", options: ["Beginner", "Intermediate", "Expert"].map((v) => ({ id: v, label: v })) },
     ];
-  }, [items]);
+  }, [items, outlets]);
 
   const match = (s: Specimen, skip?: Key) =>
     (showSold || s.status === "AVAILABLE" || s.status === "RESERVED") &&
@@ -73,8 +101,19 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
 
   const results = items.filter((s) => match(s)).sort(sorts[sort].fn);
   const count = (key: Key, id: string) => items.filter((s) => match(s, key) && test(s, key, id)).length;
-  const toggle = (key: Key, id: string) =>
+  const toggle = (key: Key, id: string) => {
+    if (key === "outlet") {
+      // One outlet at a time, shown in the address.
+      const next = f.outlet.includes(id) ? [] : [id];
+      writeOutlet(next[0]);
+      return setF((prev) => ({ ...prev, outlet: next }));
+    }
     setF((prev) => ({ ...prev, [key]: prev[key].includes(id) ? prev[key].filter((x) => x !== id) : [...prev[key], id] }));
+  };
+  const clear = () => {
+    if (f.outlet.length) writeOutlet(undefined);
+    setF(empty);
+  };
   const active = groups.flatMap((g) => f[g.key].map((id) => ({ key: g.key, id, label: g.options.find((o) => o.id === id)?.label ?? id })));
 
   return (
@@ -89,7 +128,7 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
           </button>
         ))}
         {active.length > 0 && (
-          <button onClick={() => setF(empty)} className="link t-small">
+          <button onClick={clear} className="link t-small">
             Clear all
           </button>
         )}
@@ -111,7 +150,7 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
       {results.length === 0 ? (
         <div className="py-24 text-center">
           <p className="t-h3">No corals match these filters.</p>
-          <button className="link mt-3" onClick={() => setF(empty)}>
+          <button className="link mt-3" onClick={clear}>
             Clear filters
           </button>
         </div>
@@ -174,7 +213,7 @@ export function CoralListing({ items, initialType }: { items: Specimen[]; initia
             </label>
           </div>
           <div className="flex gap-3 border-t border-line p-5">
-            <button className="btn btn-quiet flex-1" onClick={() => setF(empty)}>
+            <button className="btn btn-quiet flex-1" onClick={clear}>
               Clear
             </button>
             <button className="btn btn-primary flex-[2]" onClick={() => setOpen(false)}>

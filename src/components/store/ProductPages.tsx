@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ProductGrid, ProductGridFallback } from "@/components/store/ProductGrid";
+import { activeOutlets } from "@/modules/outlets/read";
 import { notFound, permanentRedirect } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { getProduct, listProducts, productSection } from "@/modules/storefront/products";
@@ -73,7 +74,7 @@ export async function ProductListingPage({ section }: { section: Section }) {
           <SubNav current={sectionHref[section]} items={siblings[section].map((s) => ({ label: sectionMeta[s].crumb, href: sectionHref[s] }))} />
         </div>
         <Suspense fallback={<ProductGridFallback all={all} />}>
-          <ProductGrid all={all} base={sectionHref[section]} />
+          <ProductGrid all={all} base={sectionHref[section]} outlets={(await activeOutlets()).map((o) => ({ slug: o.slug, name: o.shortName }))} />
         </Suspense>
       </div>
     </div>

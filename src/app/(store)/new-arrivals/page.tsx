@@ -6,6 +6,8 @@ import { coralNavLabel } from "@/modules/storefront/map";
 import { newLivestock } from "@/modules/storefront/products";
 import { pageMetadata } from "@/modules/storefront/seo";
 import { WordsIn } from "@/components/motion/Text";
+import { chosenOutlet, OutletChips } from "@/components/store/OutletChips";
+import { activeOutlets } from "@/modules/outlets/read";
 
 export const metadata: Metadata = pageMetadata({
   title: "New arrivals",
@@ -15,9 +17,14 @@ export const metadata: Metadata = pageMetadata({
 
 export const dynamic = "force-dynamic";
 
-export default async function NewArrivalsPage() {
+export default async function NewArrivalsPage({ searchParams }: { searchParams: Promise<{ outlet?: string | string[] }> }) {
   // Corals on sale or held in a checkout, newest first; sold ones are left out.
-  const [available, livestock, types] = await Promise.all([newCorals(), newLivestock(4), listCoralTypes()]);
+  const [allCorals, allLivestock, types, open, sp] = await Promise.all([newCorals(), newLivestock(4), listCoralTypes(), activeOutlets(), searchParams]);
+  const outlets = open.map((o) => ({ slug: o.slug, name: o.shortName }));
+  // The outlet filter (outlets design): corals at that outlet, fish and invertebrates with stock there.
+  const outlet = chosenOutlet(sp.outlet, outlets);
+  const available = outlet ? allCorals.filter((s) => s.outletSlug === outlet) : allCorals;
+  const livestock = outlet ? allLivestock.filter((p) => p.stockAt.some((o) => o.slug === outlet)) : allLivestock;
   const groups = [
     { title: "Today", items: available.filter((s) => s.listedDaysAgo === 0) },
     { title: "This week", items: available.filter((s) => s.listedDaysAgo > 0 && s.listedDaysAgo <= 6) },
@@ -35,6 +42,7 @@ export default async function NewArrivalsPage() {
             The newest corals and marine life in the shop. Every coral is the exact piece you&rsquo;ll receive.
           </p>
         </header>
+        <OutletChips outlets={outlets} current={outlet} href={(o) => (o ? `/new-arrivals?outlet=${o}` : "/new-arrivals")} className="-mt-6 mb-12" />
         {groups.length === 0 && livestock.length === 0 && (
           <div className="py-16">
             <p className="t-h3">Nothing new this week.</p>

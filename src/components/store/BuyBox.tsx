@@ -14,7 +14,14 @@ export function BuyBox({ p }: { p: ProductView }) {
   const [qty, setQty] = useState(1);
   const v = p.variants.find((x) => x.id === variantId)!;
   // "Only N left" when this size's own low-stock number is set and what is left is at or below it.
-  const availability = v.stock <= 0 ? "Currently sold out." : v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold ? `Only ${v.stock} left.` : "In stock.";
+  // Where this size can be had (outlets design, decision 4): plain words, the outlets' short names.
+  const where = v.stockAt.length ? ` at ${v.stockAt.join(", ")}` : "";
+  const availability =
+    v.stock <= 0
+      ? "Currently sold out."
+      : v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold
+        ? `Only ${v.stock} left${where && `,${where}`}.`
+        : `In stock${where}.`;
 
   return (
     <div>

@@ -92,10 +92,10 @@ describe("final review fixes", () => {
   });
 
   test("item 9: new arrivals says so when nothing is on sale", async () => {
-    expect(render(await NewArrivalsPage())).not.toContain("Nothing new");
+    expect(render(await NewArrivalsPage({ searchParams: Promise.resolve({}) }))).not.toContain("Nothing new");
     await db.specimen.updateMany({ data: { status: "DRAFT", reservedOrderId: null, reservedUntil: null } });
     await db.product.updateMany({ data: { status: "DRAFT" } });
-    const html = render(await NewArrivalsPage());
+    const html = render(await NewArrivalsPage({ searchParams: Promise.resolve({}) }));
     expect(html).toContain("Nothing new this week.");
     expect(html).toContain('href="/corals/sps"');
   });
