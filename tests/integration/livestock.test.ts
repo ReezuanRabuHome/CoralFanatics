@@ -239,8 +239,8 @@ describe("statuses", () => {
       error: "Add at least one photo before publishing.",
     });
     ok(await svc.addCoralPhotos(actorOf(staff), { code: r.code, uploadIds: [await upload(staff)] }));
-    // A first publish puts the price on the shop: the Owner's (Staff have "Change prices" off by default).
-    ok(await svc.changeCoralStatus(actorOf(owner), { code: r.code, action: "publish" }));
+    // Staff publish new corals with "Publish" alone (the owner's decision, 2 Dec).
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: r.code, action: "publish" }));
     const c = await coral(r.code);
     expect(c.status).toBe("AVAILABLE");
     expect(c.firstPublishedAt).not.toBeNull();
@@ -289,9 +289,12 @@ describe("statuses", () => {
   });
 });
 
-/** Security review L4: with "Change prices" off, Staff can prepare a priced coral but can't put a price on the shop. */
+/**
+ * Staff without "Change prices" (the default). The owner decided on 2 Dec that Staff publish new corals with "Publish"
+ * alone; the rest of security review L4 stays: a published coral's price, and an in-store sale at another price, need
+ * "Change prices".
+ */
 describe("Staff without Change prices", () => {
-  const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
   const OTHER_PRICE = "Ask the Owner to record a different price: you can't change prices.";
   const pricesOn = () =>
     db.setting.upsert({
@@ -300,28 +303,29 @@ describe("Staff without Change prices", () => {
       create: { key: "staffPermissions", value: { viewRevenue: false, publish: true, changePrices: true } },
     });
 
-  test("save a new coral as a draft with its price, but can't publish it; the Owner can, and then Staff can unpublish and republish", async () => {
+  test("create and publish a new priced coral, or publish a draft they priced; its price is then the Owner's", async () => {
+    const id = await speciesId("hammer-coral");
+    const now = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: true }));
+    expect(await coral(now.code)).toMatchObject({ status: "AVAILABLE", priceCents: 12000 });
+    const draft = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: false }));
+    ok(await svc.updateCoral(actorOf(staff), { code: draft.code, priceCents: 13000 }));
+    ok(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" }));
+    expect(await coral(draft.code)).toMatchObject({ status: "AVAILABLE", priceCents: 13000 });
+    expect((await coral(draft.code)).firstPublishedAt).not.toBeNull();
+    expect(await svc.updateCoral(actorOf(staff), { code: draft.code, priceCents: 1 })).toEqual({ ok: false, error: "Ask the Owner to change prices." });
+  });
+
+  test("with Publish off, Staff can't publish a new coral even with a price set", async () => {
+    await db.setting.upsert({
+      where: { key: "staffPermissions" },
+      update: { value: { viewRevenue: false, publish: false, changePrices: false } },
+      create: { key: "staffPermissions", value: { viewRevenue: false, publish: false, changePrices: false } },
+    });
     const id = await speciesId("hammer-coral");
     expect(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: true })).toEqual({
       ok: false,
-      error: FIRST_PUBLISH,
+      error: "You don't have permission to publish.",
     });
-    const draft = ok(await svc.createCoral(actorOf(staff), { speciesId: id, priceCents: 12000, uploadIds: [await upload(staff)], publish: false }));
-    expect(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" })).toEqual({ ok: false, error: FIRST_PUBLISH });
-    expect((await coral(draft.code)).status).toBe("DRAFT");
-    ok(await svc.changeCoralStatus(actorOf(owner), { code: draft.code, action: "publish" }));
-    // Its price is on the shop with the Owner's say-so: taking it off and back on doesn't change a price.
-    ok(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "unpublish" }));
-    ok(await svc.changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" }));
-    expect(await coral(draft.code)).toMatchObject({ status: "AVAILABLE", priceCents: 12000 });
-  });
-
-  test("with Change prices on, Staff publish new corals as before", async () => {
-    await pricesOn();
-    const r = ok(
-      await svc.createCoral(actorOf(staff), { speciesId: await speciesId("hammer-coral"), priceCents: 12000, uploadIds: [await upload(staff)], publish: true }),
-    );
-    expect((await coral(r.code)).status).toBe("AVAILABLE");
   });
 
   test("an in-store sale is recorded at the coral's own price only", async () => {

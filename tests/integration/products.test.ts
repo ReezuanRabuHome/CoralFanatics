@@ -193,15 +193,12 @@ describe("products", () => {
     const { id } = ok(await svc.createProduct(actorOf(staff), { ...base(), uploadIds: [photo] }));
     let input = await inputOf(staff, id);
     ok(await svc.updateProduct(actorOf(staff), { ...input, variants: input.variants.map((v) => ({ ...v, priceCents: 1600 })) }));
-    // Security review L4: the first publish puts the prices on the shop, so it needs "Change prices" (off for Staff by
-    // default). Staff prepare the draft; the Owner publishes it; after that Staff may take it off and put it back.
-    const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
-    expect(fail(await svc.publishProduct(actorOf(staff), { id }))).toBe(FIRST_PUBLISH);
-    expect(ok(await svc.bulkProducts(actorOf(staff), { ids: [id], action: "publish" })).skipped).toEqual([
-      { id, name: "Test Pump", reason: "Needs the Owner (prices)" },
-    ]);
-    expect((await db.product.findUniqueOrThrow({ where: { id } })).status).toBe("DRAFT");
-    ok(await svc.publishProduct(actorOf(owner), { id }));
+    // The owner's decision (2 Dec): Staff publish new products with "Publish" alone, prices set before included.
+    ok(await svc.publishProduct(actorOf(staff), { id }));
+    expect((await db.product.findUniqueOrThrow({ where: { id } })).status).toBe("PUBLISHED");
+    const second = ok(await svc.createProduct(actorOf(staff), { ...base(), name: "Test Pump B", uploadIds: [await upload(staff)] }));
+    expect(ok(await svc.bulkProducts(actorOf(staff), { ids: [second.id], action: "publish" })).skipped).toEqual([]);
+    expect((await db.product.findUniqueOrThrow({ where: { id: second.id } })).status).toBe("PUBLISHED");
     ok(await svc.unpublishProduct(actorOf(staff), { id }));
     ok(await svc.publishProduct(actorOf(staff), { id }));
     input = await inputOf(staff, id);

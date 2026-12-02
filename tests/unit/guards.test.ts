@@ -265,9 +265,8 @@ describe("guards", () => {
           /"status" = 'AVAILABLE'/,
           /"onHand" - "reserved" >= \$\{s\.qty\}/,
           /parse\(inputSchema, input\)/,
-          // Security review M1: two open holds per visitor and per email, ten unique pieces per order.
+          // Security review M1: two open holds per visitor and per email (no cap on unique pieces: the owner, 2 Dec).
           /await checkOpenHolds\(tx, ipKey, d\.email, now\);/,
-          /if \(mergeLines\(d\.lines\)\.codes\.length > MAX_UNIQUE_PER_ORDER\) refuse\(TOO_MANY_UNIQUE\);/,
         ],
       },
     },

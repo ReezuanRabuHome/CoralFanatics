@@ -550,12 +550,6 @@ const STEPS = {
 } satisfies Record<string, Step>;
 
 const NO_PHOTO = "Add at least one photo before publishing.";
-/**
- * Security review L4: a counted product's first publish puts its prices on the shop, so it needs catalog.price (Staff
- * with "Change prices" off prepare the draft, prices included, and the Owner publishes it). Later price changes need
- * catalog.price already; publishing again after an unpublish doesn't.
- */
-const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
 const NO_ACTIVE_SIZE = "Add at least one active size before publishing.";
 
 /** One status step on one product, inside the caller's transaction. Refuses (throws) when the rules say no. */
@@ -565,7 +559,6 @@ async function applyStep(tx: Tx, actor: Actor, kind: keyof typeof STEPS, id: str
   if (!s.from.includes(p.status)) refuse(s.wrong[p.status] ?? CHANGED);
   const now = new Date();
   if (kind === "publish") {
-    if (!p.firstPublishedAt && p.inventoryModel === "QUANTITY") await requireCan(actor, "catalog.price", FIRST_PUBLISH);
     if (!(await tx.productImage.count({ where: { productId: p.id } }))) refuse(NO_PHOTO);
     if (!(await tx.productVariant.count({ where: { productId: p.id, status: "ACTIVE" } }))) refuse(NO_ACTIVE_SIZE);
   }
@@ -902,7 +895,6 @@ const UNIQUE_MOVE = "Unique products can't move to a non-livestock category";
 const SHORT_REASON: Record<string, string> = {
   [NO_PHOTO]: "No photo",
   [NO_ACTIVE_SIZE]: "No active size",
-  [FIRST_PUBLISH]: "Needs the Owner (prices)",
   [STEPS.publish.wrong.PUBLISHED!]: "Already published",
   [STEPS.publish.wrong.ARCHIVED!]: "Archived",
   [STEPS.unpublish.wrong.ARCHIVED!]: "Archived",

@@ -247,12 +247,11 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await noSidewaysScroll(staff, "product editor on iPad");
   });
 
-  await check("Owner publishes it; staff can't then change its price or add a size", async () => {
-    const owner = await fresh(ipad);
-    await signIn(owner, "owner@e2e.test");
-    await go(owner, needUrl());
-    await owner.getByRole("button", { name: "Publish", exact: true }).click();
-    await owner.getByTestId("product-status").filter({ hasText: "Published" }).waitFor();
+  await check("Staff publish it (Change prices off); they can't then change its price or add a size", async () => {
+    // The owner's decision (2 Dec): publishing a new product needs "Publish" only.
+    await go(staff, needUrl());
+    await staff.getByRole("button", { name: "Publish", exact: true }).click();
+    await staff.getByTestId("product-status").filter({ hasText: "Published" }).waitFor();
     await go(staff, needUrl());
     expect(await size(staff, 1).getByLabel("Price (S$)", { exact: true }).isDisabled(), "price is editable for staff on a published product");
     await staff.getByText("Ask the Owner to change prices.").first().waitFor();

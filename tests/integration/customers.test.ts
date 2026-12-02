@@ -200,7 +200,7 @@ const rowOf = async (actor: ReturnType<typeof owner>, email: string, q: Customer
   ok(await listCustomers(actor, q)).customers.find((c) => c.email === email || c.name === email);
 
 describe("the list", () => {
-  test("totals count paid orders minus refunds", async () => {
+  test("totals count paid orders minus refunds; an order refunded in full isn't counted as an order", async () => {
     // Ana: one paid order (S$210), one paid then partly refunded (S$45 − S$15), one refunded in full (S$45 − S$45), one unpaid.
     const a1 = await paidOrder(ANA, [coral(0), salt(2)]);
     const a2 = await paidOrder(ANA, [salt(1)]);
@@ -214,7 +214,8 @@ describe("the list", () => {
     const list = ok(await listCustomers(owner(), ALL));
     expect(list.total).toBe(2);
     const ana = list.customers.find((c) => c.email === ANA.email)!;
-    expect(ana).toMatchObject({ name: "Ana Lim", phone: ANA_PHONE, orders: 3, spentCents: 21_000 + 3_000, marketingConsent: false, anonymised: false });
+    // Orders: a1 (paid) and a2 (partly refunded). a3, refunded in full, isn't an order of theirs (the owner, 2 Dec).
+    expect(ana).toMatchObject({ name: "Ana Lim", phone: ANA_PHONE, orders: 2, spentCents: 21_000 + 3_000, marketingConsent: false, anonymised: false });
     const a4row = await db.order.findUniqueOrThrow({ where: { number: a4.number } });
     expect(ana.lastOrderAt?.toISOString()).toBe(a4row.createdAt.toISOString());
     const ben = list.customers.find((c) => c.email === BEN.email)!;
@@ -223,7 +224,7 @@ describe("the list", () => {
 
     // The detail agrees with the list.
     const detail = ok(await getCustomer(owner(), ana.id)).customer;
-    expect(detail).toMatchObject({ orderCount: 3, spentCents: 24_000 });
+    expect(detail).toMatchObject({ orderCount: 2, spentCents: 24_000 });
     expect(detail.orders.map((o) => o.number)).toEqual([a4.number, a3.number, a2.number, a1.number]);
 
     // Filters and sorting read the same totals.
@@ -264,6 +265,8 @@ describe("the list", () => {
 
   test("the Excel export matches the list, and is the Owner's only", async () => {
     await paidOrder(ANA, [salt(2)]);
+    const refunded = await paidOrder(ANA, [salt(1)]);
+    ok(await recordRefund(owner(), { number: refunded.number, amountCents: 4_500 }));
     await paidOrder(BEN, [salt(1)]);
     const q: CustomerQuery = { sort: { key: "spent", dir: "desc" } };
     expect(await exportCustomers(dev(), q)).toEqual({ ok: false, error: "Only the Owner can export customer data." });
@@ -277,6 +280,8 @@ describe("the list", () => {
     const names = ws.getColumn(1).values.slice(2);
     expect(names).toEqual(listed.map((c) => c.name));
     expect(ws.getRow(2).getCell(5).value).toBe(90);
+    // Ana's order refunded in full isn't counted (the owner, 2 Dec).
+    expect(ws.getRow(2).getCell(4).value).toBe(1);
     const audit = await db.auditLog.findFirstOrThrow({ where: { action: "customer.exported" } });
     expect(audit.after).toMatchObject({ rows: 2, filters: [] });
   });

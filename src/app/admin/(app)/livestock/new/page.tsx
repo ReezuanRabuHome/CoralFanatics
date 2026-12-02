@@ -19,8 +19,7 @@ export default async function NewCoralPage() {
           .filter((s) => s.status !== "ARCHIVED")
           .map((s) => ({ id: s.id, name: s.name, scientificName: s.scientificName, categoryPath: s.categoryPath }))}
         categories={uniqueCategoryOptions(tree.groups)}
-        // A first publish puts the price on the shop, so "Publish now" needs Change prices too (the server checks again).
-        canPublish={(await isActorAllowed(actor, "catalog.publish")) && (await isActorAllowed(actor, "catalog.price"))}
+        canPublish={await isActorAllowed(actor, "catalog.publish")}
       />
     </div>
   );

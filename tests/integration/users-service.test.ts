@@ -13,7 +13,7 @@ import {
   setUserStatus,
 } from "@/modules/users/service";
 import { createUser, db, enableTwoFactor, headersFor, resetData, signIn } from "./helpers";
-import { consumeResetLink } from "@/modules/users/tokens";
+import { acceptInvite, consumeResetLink } from "@/modules/users/tokens";
 
 type U = Awaited<ReturnType<typeof createUser>>;
 const actorOf = (u: U, extra: Partial<Actor> = {}): Actor => ({
@@ -204,6 +204,47 @@ describe("open links don't outlive a change of role or access", () => {
     expect((await inviteUser(actorOf(second), { email: "boss3@example.test", role: "OWNER" })).ok).toBe(true);
     expect((await changeRole(actorOf(owner), { userId: second.id, role: "STAFF" })).ok).toBe(true);
     expect((await db.userToken.findFirstOrThrow({ where: { email: "boss3@example.test" } })).revokedAt).not.toBeNull();
+  });
+});
+
+/** The owner's decision (2 Dec): the shop has several Owner and several Staff accounts. */
+describe("several Owners and several Staff", () => {
+  const tokenOf = (url: string) => url.split("/").pop()!;
+  const join = async (inviter: Actor, email: string, role: "OWNER" | "STAFF") => {
+    const r = await inviteUser(inviter, { email, role });
+    if (!r.ok) throw new Error(r.error);
+    const { userId } = await acceptInvite({ token: tokenOf(r.url), name: email.split("@")[0]!, password: "a-long-enough-password-1" });
+    return db.user.findUniqueOrThrow({ where: { id: userId } });
+  };
+
+  test("an Owner invites a second Owner and more Staff; both Owners manage everyone; the last Owner stays", async () => {
+    const owner2 = await join(actorOf(owner), "owner2@example.test", "OWNER");
+    const staff2 = await join(actorOf(owner), "staff2@example.test", "STAFF");
+    const staff3 = await join(actorOf(owner2), "staff3@example.test", "STAFF");
+    const owner3 = await join(actorOf(owner2), "owner3@example.test", "OWNER");
+    expect(await db.user.count({ where: { role: "OWNER", status: "ACTIVE" } })).toBe(3);
+    expect(await db.user.count({ where: { role: "STAFF", status: "ACTIVE" } })).toBe(3);
+
+    const listed = await listUsers(actorOf(owner2));
+    if (!listed.ok) throw new Error(listed.error);
+    expect(
+      listed.users
+        .filter((u) => u.role === "OWNER")
+        .map((u) => u.email)
+        .sort(),
+    ).toEqual(["owner2@example.test", "owner3@example.test", "owner@example.test"]);
+    // Each Owner may act on every other account, the other Owners included.
+    for (const u of listed.users.filter((u) => u.id !== owner2.id)) expect(u.allowed.disable).toBe(true);
+
+    expect((await setUserStatus(actorOf(owner2), { userId: staff2.id, status: "DISABLED" })).ok).toBe(true);
+    expect((await setUserStatus(actorOf(owner), { userId: staff3.id, status: "DISABLED" })).ok).toBe(true);
+    expect((await changeRole(actorOf(owner3), { userId: owner2.id, role: "STAFF" })).ok).toBe(true);
+    expect((await setUserStatus(actorOf(owner), { userId: owner3.id, status: "DISABLED" })).ok).toBe(true);
+    // One active Owner left: nobody can remove them.
+    expect(await changeRole(actorOf(owner3, { status: "ACTIVE" }), { userId: owner.id, role: "STAFF" })).toEqual({
+      ok: false,
+      error: "There must always be at least one active Owner.",
+    });
   });
 });
 

@@ -22,9 +22,11 @@ import type { CustomerQuery } from "./query";
  * - Everyone with `customers.view` sees names, phones, order counts, totals and orders. Staff see nothing more: the
  *   email, addresses, notes and marketing consent need `customers.viewFull` (Owner and Developer). What a viewer may
  *   not see is never returned, so it never reaches the browser.
- * - Totals (spec Decision 6): only orders whose payment status is PAID, PARTIALLY_REFUNDED or REFUNDED count. Total
- *   spent is what their Payment rows took (COMPLETED or REFUNDED) less what was refunded: the same "paid" figure as
- *   the orders service's refund rules. The last order is the newest order of any status.
+ * - Totals (spec Decision 6, and the owner's decision of 2 Dec): a customer's orders are those whose payment status is
+ *   PAID or PARTIALLY_REFUNDED; an order refunded in full isn't counted (the Sales report still counts it). Total spent
+ *   is what their Payment rows took (COMPLETED or REFUNDED) less what was refunded, over PAID, PARTIALLY_REFUNDED and
+ *   REFUNDED orders (a full refund adds nothing): the same "paid" figure as the orders service's refund rules. The
+ *   last order is the newest order of any status.
  * - Total spent is revenue: it needs `dashboard.revenue` (Staff only when the Owner turns on their "view revenue"
  *   toggle). Without it the figure isn't sent, and the list can't be sorted or filtered by it.
  */
@@ -41,8 +43,10 @@ export const ALREADY_ANONYMISED = "This customer is already anonymised.";
 /** On an email the worker had already claimed when the customer was anonymised: it may be on its way. */
 export const MAYBE_SENT_NOTE = "Customer anonymised; may have been sent";
 
-/** The payment statuses whose orders count towards a customer's orders and total spent. */
+/** The payment statuses whose orders count towards a customer's total spent (paid less refunded). */
 const COUNTED = Prisma.sql`'PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'`;
+/** The payment statuses whose orders count as a customer's orders: not one refunded in full (the owner, 2 Dec). */
+const COUNTED_ORDERS = Prisma.sql`'PAID', 'PARTIALLY_REFUNDED'`;
 
 /**
  * An order still in progress: waiting for payment, waiting for the Owner's review, or paid and not yet handed over or
@@ -68,7 +72,7 @@ export type CustomerRow = {
   /** Null for those who may not see emails (Staff: name and phone only). */
   email: string | null;
   phone: string | null;
-  /** Paid orders (PAID, PARTIALLY_REFUNDED, REFUNDED). */
+  /** Paid orders (PAID, PARTIALLY_REFUNDED); not one refunded in full. */
   orders: number;
   /** Paid less refunded, in cents. Null for those who may not see revenue. */
   spentCents: number | null;
@@ -105,7 +109,7 @@ function selectCustomers(where: Prisma.Sql[], order: Prisma.Sql, page: { skip?: 
         COALESCE(o.paid, 0)::int AS orders, COALESCE(p.spent, 0)::bigint AS spent, o.last AS "lastOrderAt"
       FROM "Customer" c
       LEFT JOIN (
-        SELECT "customerId", (count(*) FILTER (WHERE "paymentStatus" IN (${COUNTED})))::int AS paid, max("createdAt") AS last
+        SELECT "customerId", (count(*) FILTER (WHERE "paymentStatus" IN (${COUNTED_ORDERS})))::int AS paid, max("createdAt") AS last
         FROM "Order" GROUP BY "customerId"
       ) o ON o."customerId" = c.id
       LEFT JOIN (

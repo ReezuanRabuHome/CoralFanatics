@@ -74,7 +74,7 @@ export function exportCustomers(
       ],
       ["Sort", describeCustomerSort(query.sort)],
       ["Rows", rows.length],
-      ["Totals", "Orders and total spent count paid orders only, less refunds."],
+      ["Totals", "Orders count paid orders, not those refunded in full. Total spent is paid less refunded."],
     ]);
     await writeAudit({
       actorUserId: actor.id,

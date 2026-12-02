@@ -99,7 +99,10 @@ export default async function CustomersList({ searchParams }: { searchParams: Pr
     <div className="mx-auto max-w-[1280px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">Customers</h1>
       <p className="mt-1 text-fg-2">
-        One record per email address used at checkout. {revenue ? "Orders and total spent count paid orders, less refunds." : "Orders counts paid orders."}
+        One record per email address used at checkout.{" "}
+        {revenue
+          ? "Orders counts paid orders, not those refunded in full. Total spent is paid less refunded."
+          : "Orders counts paid orders, not those refunded in full."}
         {!viewFull && " Staff see each customer's name and phone."}
       </p>
 

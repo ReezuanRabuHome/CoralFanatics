@@ -290,14 +290,11 @@ async function noSidewaysScroll(page, label) {
     await dialog.waitFor({ state: "detached" });
     expect((await staff.getByLabel("Species").inputValue()) === "Green Toadstool Leather", "new species not selected");
     await staff.getByLabel("Price (S$)").fill("45");
-    // With "Change prices" off (the default), Staff save new corals as drafts: a first publish puts the price on the
-    // shop, so the Owner does it (security review L4).
-    expect((await staff.getByRole("button", { name: "Publish now" }).count()) === 0, "Publish now is offered to staff without Change prices");
-    await staff.getByText("Save it as a draft. The Owner puts new corals on sale.").waitFor();
-    await staff.getByRole("button", { name: "Save as draft" }).click();
+    // Staff publish new corals with "Publish" alone, "Change prices" off (the owner's decision, 2 Dec).
+    await staff.getByRole("button", { name: "Publish now" }).click();
     await staff.waitForURL(/\/admin\/livestock\/CF-SFT-0053$/);
-    await staff.getByText("Ask the Owner to publish this coral: a first publish puts its price on the shop.").waitFor();
-    expect((await staff.getByRole("button", { name: "Publish", exact: true }).count()) === 0, "Publish is offered to staff on a new draft");
+    await staff.getByTestId("coral-status").filter({ hasText: "Available" }).waitFor();
+    expect((await staff.getByText("Ask the Owner to publish").count()) === 0, "the old Ask the Owner copy is still shown");
     await noSidewaysScroll(staff, "coral detail on a phone");
   });
 

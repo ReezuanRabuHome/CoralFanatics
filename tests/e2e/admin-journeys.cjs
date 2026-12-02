@@ -336,13 +336,16 @@ async function signIn(page, email, { code } = {}) {
 
   // ── Settings, the audit log and System (Phase 6 Task 5) ──
   await check("Settings: the Owner turns off Staff publishing, and Staff then can't publish", async () => {
-    // A published coral's Unpublish button follows the Publish switch alone. ("Publish now" on a new coral also needs
-    // Change prices, which is off for Staff: a first publish puts the price on the shop.)
+    // A published coral's Unpublish button follows the Publish switch, as does "Publish now" on a new coral.
     const coral = BASE + "/admin/livestock/CF-SPS-0143";
     const publish = () => staffPage.getByRole("button", { name: "Unpublish" });
     await staffPage.goto(coral);
     await staffPage.getByRole("heading", { level: 1 }).first().waitFor();
     expect((await publish().count()) === 1, "Staff can't publish before the change");
+    const publishNow = () => staffPage.getByRole("button", { name: "Publish now" });
+    await staffPage.goto(BASE + "/admin/livestock/new");
+    await staffPage.getByRole("button", { name: "Save as draft" }).waitFor();
+    expect((await publishNow().count()) === 1, "Staff without Change prices aren't offered Publish now on a new coral");
 
     const save = async (on) => {
       await ownerPage.goto(BASE + "/admin/settings");
@@ -359,6 +362,9 @@ async function signIn(page, email, { code } = {}) {
     await staffPage.goto(coral);
     await staffPage.getByRole("button", { name: "Mark sold in store" }).waitFor();
     expect((await publish().count()) === 0, "Staff still see Unpublish");
+    await staffPage.goto(BASE + "/admin/livestock/new");
+    await staffPage.getByRole("button", { name: "Save as draft" }).waitFor();
+    expect((await publishNow().count()) === 0, "Staff still see Publish now");
     // Back on, for the checks that follow.
     await save(true);
     await staffPage.goto(coral);

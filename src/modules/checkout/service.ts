@@ -56,10 +56,7 @@ const IDEMPOTENCY_LOCK = 50_001;
 const HOLDS_LOCK = 50_002;
 /** Unpaid orders whose hold hasn't ended, at most, per visitor (IPv4 address or IPv6 /64) and per email. */
 export const MAX_OPEN_HOLDS = 2;
-/** Corals and one-off fish and inverts, at most, in one order. */
-export const MAX_UNIQUE_PER_ORDER = 10;
 export const TOO_MANY_HOLDS = "You already have two orders waiting for payment. Please pay for or cancel one of them first, or try again in a few minutes.";
-export const TOO_MANY_UNIQUE = `You can buy up to ${MAX_UNIQUE_PER_ORDER} corals and other one-off pieces in one order. Please remove some from your bag.`;
 /** How long a repeated request waits for the first one to finish starting the payment. */
 const REPLAY_WAIT_MS = 12_000;
 
@@ -125,7 +122,6 @@ type Line = CheckoutLine;
 
 /** Checks everything that needs no database, against the same rules the page shows. */
 function checkDetails(d: z.output<typeof inputSchema>, now: Date): Details {
-  if (mergeLines(d.lines).codes.length > MAX_UNIQUE_PER_ORDER) refuse(TOO_MANY_UNIQUE);
   const phone = normalisePhone(d.phone) ?? refuse(PHONE);
   if (d.method === "DELIVERY") {
     if (!d.address || !isPostalCode(d.address.postalCode)) refuse(POSTAL_MESSAGE);

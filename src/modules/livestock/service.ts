@@ -22,12 +22,10 @@ const TX = { maxWait: 15_000, timeout: 30_000 };
 const CHANGED = "This coral changed while you were working. Refresh and try again.";
 const NO_EDIT = "You don't have permission to edit the catalogue.";
 /**
- * Security review L4. Staff without "Change prices" may save a priced coral as a draft (the editor stays the same for
- * them), but only someone with catalog.price can publish a coral for the first time, because that is when its price
- * reaches the shop; after that every price change needs catalog.price anyway. The same goes for an in-store sale at
- * another price than the coral's.
+ * Security review L4, as the owner decided on 2 Dec: publishing needs catalog.publish only, a new coral's first publish
+ * included (Staff set its price while it is a draft). Once a coral has been on sale, changing its price needs
+ * catalog.price, and so does an in-store sale at another price than the coral's.
  */
-export const FIRST_PUBLISH = "Ask the Owner to publish this: a first publish puts its price on the shop, and you can't set prices.";
 const OTHER_PRICE = "Ask the Owner to record a different price: you can't change prices.";
 const REASON_LABEL: Record<UnavailableReason, string> = { HOLD: "Hold", QUARANTINE: "Quarantine", LOST: "Lost", NOT_FOR_SALE: "Not for sale" };
 const EDITABLE: SpecimenStatus[] = ["DRAFT", "AVAILABLE", "UNAVAILABLE"];
@@ -108,7 +106,6 @@ async function create(actor: Actor, input: unknown, auditAction: string, auditEx
   const d = parse(createSchema, input);
   if (d.publish) {
     await requireCan(actor, "catalog.publish", "You don't have permission to publish.");
-    await requireCan(actor, "catalog.price", FIRST_PUBLISH);
     if (!d.uploadIds.length) refuse("Add at least one photo before publishing.");
   }
   return prisma.$transaction(async (tx) => {
@@ -218,7 +215,6 @@ export function changeCoralStatus(actor: Actor, input: unknown): Promise<Result<
       if (!t.ok || t.to === "DELETED") return refuse("That isn't possible.");
       if (t.to === "AVAILABLE" && s.product.status === "ARCHIVED") refuse("This species is archived.");
       await requireCan(actor, t.permission, t.permission === "livestock.undoSale" ? "Only an Owner can undo this." : "You don't have permission to do that.");
-      if (d.action === "publish" && !s.firstPublishedAt) await requireCan(actor, "catalog.price", FIRST_PUBLISH);
       if (d.action === "markSoldInStore" && d.salePriceCents !== undefined && d.salePriceCents !== s.priceCents)
         await requireCan(actor, "catalog.price", OTHER_PRICE);
       const undo = d.action === "undoSale" || d.action === "undoLost";

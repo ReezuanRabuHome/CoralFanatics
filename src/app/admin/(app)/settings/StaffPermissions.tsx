@@ -15,7 +15,7 @@ const SWITCHES: { key: keyof StaffToggles; label: string; hint: string }[] = [
   {
     key: "changePrices",
     label: "Change prices",
-    hint: "Change coral and product prices. Without it, Staff can't publish a new coral or product (its first publish puts the price on the shop) or record an in-store sale at another price.",
+    hint: "Change the price of a coral or product that has been on sale, and record an in-store sale at another price. Staff can always price a new one before its first publish.",
   },
 ];
 

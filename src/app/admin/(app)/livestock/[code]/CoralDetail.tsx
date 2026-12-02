@@ -68,7 +68,6 @@ export function CoralDetail({
   editable,
   canEditPrice,
   canSetSalePrice,
-  ownerPublishes,
 }: {
   coral: Coral;
   allowed: Record<CoralAction, boolean>;
@@ -76,8 +75,6 @@ export function CoralDetail({
   canEditPrice: boolean;
   /** May record an in-store sale at another price than the coral's (catalog.price). */
   canSetSalePrice: boolean;
-  /** A draft this person could publish but for its price: the Owner puts it on sale the first time. */
-  ownerPublishes: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -197,9 +194,6 @@ export function CoralDetail({
         )}
       </div>
 
-      {ownerPublishes && c.status === "DRAFT" && (
-        <p className="mt-5 text-[14px] text-fg-2">Ask the Owner to publish this coral: a first publish puts its price on the shop.</p>
-      )}
       <div className="mt-5 flex flex-wrap gap-2">
         {allowed.publish && (
           <Button disabled={pending} onClick={() => act("publish", {}, `${c.code} is on sale.`)}>

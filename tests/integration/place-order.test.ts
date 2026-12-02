@@ -615,12 +615,11 @@ describe("placeOrder", () => {
 
 /**
  * Security review M1: one visitor can't hold the board. At most two open holds (unpaid orders whose hold hasn't ended)
- * per visitor and per email, counted under advisory locks so parallel checkouts can't all slip under; at most ten
- * unique pieces per order.
+ * per visitor and per email, counted under advisory locks so parallel checkouts can't all slip under. There is no cap
+ * on the unique pieces in one order (the owner's decision, 2 Dec).
  */
-describe("open holds and the unique-piece cap", () => {
+describe("open holds", () => {
   const HOLDS = "You already have two orders waiting for payment. Please pay for or cancel one of them first, or try again in a few minutes.";
-  const CAP = "You can buy up to 10 corals and other one-off pieces in one order. Please remove some from your bag.";
   const salt = () => [variantLine(f.salt)];
   const reservedSalt = async () => (await db.inventoryItem.findUniqueOrThrow({ where: { id: f.saltItem } })).reserved;
 
@@ -692,22 +691,18 @@ describe("open holds and the unique-piece cap", () => {
     expect((await db.order.findFirstOrThrow({ where: { contactEmail: "anon0@example.com" } })).placedIpKey).toBeNull();
   });
 
-  test("more than 10 unique pieces in one order is refused before anything is held; 10 is fine", async () => {
+  test("any number of unique pieces fits in one order (the owner's decision, 2 Dec: no cap)", async () => {
     const species = await db.specimen.findUniqueOrThrow({ where: { code: f.coral } });
     const codes = [f.coral];
-    for (let n = 143; codes.length < 11; n++) {
+    for (let n = 143; codes.length < 15; n++) {
       const s = await db.specimen.create({
         data: { code: `CF-SPS-0${n}`, productId: species.productId, priceCents: 5_000, status: "AVAILABLE", publishedAt: new Date() },
       });
       codes.push(s.code);
     }
     const lines = codes.map((code) => ({ kind: "specimen" as const, code }));
-    expect(await placeOrder(order(lines), CTX)).toEqual({ ok: false, error: CAP });
-    expect(await db.order.count()).toBe(0);
-    expect(await db.specimen.count({ where: { status: "RESERVED" } })).toBe(0);
-    expect(await paymentRequests()).toHaveLength(0);
     // The same coral twice is still one piece.
-    expect((await placeOrder(order([...lines.slice(0, 10), lines[0]!]), CTX)).ok).toBe(true);
-    expect(await db.specimen.count({ where: { status: "RESERVED" } })).toBe(10);
+    expect((await placeOrder(order([...lines, lines[0]!]), CTX)).ok).toBe(true);
+    expect(await db.specimen.count({ where: { status: "RESERVED" } })).toBe(15);
   });
 });
