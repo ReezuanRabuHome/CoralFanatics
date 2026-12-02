@@ -18,7 +18,7 @@
 1. **Users & roles > Invite someone.**
 2. Enter their email and choose the role (Staff for shop staff).
 3. Copy the **one-time link** it shows. It works once and lasts 72 hours. Send it to them.
-4. They open it, choose a password and sign in. Owners and Developers must set up two-factor login (an authenticator app and 10 backup codes) before they can use the admin. For Staff it is optional; tick **Require it** on their row to make it compulsory.
+4. They open it, choose a password and sign in. Owners and Developers must set up two-factor login (an authenticator app and 10 backup codes) before they can use the admin. For Staff it is optional (the owner's decision, 2 Dec); tick **Require it** on their row to make it compulsory for one person.
 5. The invite is listed under **Open invites** until it is used. **Revoke** it if it went to the wrong address, then invite again.
 
 ## Steps: forgotten password

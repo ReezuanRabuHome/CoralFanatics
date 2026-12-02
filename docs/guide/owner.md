@@ -15,7 +15,9 @@ To add someone:
 1. **Users & roles > Invite someone.**
 2. Their **Email** and **Role**, then **Create invite link**.
 3. Copy the **One-time link** and send it to them yourself. It works once and lasts 72 hours. It stays under **Open invites** until it is used; **Revoke** it if it went to the wrong person.
-4. They choose a password. Owners and Developers must also set up two-factor login before they can use the admin. For a Staff member, tick **Require it** to make two-factor compulsory.
+4. They choose a password. Owners and Developers must also set up two-factor login before they can use the admin. Staff don't have to (your decision, 2 Dec); for a Staff member you can still tick **Require it** to make two-factor compulsory.
+
+You can have several Owners and as many Staff as you need: invite each person with their own email. Every Owner can manage every other account, other Owners included.
 
 Other actions on each person's row:
 
@@ -31,8 +33,8 @@ There must always be one active Owner, and nobody can change their own role or d
 **Settings > Staff permissions** has three switches:
 
 - **View revenue:** sales figures on the Overview, and each customer's total spent.
-- **Publish:** put corals and products on the shop, and take them off. When it's off, Staff save drafts and you publish. Taking a coral or product off the shop and putting it back doesn't need **Change prices**.
-- **Change prices:** change coral and product prices. A new coral's or product's first publish puts its price on the shop, so without this Staff save new ones as drafts and you publish them; it also covers recording an in-store coral sale at another price. It lets Staff use **Products > Import** too, because the file sets prices.
+- **Publish** (on by default): put corals and products on the shop, new ones included, and take them off. Staff set a new item's price while it is a draft and publish it themselves. When it's off, Staff save drafts and you publish.
+- **Change prices** (off by default): change the price of a coral or product that has been on sale, and record an in-store sale at another price than the list price. Without it, Staff can still price a new item before its first publish. It lets Staff use **Products > Import** too, because the file sets prices.
 
 Press **Save Staff permissions**. Staff see the change on their next page.
 
@@ -42,7 +44,7 @@ Also on Settings:
 
 - **Notifications:** the email addresses that get the shop's "New order" and "Order … needs a look" emails, one per line, up to 5. **Save at least one before taking real orders**; until then those emails go nowhere.
 - **Payments:** whether HitPay is "Live" or "Sandbox", and whether the key and salt are set (never their values), with the last webhook received.
-- **Store details, fulfilment and policies:** read-only for now. Anything marked **To be confirmed** is still waiting for your answer.
+- **Store details, fulfilment and policies:** read-only for now. The two stores' addresses and opening hours are **Confirmed**. Anything marked **To be confirmed** is still waiting for your answer, including which store handles collections.
 
 ## Refunds and cancellations
 
