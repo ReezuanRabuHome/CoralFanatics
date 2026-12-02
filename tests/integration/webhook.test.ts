@@ -546,8 +546,9 @@ describe("HitPay webhook", () => {
         { title: "Reef Salt", code: null, size: "20 kg", qty: 2, unitCents: 4_500, lineCents: 9_000 },
       ],
       subtotalCents: 21_000,
-      deliveryFeeCents: 1_500,
-      totalCents: 22_500,
+      // S$210 of items: delivery is free from S$200 (owner, 2 Dec).
+      deliveryFeeCents: 0,
+      totalCents: 21_000,
       currency: "SGD",
       fulfilment: {
         method: "DELIVERY",

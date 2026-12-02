@@ -328,8 +328,9 @@ describe("the confirmation and the held order", () => {
       method: "DELIVERY",
       address: "10 Bayfront Avenue, #12-34, Singapore 018956",
       subtotalCents: 21_000,
-      deliveryFeeCents: 1_500,
-      totalCents: 22_500,
+      // S$210 of items: delivery is free from S$200 (owner, 2 Dec).
+      deliveryFeeCents: 0,
+      totalCents: 21_000,
       bagKeys: ["s:CF-SPS-0142", `v:${f.salt}`],
     });
     expect(v?.items.map((i) => [i.title, i.detail, i.qty, i.lineCents, i.code])).toEqual([
