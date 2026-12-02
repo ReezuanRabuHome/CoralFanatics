@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import { fulfilment, policies, siteUrl, store } from "@/config/placeholders";
+import { fulfilment, policies, siteUrl, store, stores } from "@/config/placeholders";
+import { storeAddress, storeHoursLines } from "@/lib/stores";
 import { env } from "@/env";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
@@ -22,8 +23,8 @@ const STORE: Fact[] = [
   { label: "Shop name", value: store.name, confirmed: true },
   { label: "Website", value: siteUrl, confirmed: true },
   { label: "Legal entity", value: store.legalName },
-  { label: "Address", value: store.address },
-  { label: "Opening hours", value: store.hours },
+  // Confirmed by the owner on 2 Dec 2026.
+  ...stores.map((s) => ({ label: s.name, value: `${storeAddress(s)}. ${storeHoursLines(s).join(". ")}.`, confirmed: true })),
   { label: "Phone", value: store.phone },
   { label: "Email", value: store.email },
   { label: "WhatsApp", value: store.whatsapp ?? "Not provided yet" },
@@ -31,7 +32,7 @@ const STORE: Fact[] = [
 ];
 
 const FULFILMENT: Fact[] = [
-  { label: fulfilment.collection.title, value: fulfilment.collection.detail },
+  { label: fulfilment.collection.title, value: fulfilment.collection.detail, note: "Which store handles collections is still to be decided." },
   { label: "Collection times", value: fulfilment.collectionSlots.join(", ") },
   { label: fulfilment.delivery.title, value: fulfilment.delivery.detail },
   { label: "Delivery fee", value: formatPrice(fulfilment.deliveryFeeCents), note: "A layout value until the fee rules are confirmed." },

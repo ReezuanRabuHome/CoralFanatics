@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
-import { store } from "@/config/placeholders";
+import { store, stores } from "@/config/placeholders";
+import { storeAddress } from "@/lib/stores";
 import { requirePermission } from "@/modules/auth/session";
 import { METHOD_LABEL } from "@/modules/orders/fulfilment";
 import { getOrder } from "@/modules/orders/read";
@@ -37,6 +38,11 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
         <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
           <div>
             <p className="font-semibold">{store.name}</p>
+            {stores.map((s) => (
+              <p key={s.id} className="text-[13px] text-fg-2">
+                {s.name}: {storeAddress(s)}
+              </p>
+            ))}
             <h1 className="mt-1 font-heading text-[26px] leading-tight font-medium">Packing slip</h1>
           </div>
           <div className="text-right">

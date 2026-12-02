@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { Search, ShoppingBag } from "lucide-react";
 import { Badge } from "@/components/brand/Badge";
 import { useBag } from "@/components/store/bag";
-import { store } from "@/config/placeholders";
+import { stores } from "@/config/placeholders";
+import { storeAddress, storeHoursLines } from "@/lib/stores";
 
 /** Top menu. The words are gold on every page (client request, 30 Nov). */
 export const navItems = [
@@ -127,9 +128,14 @@ export function Header() {
             </Link>
           </div>
           <div className="t-small hero-line mt-10 space-y-1 text-fg-2" style={{ "--i": 2 } as React.CSSProperties}>
-            <p className="font-medium text-fg">Visit the shop</p>
-            <p>{store.address}</p>
-            <p>{store.hours}</p>
+            <p className="font-medium text-fg">Visit our stores</p>
+            {stores.map((s) => (
+              <div key={s.id} className="pt-2">
+                <p className="text-fg">{s.name}</p>
+                <p>{storeAddress(s)}</p>
+                <p>{storeHoursLines(s).join(". ")}</p>
+              </div>
+            ))}
           </div>
         </nav>
       </div>

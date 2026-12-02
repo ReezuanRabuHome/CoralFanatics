@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { store } from "@/config/placeholders";
+import { store, stores } from "@/config/placeholders";
+import { storeAddressLines, storeHoursLines } from "@/lib/stores";
 import { LogoBubbles } from "@/components/motion/LogoBubbles";
 
 const cols = [
@@ -60,11 +61,19 @@ export function Footer() {
           ))}
           <div className="col-span-2 md:col-span-1">
             <h2 className="mb-3 font-semibold text-fg">Visit</h2>
-            <address className="space-y-2.5 not-italic">
-              <p>{store.address}</p>
-              <p>{store.hours}</p>
+            <div className="space-y-4">
+              {stores.map((s) => (
+                <address key={s.id} className="not-italic">
+                  <p className="font-medium text-fg">{s.name}</p>
+                  {[...storeAddressLines(s), ...storeHoursLines(s)].map((l) => (
+                    <p key={l} className="mt-1">
+                      {l}
+                    </p>
+                  ))}
+                </address>
+              ))}
               <p>{store.phone}</p>
-            </address>
+            </div>
           </div>
         </div>
         <div className="flex flex-col gap-4 border-t border-line pt-6 md:flex-row md:items-center md:justify-between">

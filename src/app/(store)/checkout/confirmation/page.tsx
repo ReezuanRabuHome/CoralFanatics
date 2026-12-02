@@ -6,7 +6,7 @@ import { Check, ChevronRight } from "lucide-react";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { StatusFlip } from "@/components/motion/StatusFlip";
 import { formatPrice } from "@/lib/money";
-import { store } from "@/config/placeholders";
+import { fulfilment, store } from "@/config/placeholders";
 import { confirmationView } from "@/modules/checkout/order-access";
 import { ORDER_COOKIE } from "@/modules/checkout/service";
 import { NotOnThisDevice } from "../NotOnThisDevice";
@@ -87,7 +87,7 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
             <div>
               <p className="text-[13px] text-fg-2">{collection ? "Collection" : "Delivery"}</p>
               <p className="mt-1 font-semibold">{order.when}</p>
-              <p className="t-small mt-1 text-fg-2">{collection ? store.address : order.address}</p>
+              <p className="t-small mt-1 text-fg-2">{collection ? fulfilment.collection.detail : order.address}</p>
             </div>
             <div>
               <p className="text-[13px] text-fg-2">What happens next</p>

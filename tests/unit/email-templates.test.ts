@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { store } from "@/config/placeholders";
+import { store, stores } from "@/config/placeholders";
+import { storeAddress } from "@/lib/stores";
 import type { OrderEmailPayload } from "@/modules/checkout/order-email";
 import { isEmailTemplate, renderEmail, renderOutboxEmail } from "@/modules/email/templates";
 import { isValidRecipient, logTransport, logTransportWarning, resendTransport } from "@/modules/email/transport";
@@ -64,7 +65,9 @@ describe("email templates", () => {
       payload({ fulfilment: { method: "COLLECTION", date: "2026-12-03", window: "16:00 – 20:00" }, deliveryFeeCents: 0, totalCents: 21_000 }),
     );
     expect(collect.text).toContain("Collect in store");
-    expect(collect.text).toContain(store.address);
+    // Which store handles collections isn't decided yet: the email says so, and lists both stores.
+    expect(collect.text).toContain("Store to be confirmed");
+    for (const s of stores) expect(collect.text).toContain(storeAddress(s));
     expect(collect.text).toContain("16:00 – 20:00");
 
     const nasty = `<script>alert(1)</script> "&<>'`;
@@ -149,7 +152,8 @@ describe("email templates", () => {
     for (const part of [m.html, m.text]) {
       expect(part).toContain("CF-SPS-0142");
       expect(part).toContain("3 Dec 2026");
-      expect(part).toContain(store.address);
+      for (const s of stores) expect(part).toContain(storeAddress(s));
+      expect(part).toContain("Monday to Saturday, 12pm to 7pm");
       expect(part).toContain(store.phone);
     }
     expect(m.text).toContain("Hi Sam Tan,");

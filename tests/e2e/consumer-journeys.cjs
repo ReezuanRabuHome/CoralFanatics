@@ -60,6 +60,25 @@ async function payAtHitPay(page) {
     expect(await m.getByRole("heading", { level: 1, name: "Lime Acropora" }).isVisible(), "hero headline missing");
   });
 
+  await check("Both stores' addresses and hours are in the footer and the Visit block, with no sideways scroll on a phone", async () => {
+    for (const where of [m.locator("footer"), m.locator("#visit")]) {
+      for (const text of [
+        "160 Changi Road",
+        "#B1-04 Hexacube",
+        "Singapore 419728",
+        "Monday to Sunday, 12pm to 8pm",
+        "236 Yishun Ring Road",
+        "Singapore 760236",
+        "Monday to Saturday, 12pm to 7pm",
+        "Closed on Sunday",
+      ])
+        expect((await where.getByText(text, { exact: true }).count()) > 0, `"${text}" missing`);
+      expect((await where.getByText(/address to be confirmed|hours to be confirmed/i).count()) === 0, "the old placeholder is still shown");
+    }
+    const wide = await m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(!wide, "the homepage scrolls sideways on a phone");
+  });
+
   await check("Mobile menu opens, shows links and closes on navigation", async () => {
     await m.getByRole("button", { name: "Open menu" }).click();
     const nav = m.getByRole("navigation", { name: "Mobile" });
@@ -288,6 +307,11 @@ async function payAtHitPay(page) {
     const rows = await d.locator("main dl dt").allInnerTexts();
     expect(rows.includes("Size") && rows.includes("Lighting"), `fact rows missing: ${rows.join(", ")}`);
     expect(!rows.some((r) => /tank/i.test(r)), `Tank row still shown: ${rows.join(", ")}`);
+    // Collection names no store yet (Q17): the confirmation email will.
+    expect(
+      (await d.content()).includes("Collect from our store. Your confirmation email will say which store (to be confirmed)."),
+      "the coral page's collection text doesn't say the email names the store",
+    );
     expect((await d.locator("main dl dd").first().innerText()).trim() === "6 cm", "size is not shown as typed");
   });
 
@@ -758,6 +782,14 @@ async function payAtHitPay(page) {
     expect(
       fish.some((x) => x["@type"] === "BreadcrumbList"),
       "product breadcrumb list missing",
+    );
+    // The homepage names both stores, each with its address and opening hours (confirmed by the owner on 2 Dec).
+    const shops = (await read("/")).filter((x) => x["@type"] === "Store");
+    expect(
+      shops.length === 2 &&
+        shops.map((x) => x.address.postalCode).join() === "419728,760236" &&
+        shops.every((x) => x.openingHoursSpecification.length > 0 && x.openingHoursSpecification.every((o) => o.opens === "12:00")),
+      `Store JSON-LD: ${JSON.stringify(shops)}`,
     );
     for (const path of ["/corals/sps", "/equipment"]) {
       expect(

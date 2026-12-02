@@ -4,7 +4,7 @@
  * unit-tested directly. Addresses are built from `siteUrl` (src/config/placeholders.ts).
  */
 import type { Metadata, MetadataRoute } from "next";
-import { siteUrl } from "@/config/placeholders";
+import { DAYS, siteUrl, stores } from "@/config/placeholders";
 import { mediaUrl, photoWidths } from "@/modules/media/widths";
 import type { PhotoRef, ProductView, SpecimenStatus, SpecimenView } from "./types";
 
@@ -108,6 +108,41 @@ export function productJsonLd(p: ProductView, path: string) {
       itemCondition: "https://schema.org/NewCondition",
     })),
   };
+}
+
+/**
+ * One Store per branch (Store is a kind of LocalBusiness), with its postal address and opening hours: days with the
+ * same hours share one OpeningHoursSpecification. Unconfirmed facts (phone, email) are left out, not published as
+ * placeholders.
+ */
+export function storesJsonLd() {
+  return stores.map((s) => {
+    const specs = new Map<string, string[]>();
+    for (const d of DAYS) {
+      const h = s.hours[d];
+      if (!h) continue;
+      const key = `${h.opens}-${h.closes}`;
+      specs.set(key, [...(specs.get(key) ?? []), `https://schema.org/${d}`]);
+    }
+    return {
+      "@context": "https://schema.org",
+      "@type": "Store",
+      "@id": absoluteUrl(`/#store-${s.id}`),
+      name: `Coral Fanatics, ${s.name}`,
+      url: absoluteUrl("/"),
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: s.addressLines.join(", "),
+        addressLocality: "Singapore",
+        postalCode: s.postalCode,
+        addressCountry: "SG",
+      },
+      openingHoursSpecification: [...specs].map(([key, dayOfWeek]) => {
+        const [opens, closes] = key.split("-");
+        return { "@type": "OpeningHoursSpecification", dayOfWeek, opens, closes };
+      }),
+    };
+  });
 }
 
 /** Breadcrumb trail, first to last; each item is a name and a path on the shop. */

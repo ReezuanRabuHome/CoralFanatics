@@ -9,8 +9,10 @@ import { featuredProduct, listProducts } from "@/modules/storefront/products";
 import { loadCategoryTree } from "@/modules/storefront/visibility";
 import { fromPrice, listedChildren, productHref } from "@/modules/storefront/map";
 import { formatPriceShort } from "@/lib/money";
-import { store } from "@/config/placeholders";
-import { pageMetadata } from "@/modules/storefront/seo";
+import { store, stores } from "@/config/placeholders";
+import { storeAddressLines, storeHoursLines } from "@/lib/stores";
+import { JsonLd } from "@/components/store/JsonLd";
+import { pageMetadata, storesJsonLd } from "@/modules/storefront/seo";
 
 export const dynamic = "force-dynamic";
 
@@ -78,6 +80,7 @@ export default async function HomePage() {
 
   return (
     <>
+      <JsonLd data={storesJsonLd()} />
       <LightsOnHero piece={heroPiece} shopHref={coralTypes[0] ? `/corals/${coralTypes[0].slug}` : "/new-arrivals"} />
 
       {rail.length > 0 && <CurrentRail items={rail} />}
@@ -146,16 +149,29 @@ export default async function HomePage() {
             </Link>
           </div>
           <dl id="visit" className="grid scroll-mt-20 content-start gap-6 border-t border-line pt-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
-            {[
-              ["Visit", store.address],
-              ["Opening hours", store.hours],
-              ["Contact", store.phone],
-            ].map(([h, v]) => (
-              <div key={h}>
-                <dt className="eyebrow">{h}</dt>
-                <dd className="mt-1 text-[17px]">{v}</dd>
+            {stores.map((s) => (
+              <div key={s.id}>
+                <dt className="eyebrow">{s.name}</dt>
+                <dd className="mt-1 text-[17px]">
+                  <address className="not-italic">
+                    {storeAddressLines(s).map((l) => (
+                      <span key={l} className="block">
+                        {l}
+                      </span>
+                    ))}
+                  </address>
+                  {storeHoursLines(s).map((l) => (
+                    <span key={l} className="mt-1 block text-fg-2">
+                      {l}
+                    </span>
+                  ))}
+                </dd>
               </div>
             ))}
+            <div>
+              <dt className="eyebrow">Contact</dt>
+              <dd className="mt-1 text-[17px]">{store.phone}</dd>
+            </div>
           </dl>
         </div>
       </section>

@@ -17,7 +17,7 @@ import { HoldPanel, type HoldItem } from "@/components/store/HoldPanel";
 import { useBag, type ResolvedLine } from "@/components/store/bag";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { formatPrice } from "@/lib/money";
-import { fulfilment, policies, store } from "@/config/placeholders";
+import { fulfilment, policies } from "@/config/placeholders";
 import { cancelOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
 import { isPostalCode, normalisePhone, PHONE_MESSAGE, POSTAL_MESSAGE } from "@/modules/checkout/contact";
 import type { HeldOrderView } from "@/modules/checkout/order-access";
@@ -291,7 +291,7 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
               <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Collection or delivery">
                 {(
                   [
-                    { id: "COLLECTION", icon: Store, title: "Collect in store", desc: store.address, price: "Free" },
+                    { id: "COLLECTION", icon: Store, title: "Collect in store", desc: fulfilment.collection.detail, price: "Free" },
                     {
                       id: "DELIVERY",
                       icon: Truck,

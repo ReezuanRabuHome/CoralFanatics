@@ -4,7 +4,8 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Photo } from "@/components/Photo";
 import { DiveTorch } from "@/components/story/DiveTorch";
-import { store } from "@/config/placeholders";
+import { stores } from "@/config/placeholders";
+import { storeAddress, storeHoursLines } from "@/lib/stores";
 
 export const metadata: Metadata = pageMetadata({
   title: "Our story",
@@ -58,9 +59,19 @@ export default function OurStoryPage() {
         <div className="container-wide reveal">
           <p className="eyebrow">Visit</p>
           <h2 className="t-title mt-3">Come and see the tanks</h2>
-          <p className="t-sub mt-3 text-fg-2">
-            {store.address} · {store.hours}
-          </p>
+          <div className="mt-5 grid gap-6 sm:grid-cols-2 sm:gap-10">
+            {stores.map((s) => (
+              <div key={s.id}>
+                <h3 className="text-[17px] font-medium text-fg">{s.name}</h3>
+                <address className="t-sub mt-1 text-fg-2 not-italic">{storeAddress(s)}</address>
+                {storeHoursLines(s).map((l) => (
+                  <p key={l} className="t-sub text-fg-2">
+                    {l}
+                  </p>
+                ))}
+              </div>
+            ))}
+          </div>
           <Link href="/new-arrivals" className="link mt-6 text-[17px]">
             See what&rsquo;s new <ChevronRight className="size-4" strokeWidth={2} />
           </Link>
