@@ -35,7 +35,11 @@ const FULFILMENT: Fact[] = [
   { label: fulfilment.collection.title, value: fulfilment.collection.detail, note: "Which store handles collections is still to be decided." },
   { label: "Collection times", value: fulfilment.collectionSlots.join(", ") },
   { label: fulfilment.delivery.title, value: fulfilment.delivery.detail },
-  { label: "Delivery fee", value: formatPrice(fulfilment.deliveryFeeCents), note: "A layout value until the fee rules are confirmed." },
+  {
+    label: "Delivery fee",
+    value: `${formatPrice(fulfilment.deliveryFee.feeCents)}, free when the items total ${formatPrice(fulfilment.deliveryFee.freeFromCents)} or more`,
+    confirmed: true,
+  },
 ];
 
 const POLICIES: Fact[] = [

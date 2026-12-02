@@ -20,6 +20,7 @@ import { formatPrice } from "@/lib/money";
 import { fulfilment, policies } from "@/config/placeholders";
 import { cancelOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
 import { isPostalCode, normalisePhone, PHONE_MESSAGE, POSTAL_MESSAGE } from "@/modules/checkout/contact";
+import { deliveryFeeFor, freeDeliveryShortfall } from "@/modules/checkout/fees";
 import type { HeldOrderView } from "@/modules/checkout/order-access";
 
 type Method = "COLLECTION" | "DELIVERY";
@@ -110,7 +111,9 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
   const day = choices.find((d) => d.value === date) ?? choices[0];
   const windows = day?.windows ?? [];
   const window_ = windows.includes(slot) ? slot : (windows[0] ?? "");
-  const deliveryCents = method === "DELIVERY" ? fulfilment.deliveryFeeCents : 0;
+  const deliveryCents = deliveryFeeFor(method, subtotalCents);
+  const shortfall = freeDeliveryShortfall(subtotalCents);
+  const freeFrom = formatPrice(fulfilment.deliveryFee.freeFromCents).replace(/\.00$/, "");
   const total = subtotalCents + deliveryCents;
 
   const closeHold = useCallback(() => {
@@ -297,7 +300,7 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
                       icon: Truck,
                       title: "Deliver to me",
                       desc: "Singapore addresses only",
-                      price: `${formatPrice(fulfilment.deliveryFeeCents)} (to be confirmed)`,
+                      price: `${formatPrice(fulfilment.deliveryFee.feeCents)}, free from ${formatPrice(fulfilment.deliveryFee.freeFromCents).replace(/\.00$/, "")}`,
                     },
                   ] as const
                 ).map((o) => {
@@ -465,6 +468,12 @@ export function CheckoutForm({ days, holdSeconds, held }: { days: Record<Method,
                   <dt className="text-fg-2">{method === "COLLECTION" ? "Collection" : "Delivery"}</dt>
                   <dd className="tabular">{deliveryCents ? formatPrice(deliveryCents) : "Free"}</dd>
                 </div>
+                {method === "DELIVERY" && (
+                  <div className="t-small text-fg-2" data-testid="free-delivery">
+                    <p>Free delivery from {freeFrom}</p>
+                    {shortfall > 0 && <p>Add {formatPrice(shortfall)} more for free delivery</p>}
+                  </div>
+                )}
                 <div className="flex justify-between border-t border-line pt-4 text-[21px] font-semibold tracking-[-0.02em]">
                   <dt>Total</dt>
                   <dd className="tabular">{formatPrice(total)}</dd>

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { fulfilment } from "@/config/placeholders";
+import { deliveryFeeFor, freeDeliveryShortfall } from "@/modules/checkout/fees";
 import {
   checkoutDates,
   collectionWindowsFor,
@@ -72,24 +73,43 @@ describe("collection windows", () => {
 });
 
 describe("totals", () => {
-  test("collection is free; delivery adds the configured fee; no GST", () => {
+  test("collection is free; delivery adds the configured fee below the free-delivery amount; no GST", () => {
     const lines = [
       { unitCents: 12_000, qty: 1 },
-      { unitCents: 3_550, qty: 3 },
+      { unitCents: 2_550, qty: 3 },
     ];
-    expect(computeTotals(lines, "COLLECTION")).toEqual({ subtotalCents: 22_650, deliveryFeeCents: 0, gstCents: 0, totalCents: 22_650 });
-    expect(computeTotals(lines, "DELIVERY")).toEqual({
-      subtotalCents: 22_650,
-      deliveryFeeCents: fulfilment.deliveryFeeCents,
-      gstCents: 0,
-      totalCents: 22_650 + fulfilment.deliveryFeeCents,
-    });
+    expect(computeTotals(lines, "COLLECTION")).toEqual({ subtotalCents: 19_650, deliveryFeeCents: 0, gstCents: 0, totalCents: 19_650 });
+    expect(computeTotals(lines, "DELIVERY")).toEqual({ subtotalCents: 19_650, deliveryFeeCents: 1_500, gstCents: 0, totalCents: 21_150 });
   });
 
   test("totals stay whole cents", () => {
     const t = computeTotals([{ unitCents: 1, qty: 99 }], "COLLECTION");
     expect(Number.isInteger(t.totalCents)).toBe(true);
     expect(t.totalCents).toBe(99);
+  });
+});
+
+describe("delivery fee (owner, 2 Dec 2026)", () => {
+  test("the rule lives in the confirmed fulfilment facts: S$15, free from S$200", () => {
+    expect(fulfilment.deliveryFee).toEqual({ feeCents: 1_500, freeFromCents: 20_000 });
+  });
+
+  test("S$15 below S$200 of items, free at S$200.00 exactly and above, nothing for collection", () => {
+    expect(deliveryFeeFor("DELIVERY", 19_999)).toBe(1_500);
+    expect(deliveryFeeFor("DELIVERY", 20_000)).toBe(0);
+    expect(deliveryFeeFor("DELIVERY", 50_000)).toBe(0);
+    expect(deliveryFeeFor("DELIVERY", 0)).toBe(1_500);
+    expect(deliveryFeeFor("COLLECTION", 19_999)).toBe(0);
+    expect(deliveryFeeFor("COLLECTION", 100)).toBe(0);
+    expect(computeTotals([{ unitCents: 19_999, qty: 1 }], "DELIVERY").deliveryFeeCents).toBe(1_500);
+    expect(computeTotals([{ unitCents: 10_000, qty: 2 }], "DELIVERY")).toEqual({ subtotalCents: 20_000, deliveryFeeCents: 0, gstCents: 0, totalCents: 20_000 });
+  });
+
+  test("how much more is needed for free delivery", () => {
+    expect(freeDeliveryShortfall(19_999)).toBe(1);
+    expect(freeDeliveryShortfall(15_000)).toBe(5_000);
+    expect(freeDeliveryShortfall(20_000)).toBe(0);
+    expect(freeDeliveryShortfall(25_000)).toBe(0);
   });
 });
 

@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { fulfilment } from "@/config/placeholders";
+import { deliveryFeeFor } from "./fees";
 
 export type Method = "COLLECTION" | "DELIVERY";
 export type CheckoutDate = { value: string; label: string };
@@ -71,13 +72,13 @@ export function windowsFor(method: Method, date: string, now: Date): string[] {
   return checkoutDates(now, "DELIVERY").some((d) => d.value === date) ? [...fulfilment.collectionSlots] : [];
 }
 
-/** Integer cents. Collection is free; delivery adds the configured fee. No GST: the shop isn't GST-registered. */
+/** Integer cents. Collection is free; delivery adds the fee unless the items reach the free-delivery amount (./fees). No GST: the shop isn't GST-registered. */
 export function computeTotals(
   lines: { unitCents: number; qty: number }[],
   method: Method,
 ): { subtotalCents: number; deliveryFeeCents: number; gstCents: number; totalCents: number } {
   const subtotalCents = lines.reduce((sum, l) => sum + l.unitCents * l.qty, 0);
-  const deliveryFeeCents = method === "DELIVERY" ? fulfilment.deliveryFeeCents : 0;
+  const deliveryFeeCents = deliveryFeeFor(method, subtotalCents);
   return { subtotalCents, deliveryFeeCents, gstCents: 0, totalCents: subtotalCents + deliveryFeeCents };
 }
 

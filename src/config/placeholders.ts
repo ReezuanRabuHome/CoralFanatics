@@ -53,10 +53,13 @@ export const store = {
 export const fulfilment = {
   /** Q17: which store handles collections isn't decided, so no store is named yet. */
   collection: { title: "Collect in store", detail: "Collect from our store. Your confirmation email will say which store (to be confirmed)." },
-  delivery: { title: "Delivery in Singapore", detail: "Scheduled livestock delivery. Days and fees to be confirmed." },
-  deliveryDryGoods: { title: "Delivery in Singapore", detail: "Delivered to your door. Fees and timing to be confirmed." },
-  /** Q3: layout-only value. Real fee rules will be configured in Settings. */
-  deliveryFeeCents: 1500,
+  delivery: { title: "Delivery in Singapore", detail: "Scheduled livestock delivery: S$15, free from S$200. Delivery days to be confirmed." },
+  deliveryDryGoods: { title: "Delivery in Singapore", detail: "Delivered to your door: S$15, free from S$200. Timing to be confirmed." },
+  /**
+   * Confirmed by the owner on 2 Dec 2026 (outlets design, decision 6): S$15, free when the items total S$200.00 or
+   * more (the item subtotal before the fee). The server applies it (src/modules/checkout/fees.ts).
+   */
+  deliveryFee: { feeCents: 1500, freeFromCents: 20000 },
   /** Q4: layout-only collection windows. */
   collectionSlots: ["12:00 – 16:00", "16:00 – 20:00"],
 };

@@ -158,6 +158,22 @@ describe("placeOrder", () => {
     });
   });
 
+  test("delivery is free when the items total S$200.00 or more, and HitPay is asked for the total without a fee", async () => {
+    await db.inventoryItem.update({ where: { id: f.saltItem }, data: { onHand: 10 } });
+    const free = await placeOrder(
+      order([variantLine(f.salt, 5)], { method: "DELIVERY", date: deliveryDay!.value, address: { postalCode: "018956", street: "10 Bayfront Avenue" } }),
+      CTX,
+    );
+    expect(free.ok).toBe(true);
+    expect(await db.order.findUniqueOrThrow({ where: { number: "CF-10001" } })).toMatchObject({
+      subtotalCents: 22_500,
+      deliveryFeeCents: 0,
+      totalCents: 22_500,
+    });
+    const [req] = await paymentRequests();
+    expect(req!.form).toMatchObject({ amount: "225.00" });
+  });
+
   test("twenty orders for one coral at once: exactly one wins, the others are told it was just bought", async () => {
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => placeOrder(order([coralLine()], { email: `buyer${i}@example.com` }), CTX)));
     const won = results.filter((r) => r.ok);

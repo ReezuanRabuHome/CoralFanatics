@@ -381,6 +381,11 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     expect((await p.getByRole("heading", { name: "Livestock terms" }).count()) === 0, "livestock terms shown for dry goods");
     expect((await p.getByRole("checkbox").count()) === 0, "a terms box is shown for dry goods");
     await p.getByText("Deliver to me").click();
+    // The delivery fee (owner, 2 Dec): S$15 below S$200 of items, with how much more makes it free.
+    const fee = p.getByTestId("free-delivery");
+    await fee.getByText("Free delivery from S$200").waitFor();
+    await fee.getByText(`Add ${money(20000 - (2 * 1200 + 3600))} more for free delivery`).waitFor();
+    expect((await p.getByText("S$15.00, free from S$200").count()) === 1, "the delivery choice doesn't show the fee rule");
     await fillContact(p, { email: "delivery@example.com", name: "Priya Nair", phone: "+65 6123 4567" });
     await p.fill("#postal", "12345");
     await p.fill("#street", "10 Bayfront Avenue");
