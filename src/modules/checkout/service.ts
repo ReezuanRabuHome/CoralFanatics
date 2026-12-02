@@ -273,6 +273,7 @@ export async function priceOrder(
         status: true,
         productId: true,
         product: { select: { ...productSelect, status: true } },
+        outlet: { select: { active: true } },
         images: firstImage,
       },
     }),
@@ -446,7 +447,13 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   const ipKey = key === "unknown" ? null : key;
   await checkOpenHolds(tx, ipKey, d.email, now);
   // The collection outlet, FOR SHARE (ADR 0006, step 0): a close waits for this order, or goes first and we refuse.
-  if (d.collectAt) await lockOpenOutlet(tx, d.collectAt.id);
+  // Its hours are read again under the lock: the day and time must still be on offer (review M2; the page's list
+  // came from a cache that can be a few seconds old).
+  if (d.collectAt) {
+    const at = await lockOpenOutlet(tx, d.collectAt.id);
+    if (!checkoutDates(now, "COLLECTION", at.hours).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
+    if (!windowsFor("COLLECTION", d.date, now, at.hours).includes(d.window)) refuse("Please choose a time from the list.");
+  }
 
   // 1. Product share locks, ascending, through the lines; then read product and size state.
   const { codes, qty } = mergeLines(d.lines);
@@ -533,8 +540,16 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
     const held = await tx.$queryRaw<{ priceCents: number }[]>`
       UPDATE "Specimen" SET "status" = 'RESERVED', "reservedOrderId" = ${order.id}, "reservedUntil" = ${holdEndsAt}::timestamp, "updatedAt" = (now() AT TIME ZONE 'UTC')
       WHERE id = ${c.specimenId} AND "status" = 'AVAILABLE' AND "productId" = ${c.productId}
+        AND EXISTS (SELECT 1 FROM "Outlet" o WHERE o.id = "Specimen"."outletId" AND o.active)
       RETURNING "priceCents"`;
-    if (!held.length) gone.set(c.key, justBought(c.code));
+    // Not held: someone else bought it, or (decided here, in the transaction) its outlet has closed.
+    if (!held.length)
+      gone.set(
+        c.key,
+        (await tx.$queryRaw<{ n: number }[]>`SELECT 1 AS n FROM "Specimen" WHERE id = ${c.specimenId} AND "status" = 'AVAILABLE'`).length
+          ? { key: c.key, code: c.code, message: `${c.code} ${NO_LONGER}` }
+          : justBought(c.code),
+      );
     else if (held[0]!.priceCents !== c.unitCents) refuse(`The price of ${c.code} has just changed. Please check your bag and try again.`);
   }
 

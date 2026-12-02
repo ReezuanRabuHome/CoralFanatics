@@ -178,13 +178,17 @@ export function OutletList({ outlets }: { outlets: Row[] }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Row>();
   const [closing, setClosing] = useState<Row>();
+  /** A saved edit's warning: collections booked at a time the new hours no longer offer. */
+  const [warning, setWarning] = useState<string>();
 
-  function run(fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) {
+  function run(fn: () => Promise<{ ok: boolean; error?: string; warning?: string }>, after?: () => void) {
     setError(undefined);
+    setWarning(undefined);
     start(async () => {
       try {
         const r = await fn();
         if (!r.ok) return setError(r.error);
+        if (r.warning) setWarning(r.warning);
         after?.();
         router.refresh();
       } catch {
@@ -201,6 +205,11 @@ export function OutletList({ outlets }: { outlets: Row[] }) {
       </Button>
       <div aria-live="polite" className="mt-4">
         {error && !dialogOpen && <Alert>{error}</Alert>}
+        {warning && (
+          <Alert tone="info" data-hours-warning="">
+            Saved. {warning}
+          </Alert>
+        )}
       </div>
       <ul className="mt-4 divide-y divide-line rounded-[10px] border border-line bg-surface-2" aria-label="Outlets">
         {outlets.map((o) => (

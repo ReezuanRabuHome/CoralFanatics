@@ -664,6 +664,7 @@ model Order {
   payments              Payment[]
   history               OrderStatusHistory[]
   notes                 OrderNote[]
+  movesDone             OrderMoveDone[]
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 
@@ -767,6 +768,18 @@ model OrderNote {
   createdAt DateTime @default(now())
 
   @@index([orderId])
+}
+
+/// A "To bring to …" move staff marked done on an order (review M11): the move's own words, who and when.
+model OrderMoveDone {
+  id        String   @id @default(cuid(2))
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id])
+  move      String
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@unique([orderId, move])
 }
 
 /// Single row (id = 1) holding the next order number (CF-10001…).

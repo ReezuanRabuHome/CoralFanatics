@@ -668,21 +668,34 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
 
   await check("Overview shows the low-stock count and links to it", async () => {
     await go(invOwner, BASE + "/admin");
-    const link = invOwner.getByRole("link", { name: /\d+ low-stock sizes?/ });
+    // The Overview counts sizes, each once, however many outlets it is low at (review M8).
+    const link = invOwner.getByRole("link", { name: /\d+ sizes? low or out at an outlet/ });
     await link.waitFor();
-    const count = Number((await link.innerText()).match(/(\d+) low-stock/)[1]);
+    const count = Number((await link.innerText()).match(/(\d+) sizes? low/)[1]);
     expect(count >= 1, "the seeded low-stock sizes aren't counted");
     await link.click();
     await invOwner.waitForURL(/\/admin\/inventory\?.*state=low/);
     await invOwner.getByRole("region", { name: "Stock levels" }).waitFor();
-    const rows = await invOwner.locator("tr[data-stock-row]").count();
-    expect(rows === count, `the Overview says ${count}, the table shows ${rows}`);
+    const sizes = new Set(await invOwner.locator("tr[data-stock-row]").evaluateAll((rs) => rs.map((r) => r.getAttribute("data-variant")))).size;
+    expect(sizes === count, `the Overview says ${count} sizes, the table shows ${sizes}`);
     const states = await invOwner.locator("tr[data-stock-row] [data-stock-state]").allInnerTexts();
     expect(
       states.every((s) => /^(Low|Out)$/.test(s.trim())),
       `states: ${states.join(", ")}`,
     );
     await invOwner.getByRole("link", { name: "Low", exact: true }).waitFor();
+  });
+
+  await check("iPad portrait (768 px): Inventory shows cards, with no sideways scroll on the page or inside them", async () => {
+    const tab = await fresh({ viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true });
+    await signIn(tab, "staff@e2e.test");
+    await go(tab, BASE + "/admin/inventory");
+    await tab.locator("[data-stock-card]").first().waitFor();
+    expect(!(await tab.locator("tr[data-stock-row]").first().isVisible()), "the wide table is shown at 768 px");
+    await noSidewaysScroll(tab, "inventory at 768 px");
+    const inside = await tab.locator("[data-stock-card]").evaluateAll((cs) => cs.filter((c) => c.scrollWidth > c.clientWidth + 1).length);
+    expect(inside === 0, `${inside} stock cards scroll sideways at 768 px`);
+    await tab.close();
   });
 
   await check("Phone: adjust and receive without sideways scrolling", async () => {

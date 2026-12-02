@@ -212,6 +212,16 @@ describe("guards", () => {
     },
   };
 
+  test("the shop's coral rule hides corals at a closed outlet, in the query and in the row check (review I1)", () => {
+    const v = readFileSync("src/modules/storefront/visibility.ts", "utf8");
+    expect(v).toMatch(/product: \{ status: \{ not: "ARCHIVED" \} \},\n\s+outlet: \{ active: true \},/);
+    expect(v).toMatch(/&& s\.outlet\.active;/);
+    // Checkout holds a coral only while its outlet is open, decided in the transaction.
+    expect(readFileSync("src/modules/checkout/service.ts", "utf8")).toMatch(
+      /AND EXISTS \(SELECT 1 FROM "Outlet" o WHERE o\.id = "Specimen"\."outletId" AND o\.active\)/,
+    );
+  });
+
   test("shop pages that read a shopper's order do it only through the order cookie", () => {
     const loaders = readFileSync("src/modules/checkout/order-access.ts", "utf8");
     for (const name of ["orderPanelView", "confirmationView", "retryPayment", "cancelOrder"]) {

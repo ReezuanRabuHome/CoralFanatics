@@ -221,12 +221,21 @@ describe("placeOrder", () => {
     expect(await words()).toEqual(["CF-SPS-0142 is no longer available."]);
 
     // The row rule (isVisibleSpecimen) is the shop's own rule (visibleSpecimenWhere): the same corals pass both.
-    for (const archived of [true, false]) {
+    for (const [archived, closed] of [
+      [true, false],
+      [false, false],
+      [false, true],
+    ] as const) {
       if (!archived) await db.product.update({ where: { slug: "fox-flame-acropora" }, data: { status: "PUBLISHED" } });
-      const rows = await db.specimen.findMany({ select: { id: true, status: true, product: { select: { status: true } } } });
+      // An outlet's closing hides its corals too (review I1).
+      await db.outlet.update({ where: { id: CHANGI_ROAD }, data: { active: !closed } });
+      const rows = await db.specimen.findMany({
+        select: { id: true, status: true, product: { select: { status: true } }, outlet: { select: { active: true } } },
+      });
       const byWhere = new Set((await db.specimen.findMany({ where: visibleSpecimenWhere, select: { id: true } })).map((r) => r.id));
       expect(rows.length).toBe(2);
-      for (const r of rows) expect(isVisibleSpecimen(r), `${r.status}/${r.product.status}`).toBe(byWhere.has(r.id));
+      for (const r of rows) expect(isVisibleSpecimen(r), `${r.status}/${r.product.status}/${r.outlet.active}`).toBe(byWhere.has(r.id));
+      if (closed) expect(byWhere.size).toBe(0);
     }
   });
 

@@ -15,7 +15,8 @@ import { CheckoutForm, type DayChoice } from "./CheckoutForm";
  */
 export default async function CheckoutPage() {
   const now = new Date();
-  const outlets = await activeOutlets();
+  // An open outlet with no day to offer (no opening hours, review M3) isn't a choice: the shopper would be stuck.
+  const outlets = (await activeOutlets()).filter((o) => checkoutDates(now, "COLLECTION", o.hours).length > 0);
   const collection = Object.fromEntries(
     outlets.map((o) => [
       o.id,

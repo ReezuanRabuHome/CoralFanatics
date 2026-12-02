@@ -230,6 +230,7 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
       create: { number, fulfilmentMethod: "COLLECTION", collectionOutletId: changiId, ...data },
     });
     await prisma.orderItem.deleteMany({ where: { orderId: order.id } });
+    await prisma.stockReservation.deleteMany({ where: { orderId: order.id } });
     return order;
   }
   async function setTotals(orderId: string) {
@@ -273,6 +274,20 @@ export async function seed(prisma: PrismaClient, opts: { forceTestData?: boolean
     // A paid order took its money through HitPay: one COMPLETED payment for the total, with test-looking ids, so the
     // admin's customer totals, reports and Overview agree on seeded data.
     if (o.payment === "PAID") {
+      // Where each counted line was taken from (as the webhook records a sale): Changi Road, so a cancel returns it there.
+      for (const line of await prisma.orderItem.findMany({ where: { orderId: order.id, variantId: { not: null } } })) {
+        const row = await prisma.inventoryItem.findUniqueOrThrow({ where: { variantId_outletId: { variantId: line.variantId!, outletId: changiId } } });
+        await prisma.stockReservation.create({
+          data: {
+            orderId: order.id,
+            inventoryItemId: row.id,
+            quantity: line.quantity,
+            status: "CONSUMED",
+            expiresAt: order.createdAt,
+            resolvedAt: order.createdAt,
+          },
+        });
+      }
       const { totalCents, createdAt } = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, select: { totalCents: true, createdAt: true } });
       const payment = {
         orderId: order.id,

@@ -274,13 +274,19 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     expect(shown.includes(ORDERS.collection) && !shown.includes(ORDERS.cancel), `Collections at Yishun today shows ${shown.join(", ")}`);
     await go(staff, `${BASE}/admin/orders/${ORDERS.collection}`);
     await staff.locator("[data-collect-from]").filter({ hasText: "Yishun" }).waitFor();
-    const moves = await staff.locator("[data-moves] li").allInnerTexts();
+    const moves = await staff.locator("[data-moves] li > span:first-child").allInnerTexts();
     expect(
       moves.some((m) => /^Move CF-[A-Z]{3}-\d{4} from Changi Road \(Hexacube\) to Yishun$/.test(m.trim())),
       `moves: ${moves.join(" | ")}`,
     );
+    // Staff tick the coral's move: it is crossed out on the order and gone from the packing slip's to-do.
+    const coralMove = moves.map((m) => m.trim()).find((m) => /^Move CF-/.test(m));
+    await staff.getByRole("button", { name: `Moved: ${coralMove}` }).click();
+    await staff.locator('[data-move-done="true"]').filter({ hasText: coralMove }).waitFor();
     await staff.getByRole("link", { name: "Print packing slip" }).click();
+    await staff.waitForURL(/\/packing-slip$/);
     await staff.locator("[data-moves]").filter({ hasText: "to Yishun" }).waitFor();
+    expect(!(await staff.locator("[data-moves]").innerText()).includes(coralMove), "the packing slip still lists a move marked done");
     await noSidewaysScroll(staff, "order with moves on iPad");
   });
 

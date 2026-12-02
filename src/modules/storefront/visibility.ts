@@ -9,7 +9,7 @@ import { categoryTree, type CategoryTree } from "./map";
  * public photo route, so a photo is served exactly when its coral or product can be seen.
  *
  * - Corals: AVAILABLE, RESERVED or SOLD (sold ones behind "Show sold"), of a species that isn't
- *   archived. DRAFT and UNAVAILABLE corals are hidden and their pages are 404.
+ *   archived, at an open outlet (a closed outlet is hidden from shoppers, outlets design decision 1). DRAFT and UNAVAILABLE corals are hidden and their pages are 404.
  * - Counted products: PUBLISHED, with at least one active size.
  *
  * Hidden categories are a menu matter only: they are left out of menus and listings (see
@@ -18,14 +18,15 @@ import { categoryTree, type CategoryTree } from "./map";
 export const visibleSpecimenWhere: Prisma.SpecimenWhereInput = {
   status: { in: ["AVAILABLE", "RESERVED", "SOLD"] },
   product: { status: { not: "ARCHIVED" } },
+  outlet: { active: true },
 };
 
 /**
  * The same rule as visibleSpecimenWhere, for a coral row already read (its own status and its species' status).
  * Checkout decides from the one row it read, so "sellable" and "why not" can never come from two different moments.
  */
-export const isVisibleSpecimen = (s: { status: string; product: { status: string } }): boolean =>
-  ["AVAILABLE", "RESERVED", "SOLD"].includes(s.status) && s.product.status !== "ARCHIVED";
+export const isVisibleSpecimen = (s: { status: string; product: { status: string }; outlet: { active: boolean } }): boolean =>
+  ["AVAILABLE", "RESERVED", "SOLD"].includes(s.status) && s.product.status !== "ARCHIVED" && s.outlet.active;
 
 export const visibleProductWhere: Prisma.ProductWhereInput = {
   status: "PUBLISHED",

@@ -210,7 +210,9 @@ export function moveCoral(actor: Actor, input: unknown): Promise<Result<{ outlet
             })
           : null;
       const gone = (s.status === "SOLD" && s.soldChannel === "IN_STORE") || (s.status === "UNAVAILABLE" && s.unavailableReason === "LOST") || !!handedOver;
-      if (gone) refuse("This piece has left the shop, so it can't be moved.");
+      // A piece that has left the shop stays where it was recorded, unless that outlet has closed: then it can be moved,
+      // so an undone loss or sale can bring it back on sale at an open outlet (review I1).
+      if (gone && s.outlet.active) refuse("This piece has left the shop, so it can't be moved.");
       const r = await tx.specimen.updateMany({ where: { id: s.id, outletId: from.id, status: s.status }, data: { outletId: to.id } });
       if (r.count !== 1) refuse(CHANGED);
       await tx.inventoryMovement.create({
@@ -310,6 +312,12 @@ export function changeCoralStatus(actor: Actor, input: unknown): Promise<Result<
       if (!t.ok) refuse(s.status === "RESERVED" && s.reservedOrder ? `This coral is in a customer's checkout (${s.reservedOrder.number}).` : t.reason);
       if (!t.ok || t.to === "DELETED") return refuse("That isn't possible.");
       if (t.to === "AVAILABLE" && s.product.status === "ARCHIVED") refuse("This species is archived.");
+      // Never back on sale at a closed outlet (review I1). The outlet is held still (FOR SHARE) until we commit, so a
+      // close waits for us and then counts this piece as held.
+      if (t.to === "AVAILABLE") {
+        const [at] = await tx.$queryRaw<{ name: string; active: boolean }[]>`SELECT name, active FROM "Outlet" WHERE id = ${s.outletId} FOR SHARE`;
+        if (!at?.active) refuse(`${at?.name ?? "Its outlet"} is closed. Move it to an open outlet first.`);
+      }
       await requireCan(actor, t.permission, t.permission === "livestock.undoSale" ? "Only an Owner can undo this." : "You don't have permission to do that.");
       if (d.action === "markSoldInStore" && d.salePriceCents !== undefined && d.salePriceCents !== s.priceCents)
         await requireCan(actor, "catalog.price", OTHER_PRICE);

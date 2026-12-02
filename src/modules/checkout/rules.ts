@@ -100,6 +100,12 @@ export function checkoutDates(now: Date, method: Method, hours: OpeningHours = {
   return out;
 }
 
+/** Every window an outlet with these hours offers on a `YYYY-MM-DD` day, whatever the time now (none for a closed day). */
+export function collectionWindowsOn(date: string, hours: OpeningHours): string[] {
+  const day = dayOf(date);
+  return day === null ? [] : windowsOfDay(hours, weekdayOf(day));
+}
+
 /** The collection windows the shopper can choose on `date` at an outlet with these hours: none for a day outside the list. */
 export function collectionWindowsFor(date: string, now: Date, hours: OpeningHours): string[] {
   const day = dayOf(date);

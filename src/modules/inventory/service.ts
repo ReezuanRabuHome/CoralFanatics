@@ -47,7 +47,7 @@ const countSchema = z.object({
 });
 /** A delivery at one outlet: each line names a size (its row at that outlet is made if needed), or an existing stock row. */
 const receiveSchema = z.object({
-  outletId: id.optional(),
+  outletId: z.string({ error: "Choose the outlet the delivery arrived at." }).min(1, "Choose the outlet the delivery arrived at.").max(40),
   lines: z
     .array(z.union([z.object({ inventoryItemId: id, quantity }), z.object({ variantId: id, quantity })]))
     .min(1, "Add at least one line.")
@@ -154,6 +154,11 @@ async function adjustInTx(
 ) {
   const r = ADJUST_REASONS[d.reason];
   if (r.sign === 0) return refuse("Use a count to correct the stock.");
+  // Adding stock (a delivery, a return) needs an open outlet (review M1): the outlet first (ADR 0006, step 0).
+  if (r.sign > 0) {
+    const row = await tx.inventoryItem.findUnique({ where: { id: d.inventoryItemId }, select: { outletId: true } });
+    if (row) await lockOpenOutlet(tx, row.outletId);
+  }
   const item = await lockItem(tx, d.inventoryItemId, r.sign > 0 ? "add" : "remove");
   if ("livestockOnly" in r && r.livestockOnly && !item.variant.product.isLivestock) refuse("Livestock loss is only for fish and inverts.");
   const listCents = item.variant.priceCents * d.quantity;
@@ -259,9 +264,8 @@ export function receiveStock(actor: Actor, input: unknown): Promise<Result<{ lin
     const d = parse(receiveSchema, input);
     return prisma.$transaction(async (tx) => {
       // 0. The outlet the delivery arrives at: open, held still until we commit.
-      if (d.outletId) await lockOpenOutlet(tx, d.outletId);
+      await lockOpenOutlet(tx, d.outletId);
       const byVariant = d.lines.flatMap((l) => ("variantId" in l ? [l] : []));
-      if (byVariant.length && !d.outletId) refuse("Choose the outlet the delivery arrived at.");
       // 1–2. Product share locks through the sizes, then the missing rows.
       for (const v of [...new Set(byVariant.map((l) => l.variantId))].sort()) await lockVariantProduct(tx, v);
       const made = await ensureRows(
@@ -272,10 +276,8 @@ export function receiveStock(actor: Actor, input: unknown): Promise<Result<{ lin
         quantity: l.quantity,
         inventoryItemId: "variantId" in l ? made.get(`${l.variantId}:${d.outletId}`)! : l.inventoryItemId,
       }));
-      if (d.outletId) {
-        const elsewhere = await tx.inventoryItem.count({ where: { id: { in: lines.map((l) => l.inventoryItemId) }, outletId: { not: d.outletId } } });
-        if (elsewhere) refuse("A line is for another outlet. Refresh and try again.");
-      }
+      const elsewhere = await tx.inventoryItem.count({ where: { id: { in: lines.map((l) => l.inventoryItemId) }, outletId: { not: d.outletId } } });
+      if (elsewhere) refuse("A line is for another outlet. Refresh and try again.");
       // 3. Same order every time, so two deliveries never wait on each other in a circle.
       lines.sort((a, b) => (a.inventoryItemId < b.inventoryItemId ? -1 : a.inventoryItemId > b.inventoryItemId ? 1 : 0));
       for (const l of lines) {
@@ -655,7 +657,7 @@ export function listMovements(actor: Actor, query: MovementQuery = {}, limit: nu
 /** For the dashboard: how many stock rows (a size at an outlet) are low and out, and the five with the least available. */
 export function lowStockSummary(
   actor: Actor,
-): Promise<Result<{ low: number; out: number; items: { name: string; size: string; outlet: string; available: number }[] }>> {
+): Promise<Result<{ low: number; out: number; sizes: number; items: { name: string; size: string; outlet: string; available: number }[] }>> {
   return run(async () => {
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
     // Published products' active sizes at open outlets only: a draft that was never stocked, or old stock, isn't a
@@ -665,6 +667,8 @@ export function lowStockSummary(
     return {
       low: rows.filter((r) => r.state === "low").length,
       out: rows.filter((r) => r.state === "out").length,
+      // The sizes concerned, each counted once however many outlets it is low or out at (review M8).
+      sizes: new Set(flagged.map((r) => r.variantId)).size,
       items: flagged.slice(0, 5).map((r) => ({ name: r.productName, size: r.variantName, outlet: r.outletName, available: r.available })),
     };
   });

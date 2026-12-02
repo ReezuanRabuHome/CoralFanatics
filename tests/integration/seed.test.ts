@@ -101,6 +101,25 @@ describe("seed", () => {
     expect(pieces.map((a) => a.outletId).sort()).toEqual([CHANGI_ROAD, YISHUN]);
   });
 
+  test("paid TEST orders say where their counted lines came from, so a cancel returns stock (review M9)", async () => {
+    const paid = await db.order.findMany({
+      where: { paymentStatus: "PAID", items: { some: { variantId: { not: null } } } },
+      include: { items: true, reservations: true },
+    });
+    expect(paid.length).toBeGreaterThan(0);
+    for (const o of paid) {
+      const counted = o.items.filter((i) => i.variantId).reduce((n, i) => n + i.quantity, 0);
+      expect(
+        o.reservations.filter((r) => r.status === "CONSUMED").reduce((n, r) => n + r.quantity, 0),
+        o.number,
+      ).toBe(counted);
+    }
+    // Seeding twice keeps one set.
+    await seed(db);
+    const again = await db.stockReservation.count();
+    expect(again).toBe(paid.reduce((n, o) => n + o.reservations.length, 0));
+  });
+
   test("moves sequences past seeded numbers", async () => {
     expect((await db.orderSequence.findUniqueOrThrow({ where: { id: 1 } })).nextValue).toBe(10045);
     const seq = Object.fromEntries((await db.specimenSequence.findMany()).map((s) => [s.prefix, s.nextValue]));

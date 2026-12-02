@@ -79,7 +79,11 @@ function filterWhere(q: OrderQuery, viewFull: boolean, now: Date): Prisma.OrderW
         { collectionOutletId: at },
         {
           fulfilmentMethod: "DELIVERY",
-          OR: [{ reservations: { some: { inventoryItem: { outletId: at } } } }, { items: { some: { specimen: { outletId: at } } } }],
+          // Only holds still in force or used by the sale: a released hold never took stock from that outlet (review M6).
+          OR: [
+            { reservations: { some: { status: { in: ["ACTIVE", "CONSUMED"] }, inventoryItem: { outletId: at } } } },
+            { items: { some: { specimen: { outletId: at } } } },
+          ],
         },
       ],
     });
@@ -232,10 +236,13 @@ export function getOrder(actor: Actor, number: string) {
           payments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
           history: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
           notes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+          movesDone: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
           customer: { select: { id: true, anonymisedAt: true } },
         },
       })) ?? refuse(NOT_FOUND);
-    const userIds = [...new Set([...o.history.flatMap((h) => (h.userId ? [h.userId] : [])), ...o.notes.map((n) => n.userId)])];
+    const userIds = [
+      ...new Set([...o.history.flatMap((h) => (h.userId ? [h.userId] : [])), ...o.notes.map((n) => n.userId), ...o.movesDone.map((m) => m.userId)]),
+    ];
     const names = new Map(
       userIds.length ? (await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]) : [],
     );
@@ -328,6 +335,8 @@ export function getOrder(actor: Actor, number: string) {
           : null,
         /** "Move CF-SPS-0142 from Yishun to Changi Road": what staff bring to the collection outlet before it is collected. */
         moves,
+        /** Moves staff ticked as done ("Moved"), with who: still listed on the order, gone from the packing slip's to-do. */
+        movesDone: o.movesDone.filter((m) => moves.includes(m.move)).map((m) => ({ move: m.move, by: names.get(m.userId) ?? ACTOR_WORD.USER })),
         subtotalCents: o.subtotalCents,
         deliveryFeeCents: o.deliveryFeeCents,
         discountCents: o.discountCents,

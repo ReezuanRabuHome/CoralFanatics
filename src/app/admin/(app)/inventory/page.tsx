@@ -209,9 +209,15 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
               {r.rows.length} {r.rows.length === 1 ? "stock row" : "stock rows"} (a size at an outlet)
               {query.sort ? `, sorted by ${STOCK_SORT_LABEL[query.sort.key].toLowerCase()}` : ""}
             </p>
-            <ul className="mt-2 space-y-3 md:hidden">
+            {/* Phone and iPad portrait: one card per stock row (the table needs a wide screen). */}
+            <ul className="mt-2 grid gap-3 md:grid-cols-2 lg:hidden">
               {r.rows.map((row) => (
-                <li key={row.inventoryItemId} className="rounded-[10px] border border-line bg-surface-2 p-4">
+                <li
+                  key={row.inventoryItemId}
+                  data-stock-card=""
+                  data-variant={row.variantId}
+                  className="min-w-0 rounded-[10px] border border-line bg-surface-2 p-4"
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <Link href={`/admin/products/${row.productId}`} className="font-semibold text-fg hover:underline">
@@ -253,7 +259,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                 </li>
               ))}
             </ul>
-            <Card className="mt-2 hidden overflow-x-auto md:block">
+            <Card className="mt-2 hidden overflow-x-auto lg:block">
               <table className="w-full min-w-[860px] text-left">
                 <thead className="text-xs text-fg-2">
                   <tr className="border-b border-line">
@@ -271,7 +277,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                 </thead>
                 <tbody className="divide-y divide-line">
                   {r.rows.map((row) => (
-                    <tr key={row.inventoryItemId} data-stock-row="" className="hover:bg-surface-3/50">
+                    <tr key={row.inventoryItemId} data-stock-row="" data-variant={row.variantId} className="hover:bg-surface-3/50">
                       <td className="px-3 py-2">
                         <Link href={`/admin/products/${row.productId}`} className="font-semibold text-fg hover:underline">
                           {row.productName}

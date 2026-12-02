@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { MoveDone } from "./MoveDone";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, MessageCircle, Phone, Printer } from "lucide-react";
@@ -202,10 +203,16 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
             {o.moves.length > 0 && (
               <div className="mt-3 rounded-[6px] border border-line bg-surface-3 p-3 text-[14px]" data-moves="">
                 <p className="font-semibold">To bring to {o.collectFrom?.name}</p>
-                <ul className="mt-1 space-y-1">
-                  {o.moves.map((m) => (
-                    <li key={m}>{m}</li>
-                  ))}
+                <ul className="mt-1 space-y-2">
+                  {o.moves.map((m) => {
+                    const done = o.movesDone.find((x) => x.move === m);
+                    return (
+                      <li key={m} className="flex flex-wrap items-center justify-between gap-2" data-move-done={done ? "true" : undefined}>
+                        <span className={done ? "text-fg-2 line-through" : undefined}>{m}</span>
+                        {done ? <span className="text-[13px] text-fg-2">Moved by {done.by}</span> : o.can.addNote && <MoveDone number={o.number} move={m} />}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}

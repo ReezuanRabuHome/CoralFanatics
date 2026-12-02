@@ -28,7 +28,7 @@ export type NeedsAttention = {
   needsReview: number;
   awaitingPayment: number;
   /** Null for someone who can't see stock (every admin role can today). */
-  lowStock: { low: number; out: number; items: { name: string; size: string; outlet: string; available: number }[] } | null;
+  lowStock: { low: number; out: number; sizes: number; items: { name: string; size: string; outlet: string; available: number }[] } | null;
   missingPhotos: { corals: number; products: number };
   links: Record<
     "collectionsToday" | "deliveriesToday" | "needsReview" | "awaitingPayment" | "lowStock" | "coralsWithoutPhotos" | "productsWithoutPhotos",
@@ -66,7 +66,7 @@ export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Re
       deliveriesToday,
       needsReview,
       awaitingPayment,
-      lowStock: stock.ok ? { low: stock.low, out: stock.out, items: stock.items } : null,
+      lowStock: stock.ok ? { low: stock.low, out: stock.out, sizes: stock.sizes, items: stock.items } : null,
       missingPhotos: { corals, products },
       links: LINKS,
     };

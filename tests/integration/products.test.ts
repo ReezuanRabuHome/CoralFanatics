@@ -12,7 +12,7 @@ const svc = await import("@/modules/catalog/products");
 const { createUploadSlot, receiveUpload } = await import("@/modules/media/uploads");
 const inv = await import("@/modules/inventory/service");
 const { LocalStorage } = await import("@/modules/media/local-storage");
-const { actorOf, createUser, db, resetData } = await import("./helpers");
+const { actorOf, CHANGI_ROAD, createUser, db, resetData } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
 let owner: U, staff: U;
@@ -488,7 +488,7 @@ describe("review fixes", () => {
       await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${id} FOR UPDATE`;
       await tx.product.update({ where: { id }, data: { inventoryModel: "SPECIMEN" } });
       await tx.productVariant.updateMany({ where: { productId: id }, data: { status: "ARCHIVED" } });
-      receiving = inv.receiveStock(actorOf(staff), { lines: [{ inventoryItemId: item.id, quantity: 3 }] });
+      receiving = inv.receiveStock(actorOf(staff), { outletId: CHANGI_ROAD, lines: [{ inventoryItemId: item.id, quantity: 3 }] });
       await new Promise((r) => setTimeout(r, 500));
     });
     expect((await receiving!).ok).toBe(false);
@@ -499,7 +499,7 @@ describe("review fixes", () => {
       const it = await db.inventoryItem.findFirstOrThrow({ where: { variant: { productId: p.id } } });
       await Promise.all([
         svc.setInventoryModel(actorOf(owner), { id: p.id, model: "SPECIMEN" }),
-        inv.receiveStock(actorOf(staff), { lines: [{ inventoryItemId: it.id, quantity: 3 }] }),
+        inv.receiveStock(actorOf(staff), { outletId: CHANGI_ROAD, lines: [{ inventoryItemId: it.id, quantity: 3 }] }),
       ]);
       const prod = await db.product.findUniqueOrThrow({ where: { id: p.id } });
       const stocked = (await db.inventoryItem.findUniqueOrThrow({ where: { id: it.id } })).onHand;

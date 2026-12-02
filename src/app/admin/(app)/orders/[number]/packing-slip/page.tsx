@@ -25,6 +25,8 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
   if (!r.ok) notFound();
   const o = r.order;
   const outlets = await activeOutlets();
+  // The to-do: moves not yet ticked "Moved" on the order page.
+  const toMove = o.moves.filter((m) => !o.movesDone.some((d) => d.move === m));
 
   return (
     <div className="mx-auto max-w-[760px]">
@@ -79,11 +81,11 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
           </div>
         </div>
 
-        {o.moves.length > 0 && (
+        {toMove.length > 0 && (
           <div className="border-b border-line py-4" data-moves="">
             <h2 className="text-[13px] text-fg-2">To bring to {o.collectFrom?.name} first</h2>
             <ul className="mt-1 space-y-1">
-              {o.moves.map((m) => (
+              {toMove.map((m) => (
                 <li key={m} className="flex items-start gap-3">
                   <input type="checkbox" aria-label={`Done: ${m}`} className="mt-0.5 size-5 shrink-0 accent-[var(--color-accent)]" />
                   <span>{m}</span>

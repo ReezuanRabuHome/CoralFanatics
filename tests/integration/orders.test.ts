@@ -24,7 +24,7 @@ import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
 import { ORDER_CONFIRMATION_TEMPLATE } from "@/modules/checkout/order-email";
 import { handleHitPayWebhook } from "@/modules/payments/webhook";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { advanceOrder, addOrderNote, cancelOrder, recordRefund, resolveReview } from "@/modules/orders/service";
+import { advanceOrder, addOrderNote, cancelOrder, markMoveDone, recordRefund, resolveReview } from "@/modules/orders/service";
 import { getOrder, listOrders } from "@/modules/orders/read";
 import { exportOrders } from "@/modules/orders/export";
 import { getCoral } from "@/modules/livestock/service";
@@ -519,6 +519,22 @@ describe("collection at a chosen outlet (outlets design, decision 5)", () => {
     // Once staff move the coral, its line is no longer a move.
     await db.specimen.update({ where: { id: f.corals[0]!.id }, data: { outletId: YISHUN } });
     expect(ok(await getOrder(owner(), p.number)).order.moves).toEqual(["Move 1 × Reef Salt (20 kg) from Changi Road (Hexacube) to Yishun"]);
+  });
+
+  test("staff tick a move as done: it is recorded and audited, and the packing slip's to-do drops it (review M11)", async () => {
+    const p = await atYishun();
+    const [first, second] = ok(await getOrder(owner(), p.number)).order.moves;
+    expect(await markMoveDone(actorOf({ ...f.staff, status: "DISABLED" }), { number: p.number, move: first })).toMatchObject({ ok: false });
+    expect(await markMoveDone(staff(), { number: p.number, move: "Move something else" })).toEqual({
+      ok: false,
+      error: "That move isn't on this order any more.",
+    });
+    ok(await markMoveDone(staff(), { number: p.number, move: first }));
+    ok(await markMoveDone(staff(), { number: p.number, move: first })); // twice is fine
+    const o = ok(await getOrder(owner(), p.number)).order;
+    expect(o.moves).toEqual([first, second]);
+    expect(o.movesDone).toEqual([{ move: first, by: "Sam Staff" }]);
+    expect(await db.auditLog.count({ where: { action: "order.move_done" } })).toBe(1);
   });
 
   test("a delivery order says where each line comes from, with no moves", async () => {

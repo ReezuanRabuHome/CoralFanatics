@@ -52,3 +52,10 @@ export async function addOrderNoteAction(input: unknown) {
   refresh(input);
   return r;
 }
+
+export async function markMoveDoneAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await orders.markMoveDone(actor, input);
+  refresh(input);
+  return r;
+}

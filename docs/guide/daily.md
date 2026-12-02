@@ -45,7 +45,7 @@ Counted stock:
 2. On the row you are taking stock from, press **Move**.
 3. Choose **To outlet** and the **Quantity**, and press **Move stock**. Both rows change together, and the history shows the move at both outlets.
 
-What is in a customer's checkout can't be moved: wait for the order, or move what is left. An order collected at one outlet with items at the other lists what to bring under **To bring to …** on the order and the packing slip, for example "Move CF-SPS-0142 from Yishun to Changi Road". Move a coral with **Move to outlet** when you carry it over; for stock already sold to the order, just bring it.
+What is in a customer's checkout can't be moved: wait for the order, or move what is left. An order collected at one outlet with items at the other lists what to bring under **To bring to …** on the order and the packing slip, for example "Move CF-SPS-0142 from Yishun to Changi Road". Move a coral with **Move to outlet** when you carry it over; for stock already sold to the order, just bring it. Then press **Moved** beside the line on the order: it is crossed out with your name, and the packing slip stops listing it.
 
 ## Marking a coral sold in store
 

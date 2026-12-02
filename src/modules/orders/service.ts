@@ -12,6 +12,7 @@ import { ascending, releaseOrder } from "@/modules/checkout/service";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { allows, moneyPayments, NOT_FOUND, orderNumber as number, paidOf, refundableOf, refundedOf } from "./common";
 import { queueCustomerEmail } from "./email";
+import { getOrder } from "./read";
 import {
   addReviewReason,
   cancelPermission,
@@ -435,6 +436,13 @@ async function cancelPaidTx(
   for (const c of corals.sort((a, b) => ascending(a.specimenId, b.specimenId))) {
     const isLost = lost.has(c.code);
     const to = isLost ? ("UNAVAILABLE" as const) : ("AVAILABLE" as const);
+    // Never back on sale at a closed outlet (review I1): staff move it first, or mark it not returnable. The outlet is
+    // held still (FOR SHARE) so a close waits for this cancel and then counts the coral.
+    if (!isLost) {
+      const [at] = await tx.$queryRaw<{ name: string; active: boolean }[]>`
+        SELECT o.name, o.active FROM "Specimen" s JOIN "Outlet" o ON o.id = s."outletId" WHERE s.id = ${c.specimenId} FOR SHARE OF o`;
+      if (at && !at.active) refuse(`${c.code} is at ${at.name}, which is closed. Move it to an open outlet first.`);
+    }
     const moved = await tx.specimen.updateMany({
       where: { id: c.specimenId, status: "SOLD", soldOrderItemId: c.id },
       data: { status: to, unavailableReason: isLost ? "LOST" : null, soldChannel: null, soldAt: null, soldPriceCents: null, soldOrderItemId: null },
@@ -722,6 +730,28 @@ export function addOrderNote(actor: Actor, input: unknown): Promise<Result<{ id:
       // The note's text stays on the order only: no copy in the audit log.
       await audit(tx, actor, "order.note_added", o, undefined, { number: d.number, noteId: note.id });
       return { id: note.id };
+    });
+  });
+}
+
+const moveSchema = z.object({ number: z.string().trim().toUpperCase().max(20), move: z.string().trim().min(1).max(300) });
+
+/**
+ * "Moved" on a collection's "To bring to …" line (review M11): staff record that they brought the item over. It must
+ * be one of the order's current moves; a second tick changes nothing. Audited once (order.move_done).
+ */
+export function markMoveDone(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "orders.fulfil", NO_FULFIL);
+    const d = parse(moveSchema, input);
+    const r = await getOrder(actor, d.number);
+    if (!r.ok) return refuse(r.error);
+    if (!r.order.moves.includes(d.move)) refuse("That move isn't on this order any more.");
+    return prisma.$transaction(async (tx) => {
+      const o = (await tx.order.findUnique({ where: { number: d.number }, select: { id: true } })) ?? refuse(NOT_FOUND);
+      const made = await tx.orderMoveDone.createMany({ data: [{ orderId: o.id, move: d.move, userId: actor.id }], skipDuplicates: true });
+      if (made.count) await audit(tx, actor, "order.move_done", o, undefined, { number: d.number, move: d.move });
+      return {};
     });
   });
 }

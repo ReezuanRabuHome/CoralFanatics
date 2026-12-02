@@ -159,6 +159,7 @@ describe("adjustments", () => {
     const b = await mk("B", { onHand: 2 });
     ok(
       await receiveStock(actorOf(staff), {
+        outletId: CHANGI_ROAD,
         lines: [
           { inventoryItemId: a.item.id, quantity: 4 },
           { inventoryItemId: b.item.id, quantity: 5 },
@@ -171,6 +172,7 @@ describe("adjustments", () => {
     expect((await moves(a.item.id))[0]).toMatchObject({ type: "RECEIVED", quantityDelta: 4, onHandAfter: 5, reference: "PO 7" });
 
     const bad = await receiveStock(actorOf(staff), {
+      outletId: CHANGI_ROAD,
       lines: [
         { inventoryItemId: a.item.id, quantity: 3 },
         { inventoryItemId: "zzzzzzzzzzzzzzzzzzzzzzzz", quantity: 1 }, // sorts last: the good line is applied first, then rolled back
@@ -179,7 +181,7 @@ describe("adjustments", () => {
     expect(bad).toEqual({ ok: false, error: "That size no longer exists." });
     expect((await stock(a.item.id)).onHand).toBe(5);
     expect(await moves(a.item.id)).toHaveLength(1);
-    expect((await receiveStock(actorOf(staff), { lines: [] })).ok).toBe(false);
+    expect((await receiveStock(actorOf(staff), { outletId: CHANGI_ROAD, lines: [] })).ok).toBe(false);
   });
 
   test("stock can't be changed on a unique product's old sizes", async () => {
@@ -188,7 +190,7 @@ describe("adjustments", () => {
     const msg = "This product is sold as unique pieces; its stock isn't counted here.";
     expect(await adjustStock(actorOf(staff), { inventoryItemId: u.item.id, reason: "received", quantity: 1 })).toEqual({ ok: false, error: msg });
     expect((await countStock(actorOf(staff), { inventoryItemId: u.item.id, counted: 9 })).ok).toBe(false);
-    expect((await receiveStock(actorOf(staff), { lines: [{ inventoryItemId: u.item.id, quantity: 1 }] })).ok).toBe(false);
+    expect((await receiveStock(actorOf(staff), { outletId: CHANGI_ROAD, lines: [{ inventoryItemId: u.item.id, quantity: 1 }] })).ok).toBe(false);
     const q = await mk("Counted", { onHand: 3 });
     await db.productVariant.update({ where: { id: q.variant.id }, data: { status: "ARCHIVED" } });
     expect(await adjustStock(actorOf(staff), { inventoryItemId: q.item.id, reason: "received", quantity: 1 })).toEqual({
@@ -230,7 +232,7 @@ describe("adjustments", () => {
     for (const r of [
       await adjustStock(a, { inventoryItemId: item.id, reason: "damaged", quantity: 1 }),
       await countStock(a, { inventoryItemId: item.id, counted: 1 }),
-      await receiveStock(a, { lines: [{ inventoryItemId: item.id, quantity: 1 }] }),
+      await receiveStock(a, { outletId: CHANGI_ROAD, lines: [{ inventoryItemId: item.id, quantity: 1 }] }),
       await setThreshold(a, { inventoryItemId: item.id, lowStockThreshold: 1 }),
       await listStock(a, {}),
       await listMovements(a, {}),
@@ -313,7 +315,10 @@ describe("archived sizes and products", () => {
     const msg = "This size is archived. Restore it before adding stock.";
     expect(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "received", quantity: 1 })).toEqual({ ok: false, error: msg });
     expect(await adjustStock(actorOf(staff), { inventoryItemId: a.item.id, reason: "return", quantity: 1 })).toEqual({ ok: false, error: msg });
-    expect(await receiveStock(actorOf(staff), { lines: [{ inventoryItemId: a.item.id, quantity: 1 }] })).toEqual({ ok: false, error: msg });
+    expect(await receiveStock(actorOf(staff), { outletId: CHANGI_ROAD, lines: [{ inventoryItemId: a.item.id, quantity: 1 }] })).toEqual({
+      ok: false,
+      error: msg,
+    });
     expect((await stock(a.item.id)).onHand).toBe(1);
 
     // The same for a size whose product is archived.

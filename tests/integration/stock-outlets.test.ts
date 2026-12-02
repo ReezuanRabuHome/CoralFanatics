@@ -102,6 +102,14 @@ describe("stock at each outlet", () => {
     expect(s.items).toEqual([{ name: "Reef Salt", size: "20 kg", outlet: "Yishun", available: 2 }]);
   });
 
+  test("the Overview counts sizes, not rows: a size low at both outlets is one size (review M8)", async () => {
+    await db.inventoryItem.update({ where: { id: salt.yishun }, data: { onHand: 1 } });
+    await db.inventoryItem.update({ where: { id: salt.changi }, data: { onHand: 2 } });
+    const s = ok(await lowStockSummary(actorOf(staff)));
+    expect(s.sizes).toBe(1);
+    expect(s.items.map((i) => i.outlet).sort()).toEqual(["Changi Road (Hexacube)", "Yishun"]);
+  });
+
   test("valuation: the total and each outlet's share", async () => {
     const v = ok(await inventoryValuation(actorOf(owner)));
     expect(v.totalCents).toBe(7 * 2_000);

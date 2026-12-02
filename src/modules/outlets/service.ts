@@ -2,7 +2,8 @@ import "server-only";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { DAYS, type Day, type OpeningHours } from "@/lib/stores";
+import { DAYS, readHours, type Day, type OpeningHours } from "@/lib/stores";
+import { collectionWindowsOn } from "@/modules/checkout/rules";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
@@ -87,19 +88,31 @@ export type OutletHoldings = {
 
 /** What still sits at an outlet. Closing is refused while any of it is there. */
 export async function outletHoldings(db: Tx | typeof prisma, outletId: string): Promise<OutletHoldings> {
-  // Pieces still in the shop: anything but sold in store, lost, or sold online and handed over.
-  const corals = await db.specimen.findMany({
+  // Pieces still in the shop: anything but sold in store, lost, or sold online and handed over. "Handed over" is read
+  // through the piece's own sale line (soldOrderItemId), the same test moveCoral uses (review M5).
+  const candidates = await db.specimen.findMany({
     where: {
       outletId,
       NOT: [
         { status: "SOLD", soldChannel: "IN_STORE" },
         { status: "UNAVAILABLE", unavailableReason: "LOST" },
-        { status: "SOLD", orderItems: { some: { order: { fulfilmentStatus: { in: ["COLLECTED", "DELIVERED"] } } } } },
       ],
     },
-    select: { code: true },
+    select: { code: true, status: true, soldOrderItemId: true },
     orderBy: { code: "asc" },
   });
+  const saleLines = candidates.flatMap((c) => (c.status === "SOLD" && c.soldOrderItemId ? [c.soldOrderItemId] : []));
+  const handedOver = new Set(
+    saleLines.length
+      ? (
+          await db.orderItem.findMany({
+            where: { id: { in: saleLines }, order: { fulfilmentStatus: { in: ["COLLECTED", "DELIVERED"] } } },
+            select: { id: true },
+          })
+        ).map((i) => i.id)
+      : [],
+  );
+  const corals = candidates.filter((c) => !(c.soldOrderItemId && handedOver.has(c.soldOrderItemId)));
   const rows = await db.inventoryItem.findMany({
     where: { outletId, OR: [{ onHand: { gt: 0 } }, { reserved: { gt: 0 } }] },
     select: { onHand: true, reserved: true, variant: { select: { name: true, product: { select: { name: true } } } } },
@@ -145,12 +158,13 @@ export function holdingsMessage(name: string, h: OutletHoldings): string | null 
  * The outlet row, FOR SHARE, for a writer about to put a coral or stock there; refused when it is closed or gone.
  * Take it before any product, stock or coral lock (ADR 0006, step 0).
  */
-export async function lockOpenOutlet(tx: Tx, outletId: string): Promise<{ id: string; name: string; shortName: string }> {
-  const [o] = await tx.$queryRaw<{ id: string; name: string; shortName: string; active: boolean }[]>`
-    SELECT id, name, "shortName", active FROM "Outlet" WHERE id = ${outletId} FOR SHARE`;
+export async function lockOpenOutlet(tx: Tx, outletId: string): Promise<{ id: string; name: string; shortName: string; hours: OpeningHours }> {
+  const [o] = await tx.$queryRaw<{ id: string; name: string; shortName: string; active: boolean; hours: unknown }[]>`
+    SELECT id, name, "shortName", active, hours FROM "Outlet" WHERE id = ${outletId} FOR SHARE`;
   if (!o) return refuse("That outlet no longer exists.");
   if (!o.active) refuse(`${o.name} is closed.`);
-  return { id: o.id, name: o.name, shortName: o.shortName };
+  // The hours as they are now, under the lock: checkout checks a collection's day and time against these (review M2).
+  return { id: o.id, name: o.name, shortName: o.shortName, hours: readHours(o.hours) };
 }
 
 // ── Reading ──
@@ -232,13 +246,31 @@ export function createOutlet(actor: Actor, input: unknown): Promise<Result<{ id:
   });
 }
 
-export function updateOutlet(actor: Actor, input: unknown): Promise<Result> {
+/**
+ * Collections still to collect at an outlet whose booked day and time the new hours no longer offer (review M2): the
+ * edit still saves, and the Owner is told which orders to rearrange.
+ */
+async function bookingsOutsideHours(tx: Tx, outletId: string, hours: OpeningHours): Promise<string[]> {
+  const booked = await tx.order.findMany({
+    where: {
+      collectionOutletId: outletId,
+      status: { in: ["PENDING_PAYMENT", "CONFIRMED"] },
+      fulfilmentStatus: { notIn: ["COLLECTED", "CANCELLED"] },
+      scheduledDate: { not: null },
+    },
+    select: { number: true, scheduledDate: true, scheduledWindow: true },
+    orderBy: { number: "asc" },
+  });
+  return booked.filter((o) => !collectionWindowsOn(o.scheduledDate!.toISOString().slice(0, 10), hours).includes(o.scheduledWindow ?? "")).map((o) => o.number);
+}
+
+export function updateOutlet(actor: Actor, input: unknown): Promise<Result<{ warning?: string }>> {
   return run(async () => {
     await requireOutlets(actor);
     const { id } = parse(idSchema, input);
     const d = parse(fieldsSchema, input);
     const slug = outletSlug(d.shortName);
-    await prisma.$transaction(async (tx) => {
+    const warning = await prisma.$transaction(async (tx) => {
       await lockOutletList(tx);
       const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Outlet" WHERE id = ${id} FOR UPDATE`;
       if (!locked) refuse("That outlet no longer exists.");
@@ -257,9 +289,13 @@ export function updateOutlet(actor: Actor, input: unknown): Promise<Result> {
         },
       });
       if (JSON.stringify(snapshot(before)) !== JSON.stringify(snapshot(after))) await audit(tx, actor, "outlet.updated", id, snapshot(before), snapshot(after));
+      const outside = await bookingsOutsideHours(tx, id, cleanHours(d.hours));
+      return outside.length
+        ? `${outside.length} ${outside.length === 1 ? "collection is" : "collections are"} booked at a time these hours no longer offer: ${outside.join(", ")}. Contact the customer to rearrange.`
+        : undefined;
     });
     forgetOutlets();
-    return {};
+    return warning ? { warning } : {};
   });
 }
 

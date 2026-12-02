@@ -56,6 +56,8 @@ export const REVIEW = {
   lateCancelled: "Paid after the order was cancelled; refund needed",
   /** The customer was anonymised (PDPA) before a late payment: no contact details to fulfil it with. */
   lateAnonymised: "Paid after the hold expired; customer anonymised, refund needed",
+  /** A late payment confirmed a collection at an outlet that closed after the order was placed (review M4). */
+  outletClosed: "Collection outlet closed since the order; arrange collection elsewhere",
 } as const;
 
 export type WebhookResult = { status: 200 | 400 | 401 | 500 };
@@ -666,7 +668,10 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
 }
 
 /** The order is paid: CONFIRMED / PAID, the Payment COMPLETED, history, an audit row and the two emails. */
-async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent, now: Date, review: string | null): Promise<void> {
+async function confirm(tx: Tx, o: LockedOrder, paymentId: string, e: HitPayEvent, now: Date, flag: string | null): Promise<void> {
+  // A collection at an outlet that has closed since (a late payment): confirmed, and flagged for the owner.
+  const at = o.collectionOutletId ? await tx.outlet.findUnique({ where: { id: o.collectionOutletId }, select: { active: true } }) : null;
+  const review = at && !at.active ? (flag ? addReviewReason(flag, REVIEW.outletClosed) : REVIEW.outletClosed) : flag;
   const moved = await tx.order.updateMany({
     where: { id: o.id, status: o.status, paymentStatus: { not: "PAID" } },
     // placedIpKey (the visitor's limiter key) was only for the open-hold limit: it goes once the order is paid.
