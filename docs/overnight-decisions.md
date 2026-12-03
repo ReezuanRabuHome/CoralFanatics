@@ -279,8 +279,8 @@ Totals: 127 decisions, 114 deferred small findings.
 4. Final: minor (deferred): a quoted "sep=," first line isn't skipped (CSV import).
 5. Final: minor (deferred): an imported product's History starts empty (one audit row per import).
 6. Final: minor (deferred): thousands-separator parsing accepts leading zeros ("0,001" → S$1.00); Excel doesn't write these and the preview shows the cents.
-7. Final: minor (deferred): the photo upload queue is unbounded (one at a time; each waiting upload holds up to 25 MB).
-8. Final: minor (deferred): RequestLimit rows still pruned probabilistically (1% of requests), not by the worker.
+7. Final: minor (deferred): the photo upload queue is unbounded (one at a time; each waiting upload holds up to 25 MB). **Fixed 3 Dec (e987748): at most 4 wait; more get a 503 and the browser retries.**
+8. Final: minor (deferred): RequestLimit rows still pruned probabilistically (1% of requests), not by the worker. **Fixed 3 Dec (1517e19): the worker prunes them a day past their window; the 1% prune is gone.**
 9. Final: minor (deferred): optional N4 code change (treat private/loopback/Cloudflare client keys as unknown) not done — the pre-launch visitor-address check covers it.
 10. Final: minor (deferred): blocked sign-in background work (lookup + transaction) has no in-flight cap — no worse than before.
 11. Final: minor (deferred): audit rows for blocked unknown emails share an entity id per masked address (log detail only).
