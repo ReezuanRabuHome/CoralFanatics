@@ -1,6 +1,8 @@
 import { BagProvider } from "@/components/store/bag";
 import { Header } from "@/components/store/Header";
 import { Footer } from "@/components/store/Footer";
+import { AnalyticsBeacon } from "@/components/store/AnalyticsBeacon";
+import { env } from "@/env";
 import { shopOutlets } from "@/modules/outlets/shop";
 
 /** Storefront shell. Everything sits on the dark actinic surface unless a page opts into the reading surface. */
@@ -16,6 +18,8 @@ export default async function StoreLayout({ children }: { children: React.ReactN
         <main id="main">{children}</main>
         <Footer outlets={outlets} />
       </BagProvider>
+      {/* Cloudflare Web Analytics, only when CF_ANALYTICS_TOKEN is set (shop pages only, not the admin). */}
+      <AnalyticsBeacon token={env.CF_ANALYTICS_TOKEN} />
     </div>
   );
 }

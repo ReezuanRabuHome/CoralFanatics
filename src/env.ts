@@ -59,6 +59,13 @@ const base = z.object({
   EMAIL_TRANSPORT: z.enum(["log", "resend"]).default("log"),
   RESEND_API_KEY: z.string().min(1).optional(),
   EMAIL_FROM: z.string().min(3).default("Coral Fanatics <orders@example.invalid>"),
+  // Cloudflare Web Analytics (optional, free, no cookies): the site token from Cloudflare (Analytics & Logs > Web Analytics).
+  // A public token: it is written into the shop's pages. Set it when the image is built too (the CSP allows the beacon then).
+  CF_ANALYTICS_TOKEN: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{16,64}$/, "must be the Cloudflare Web Analytics token (16 to 64 letters and digits)")
+    .optional(),
   // How often the background worker (npm run worker) releases expired holds and sends queued emails.
   WORKER_INTERVAL_SECONDS: z.coerce.number().int("must be a whole number").min(1, "must be at least 1").default(30),
 });

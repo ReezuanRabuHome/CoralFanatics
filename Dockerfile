@@ -6,6 +6,8 @@
 #                                                            (prisma migrate deploy, admin:create-owner, admin:reset-two-factor)
 # SITE_INDEXABLE is read when the shop is built (the robots header is fixed in the build): pass
 #   --build-arg SITE_INDEXABLE=true   for the launch build only.
+# CF_ANALYTICS_TOKEN (optional, Cloudflare Web Analytics) is read then too: the CSP allows Cloudflare's beacon only
+# when it is set. It is a public site token (it is written into every shop page), so a build argument is fine.
 # Both images run as the unprivileged "node" user (uid 1000) and hold no secrets: settings come from
 # deploy/.env.production at run time (deploy/docker-compose.prod.yml).
 
@@ -36,11 +38,13 @@ RUN DATABASE_URL=postgresql://build@localhost:5432/build npm ci --no-audit --no-
 # nothing connects to the database during the build (every database page is dynamic), and no secret is baked in.
 FROM deps AS builder
 ARG SITE_INDEXABLE=false
+ARG CF_ANALYTICS_TOKEN=
 COPY . .
 RUN DATABASE_URL=postgresql://build@localhost:5432/build \
     BETTER_AUTH_SECRET=build-time-placeholder-not-used-at-run-time \
     BETTER_AUTH_URL=http://localhost:3000 \
     SITE_INDEXABLE=${SITE_INDEXABLE} \
+    CF_ANALYTICS_TOKEN=${CF_ANALYTICS_TOKEN} \
     npm run build \
   && find .next -name "*.map" -delete
 

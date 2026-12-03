@@ -206,6 +206,7 @@ describe("empty values", () => {
           "HITPAY_API_KEY",
           "HITPAY_WEBHOOK_SALT",
           "RESEND_API_KEY",
+          "CF_ANALYTICS_TOKEN",
         ].length,
     );
   });
