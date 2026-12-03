@@ -4,7 +4,7 @@
 
 ## Recommendation
 - **Keep the registration at Vodien.** A transfer gains nothing (.com.sg renewals cost about the same everywhere) and adds risk. Keep auto-renew on, and make sure the renewal card and contact email belong to the shop.
-- **Move DNS (nameservers) to Cloudflare (free).** This gives the CDN, free TLS, firewall and rate limiting, Cloudflare Access for the admin and staging, and R2 image hosting on our own subdomain, as planned in Deliverable 9. Only the nameservers change at Vodien; the domain stays registered there.
+- **Move DNS (nameservers) to Cloudflare (free).** This gives the CDN, free TLS, firewall and rate limiting, Cloudflare Access for the admin and staging, and R2 photo storage, as planned in Deliverable 9. (Photos are served by the shop itself at `/media/…` from a private bucket, not from a subdomain: see the `media.` row below.) Only the nameservers change at Vodien; the domain stays registered there.
 
 ## What the domain does today (from the Vodien DNS zone, 29 Nov 2026)
 
@@ -42,7 +42,7 @@ Because email runs on the Vodien cPanel plan, **that plan's renewal is an existi
 | `staging.coralfanatics.com.sg` | DigitalOcean droplet | Staging site, behind Cloudflare Access | Phase 7 |
 | `coralfanatics.com.sg` | DigitalOcean droplet (proxied) | Live shop | Launch |
 | `www.coralfanatics.com.sg` | Redirect to apex | One canonical address | Launch |
-| `media.coralfanatics.com.sg` | Cloudflare R2 bucket | Product photos | Phase 3 |
+| ~~`media.coralfanatics.com.sg`~~ | Not used | Product photos are served by the shop at `coralfanatics.com.sg/media/…` from a **private** R2 bucket (`src/app/media/[...key]/route.ts`); the bucket has no public address or custom domain (launch checklist security gate). Corrected 3 Dec 2026 | — |
 | `send.coralfanatics.com.sg` (+ `resend._domainkey`) | Resend records | Order emails sent from the shop domain; the existing apex SPF stays as it is | Phase 6 |
 | `_dmarc` TXT | Copy the record added at Vodien (see "DMARC") | Email spoofing protection | Copied at the switch |
 | Existing email records (table above) | Unchanged | Shop email keeps working | Copied at the switch |
@@ -127,4 +127,4 @@ Rollback: set the nameservers back to `ns1.vodien.com` and `ns2.vodien.com`.
 4. In Vodien, replace the nameservers with the two Cloudflare nameservers shown.
 5. Wait for activation (usually a few hours; allow up to 24–48h for .sg).
 6. Test: send and receive an email, and open webmail.
-7. Later phases: add `preview.`/`staging.`/`media.` and the Resend records. On launch day, point `@` and `www` to the DigitalOcean server and turn the proxy on for those two names only.
+7. Later phases: add `staging.` and the Resend records (no `media.`: photos are served by the shop). The step-by-step sheet with every value: `docs/runbooks/cloudflare-setup.md`. On launch day, point `@` and `www` to the DigitalOcean server and turn the proxy on for those two names only.

@@ -15,7 +15,7 @@ The shop runs on its own DigitalOcean droplet (2 GB, Singapore) with Docker Comp
 
 Each container gets only its own file: the app and worker never see the database password file or the backup token, and the database never sees the app's keys. The real files are never committed (`.gitignore`); keep a copy of each in the shop's password manager.
 
-The step-by-step runbooks are in `docs/runbooks/`: [deploy](../docs/runbooks/deploy.md), [rollback](../docs/runbooks/rollback.md), [restore](../docs/runbooks/restore.md), [key rotation](../docs/runbooks/key-rotation.md), [incident](../docs/runbooks/incident.md), [HitPay webhook down](../docs/runbooks/hitpay-webhook-down.md), [disk or memory alert](../docs/runbooks/disk-memory-alert.md) and [staff on- and offboarding](../docs/runbooks/staff-on-offboarding.md).
+The step-by-step runbooks are in `docs/runbooks/`: [deploy](../docs/runbooks/deploy.md), [rollback](../docs/runbooks/rollback.md), [restore](../docs/runbooks/restore.md), [key rotation](../docs/runbooks/key-rotation.md), [incident](../docs/runbooks/incident.md), [HitPay webhook down](../docs/runbooks/hitpay-webhook-down.md), [disk or memory alert](../docs/runbooks/disk-memory-alert.md) and [staff on- and offboarding](../docs/runbooks/staff-on-offboarding.md). Every Cloudflare and Cloud Firewall setting, click by click with its value, is in the [Cloudflare setup sheet](../docs/runbooks/cloudflare-setup.md).
 
 All the commands below run from the repository folder on the server (for example `/opt/coralfanatics`). To save typing:
 
