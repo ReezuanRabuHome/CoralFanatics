@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { requirePermission } from "@/modules/auth/session";
 import { systemStatus, UNPROCESSED_LIST } from "@/modules/system/service";
+import { lastRunWords } from "@/modules/worker/heartbeat";
 import { placedAtLong } from "../orders/format";
 
 export const metadata: Metadata = { title: "System" };
@@ -65,14 +66,25 @@ export default async function SystemPage() {
 
       <Section title="Background worker and emails">
         <dl className="divide-y divide-line">
-          <Row label="Worker's last run">
-            {r.worker ? `${placedAtLong(r.worker.lastRunAt)} (Singapore time)` : "Not recorded"}
-            {!r.worker && (
-              <span className="block text-[13px] text-fg-2">
-                The worker doesn&apos;t record its runs yet. Its log shows each run (&quot;[worker] run done&quot;).
-              </span>
-            )}
-          </Row>
+          {r.worker ? (
+            <Row label="Worker" warn={!!r.worker.warning}>
+              <span data-worker-state={r.worker.state}>{r.worker.warning ?? lastRunWords(r.worker.last!.at, now)}</span>
+              {r.worker.last && (
+                <span className="block text-[13px] font-normal text-fg-2">
+                  {r.worker.warning ? `${lastRunWords(r.worker.last.at, now)}, ` : ""}
+                  {placedAtLong(r.worker.last.at)} (Singapore time)
+                  {r.worker.last.ok ? "" : `. A step failed in that run (${r.worker.last.failedSteps.join(", ") || "see the log"}): check dc logs worker.`}
+                </span>
+              )}
+              {r.worker.warning && (
+                <span className="block text-[13px] font-normal text-fg-2">
+                  Check it with dc ps and dc logs --tail 20 worker; the incident runbook has the steps.
+                </span>
+              )}
+            </Row>
+          ) : (
+            <Row label="Worker">{NOT_REACHABLE}</Row>
+          )}
           {r.outbox ? (
             <>
               <Row

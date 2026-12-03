@@ -3,6 +3,7 @@
 ## When to use this
 
 - The uptime monitor says the shop is down, or `/api/health` answers `503 {"db":"down"}`.
+- `/api/health` says `"worker":"late"` (or `"unknown"` for more than a few minutes), or the System page and the Overview say "The worker hasn't run for N minutes".
 - Pages error, checkout fails for everyone, or the admin won't load.
 - You suspect someone got in who shouldn't have (a strange admin account, audit log entries nobody made, a leaked key).
 - The Owner can't sign in because of repeated failed sign-ins (the email "Several failed sign-ins…").
@@ -50,6 +51,20 @@ For narrower problems use the specific runbook: [HitPay webhook down](hitpay-web
 6. **Did it start right after a deploy?** [Rollback](rollback.md).
 7. **Still down after 30 minutes,** or you don't know what you're looking at: call the developer.
 
+## Steps: the worker is late
+
+The worker releases holds that ran out and sends every email. Each run writes a heartbeat; `/api/health` says `"worker":"late"` when the last one is over 5 minutes old (the app itself keeps answering 200, so Docker doesn't restart anything). Until it runs again, corals stay Reserved, stock stays held and no email goes out.
+
+1. **Is it running?**
+   ```bash
+   dc ps worker
+   dc logs --tail 50 worker
+   ```
+   A healthy worker logs `[worker] run done: …` every 30 seconds. `[worker] run skipped: another worker is running` again and again means a second worker holds the run lock (for example a one-off `dc run --rm worker …` left running): stop it.
+2. **Restart it:** `dc restart worker` (or `dc up -d worker` if it isn't running). It stops at start with an error naming a setting when one is missing (`dc logs worker` shows which): fix `deploy/.env.production`, then `dc up -d worker`.
+3. **Errors in each run** (`[worker] … failed`, and System says "A step failed in that run"): the database may be full or unreachable: read the logs ("The shop is down", step 3) and see [disk or memory alert](disk-memory-alert.md).
+4. **Check it is back:** within a minute `/api/health` says `"worker":"ok"`, the System page says "Last run: less than a minute ago", and the email outbox number falls.
+
 ## Steps: someone may have got in
 
 1. **Lock the door first.**
@@ -80,7 +95,7 @@ Ten wrong passwords or codes for one admin account within 15 minutes, from anywh
 
 ## How to check it worked
 
-- `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok",…}` and the uptime monitor says up.
+- `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok",…,"worker":"ok"}` and the uptime monitor says up.
 - `dc ps` shows all four services up, `app` healthy.
 - A coral page, the bag and the checkout page open in a private window.
 - The admin's **System** page shows the database healthy and emails being sent.

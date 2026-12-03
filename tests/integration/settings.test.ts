@@ -39,6 +39,7 @@ import { parseAuditQuery } from "@/modules/settings/audit-query";
 import { notificationRecipients } from "@/modules/settings/notifications";
 import { paymentsStatus, updateNotifications, updateStaffPermissions } from "@/modules/settings/service";
 import { systemStatus } from "@/modules/system/service";
+import { recordHeartbeat } from "@/modules/worker/heartbeat";
 
 /**
  * Settings, the audit log and the System page (Phase 6 Task 5, spec Goal 8, Deliverable 6 §9).
@@ -432,7 +433,11 @@ describe("System", () => {
     expect(r.database.ok).toBe(true);
     expect(r.database.ms).toBeGreaterThanOrEqual(0);
     expect(r.outbox).toEqual({ pending: 2, oldestPendingAt: new Date(NOW.getTime() - 45 * 60_000), failed7d: 1 });
-    expect(r.worker).toBeNull();
+    expect(r.worker).toEqual({
+      last: null,
+      state: "unknown",
+      warning: "The worker hasn't recorded a run yet: holds won't expire and emails won't send.",
+    });
     expect(r.unprocessed!.count).toBe(2);
     expect(r.unprocessed!.events.map((e) => [e.orderNumber, e.attempts])).toEqual([
       ["CF-10077", 2],
@@ -446,8 +451,32 @@ describe("System", () => {
     const page = await html(SystemPage, actorOf(dev));
     expect(page).toContain(pkg.version);
     expect(page).toContain("CF-10077");
-    expect(page).toContain("Not recorded");
+    expect(page).toContain("The worker hasn&#x27;t recorded a run yet: holds won&#x27;t expire and emails won&#x27;t send.");
     expect(page).toContain("Phase 7");
     expect(page).not.toContain("data-prototype-screen");
+  });
+
+  test("the worker's heartbeat: its last run while on time, a plain warning once it is over 5 minutes old", async () => {
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+    await recordHeartbeat({ at: minutesAgo(2), ok: true, released: 1, sent: 2, failedSteps: [] }, db);
+    const r = await systemStatus(actorOf(owner));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.worker).toMatchObject({ state: "ok", warning: null, last: { ok: true, released: 1, sent: 2 } });
+    let page = await html(SystemPage, actorOf(owner));
+    expect(page).toContain('data-worker-state="ok"');
+    expect(page).toContain("Last run: 2 minutes ago");
+    expect(page).not.toContain("hasn&#x27;t run");
+
+    // A run with a failed step still counts as a run, and says which step.
+    await recordHeartbeat({ at: minutesAgo(1), ok: false, released: 0, sent: 0, failedSteps: ["emails"] }, db);
+    page = await html(SystemPage, actorOf(owner));
+    expect(page).toContain("A step failed in that run (emails)");
+
+    await recordHeartbeat({ at: minutesAgo(12), ok: true, released: 0, sent: 0, failedSteps: [] }, db);
+    expect((await systemStatus(actorOf(dev))) as unknown).toMatchObject({ ok: true, worker: { state: "late" } });
+    page = await html(SystemPage, actorOf(dev));
+    expect(page).toContain('data-worker-state="late"');
+    expect(page).toContain("The worker hasn&#x27;t run for 12 minutes: holds won&#x27;t expire and emails won&#x27;t send.");
+    expect(page).toContain("Last run: 12 minutes ago");
   });
 });

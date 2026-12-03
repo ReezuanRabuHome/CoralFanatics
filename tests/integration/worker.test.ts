@@ -24,6 +24,7 @@ import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { sendDueEmails } from "@/modules/worker/outbox";
 import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
 import { withWorkerLock } from "@/modules/worker/lock";
+import { HEARTBEAT_KEY, readHeartbeat, recordHeartbeat, workerState } from "@/modules/worker/heartbeat";
 import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
 import { ORDER_CONFIRMATION_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
 
@@ -575,7 +576,22 @@ describe("the worker script", () => {
     expect(out.join("")).toContain("[worker] stopped");
     expect(await orderOf(a.number)).toMatchObject({ status: "EXPIRED" });
     expect(await db.emailOutbox.count({ where: { status: "SENT" } })).toBe(1);
+    // Each run leaves its heartbeat: when, and what it did (the run that did the work, or a later one with nothing to do).
+    const beat = await readHeartbeat(db);
+    expect(beat).not.toBeNull();
+    expect(beat!.ok).toBe(true);
+    expect(Math.abs(Date.now() - beat!.at.getTime())).toBeLessThan(30_000);
+    expect(workerState(beat, new Date())).toBe("ok");
   }, 40_000);
+
+  test("the heartbeat is one Setting row, replaced by each run", async () => {
+    expect(await readHeartbeat(db)).toBeNull();
+    const first = new Date("2026-12-03T04:00:00Z");
+    await recordHeartbeat({ at: first, ok: true, released: 1, sent: 2, failedSteps: [] }, db);
+    await recordHeartbeat({ at: new Date(first.getTime() + 30_000), ok: false, released: 0, sent: 0, failedSteps: ["emails"] }, db);
+    expect(await db.setting.count({ where: { key: HEARTBEAT_KEY } })).toBe(1);
+    expect(await readHeartbeat(db)).toEqual({ at: new Date(first.getTime() + 30_000), ok: false, released: 0, sent: 0, failedSteps: ["emails"] });
+  });
 
   test("a run is skipped whole while another worker holds the run lock", async () => {
     const { Client } = await import("pg");

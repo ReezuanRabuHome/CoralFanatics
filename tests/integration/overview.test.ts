@@ -8,7 +8,8 @@ const PAGE = vi.hoisted(() => ({ actor: null as unknown as Actor }));
 vi.mock("@/modules/auth/session", async (real) => ({ ...(await real<object>()), requirePermission: async () => PAGE.actor }));
 
 import AdminOverview from "@/app/admin/(app)/page";
-import { AWAITING_MINUTES, needsAttention, revenueCards } from "@/modules/overview/service";
+import { AWAITING_MINUTES, needsAttention, revenueCards, workerAttention } from "@/modules/overview/service";
+import { recordHeartbeat } from "@/modules/worker/heartbeat";
 import { listOrders } from "@/modules/orders/read";
 import { describeOrderFilters, orderQueryToParams, parseOrderQuery } from "@/modules/orders/query";
 import { revenueFigures, salesReport } from "@/modules/reports/sales";
@@ -314,5 +315,33 @@ describe("Overview", () => {
     expect(ownerHtml).toContain("data-revenue");
     expect(ownerHtml).toContain("S$123.45");
     expect(ownerHtml).not.toContain("sample data");
+  });
+
+  test("Needs attention warns the Owner and the Developer when the worker is late or has never run, never Staff", async () => {
+    await base();
+    const render = async (who: U) => {
+      PAGE.actor = actorOf(who);
+      return renderToStaticMarkup(await AdminOverview());
+    };
+    const LATE = "The worker hasn&#x27;t run for 9 minutes: holds won&#x27;t expire and emails won&#x27;t send.";
+    // No heartbeat yet.
+    expect(await render(owner)).toContain('data-attention="worker"');
+    expect(await render(owner)).toContain("The worker hasn&#x27;t recorded a run yet");
+    expect(await render(staff)).not.toContain('data-attention="worker"');
+    expect(await workerAttention(actorOf(staff))).toEqual({ ok: false, error: "Only the Owner and the Developer can see the System page." });
+
+    // On time: no line at all.
+    await recordHeartbeat({ at: new Date(Date.now() - 60_000), ok: true, released: 0, sent: 0, failedSteps: [] }, db);
+    expect(await render(owner)).not.toContain('data-attention="worker"');
+    expect(await render(dev)).not.toContain('data-attention="worker"');
+
+    // Late: the warning, linking to System, for the Owner and the Developer.
+    await recordHeartbeat({ at: new Date(Date.now() - 9 * 60_000), ok: true, released: 0, sent: 0, failedSteps: [] }, db);
+    for (const who of [owner, dev]) {
+      const page = await render(who);
+      expect(page).toContain(LATE);
+      expect(page).toMatch(/data-attention="worker"[^>]*><a[^>]*href="\/admin\/system"/);
+    }
+    expect(await render(staff)).not.toContain("The worker");
   });
 });

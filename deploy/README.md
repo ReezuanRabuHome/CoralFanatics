@@ -88,11 +88,13 @@ The app and the worker stop with an error naming the line (the worker at start, 
 
 `GET /api/health` is public and plain, for an uptime monitor (UptimeRobot's free tier, or Cloudflare Health Checks):
 
-- `200 {"db":"ok","outbox":3}`: the database answers; 3 emails are waiting to be sent. A number that keeps growing means the worker has stopped.
+- `200 {"db":"ok","outbox":3,"worker":"ok"}`: the database answers; 3 emails are waiting to be sent; the worker ran in the last 5 minutes.
+- `"worker":"late"`: the worker hasn't run for over 5 minutes. Holds don't expire (corals stay Reserved, stock stays held) and no email is sent. Follow the [incident runbook](../docs/runbooks/incident.md), "The worker is late".
+- `"worker":"unknown"`: the worker has never recorded a run on this database (a new server before its first run), or its heartbeat couldn't be read within 3 seconds. Treat it like `late` if it stays.
 - `503 {"db":"down"}`: the database can't be reached (or didn't answer within 3 seconds). Never any detail.
 - `429` with no body: more than 60 checks a minute from one address.
 
-Docker calls it every 30 seconds too (`dc ps` shows healthy or unhealthy). It doesn't report the worker yet: the worker doesn't record its runs (a launch item in `docs/HANDOVER.md`). Until then, the outbox number and `dc logs worker` ("[worker] run done") show it is running. The admin's System page shows the same database and email figures with more detail.
+The worker's state never changes the status code: Docker calls `/api/health` every 30 seconds too (`dc ps` shows healthy or unhealthy) and restarts an unhealthy app, which can't help a stopped worker. So the uptime monitor must alert on the body, not only the status: in UptimeRobot (free) a **Keyword** monitor on `https://coralfanatics.com.sg/api/health` that alerts when `"worker":"ok"` is **not** found (it also fails on a 503 or no answer, so one monitor covers both). Each worker run writes its heartbeat (the `workerHeartbeat` row in the `Setting` table: when, released holds, emails sent, any failed step). The admin's System page shows it ("Last run: 2 minutes ago", or the warning), and the Overview's **Needs attention** warns the Owner and the Developer when it is late.
 
 Logs: `dc logs --tail 100 app` (or `worker`, `db`, `caddy`). Each service keeps at most 5 files of 10 MB.
 

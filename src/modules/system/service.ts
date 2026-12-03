@@ -6,10 +6,11 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { Actor } from "@/modules/auth/session";
 import { requireCan, run, type Result } from "@/modules/shared/service";
+import { type Heartbeat, readHeartbeat, type WorkerState, workerState, workerWarning } from "@/modules/worker/heartbeat";
 
 /**
  * The System page (Deliverable 6 §9, Phase 6 spec Goal 8), for the Owner and the Developer (`system.view`): the app's
- * version, database health, the email outbox backlog, the worker, HitPay events that failed to process, and refused
+ * version, database health, the email outbox backlog, the worker's heartbeat, HitPay events that failed to process, and refused
  * webhooks. Backups come in Phase 7. Read-only, and nothing here holds a secret or a customer's details.
  */
 
@@ -25,8 +26,11 @@ export type SystemStatus = {
   database: { ok: boolean; ms: number };
   /** Null when the database can't be reached. */
   outbox: { pending: number; oldestPendingAt: Date | null; failed7d: number } | null;
-  /** The worker's last run. Not recorded yet (a heartbeat is a launch item), so always null for now. */
-  worker: { lastRunAt: Date } | null;
+  /**
+   * The worker's heartbeat (its last run, src/modules/worker/heartbeat.ts) with its state and the plain warning when
+   * it is late or has never run; null when the database can't be reached.
+   */
+  worker: { last: Heartbeat | null; state: WorkerState; warning: string | null } | null;
   unprocessed: { count: number; events: UnprocessedEvent[] } | null;
   invalidSignatures: { day: number; week: number } | null;
 };
@@ -40,7 +44,7 @@ async function builtAt(): Promise<Date | null> {
 }
 
 /** What the health reads need. The System page uses the shop's client; /api/health can be handed another (tests). */
-export type HealthDb = Pick<PrismaClient, "$queryRaw" | "emailOutbox">;
+export type HealthDb = Pick<PrismaClient, "$queryRaw" | "emailOutbox" | "setting">;
 
 /**
  * A read that hasn't answered within `ms` counts as failed, so a database that hangs can't hang the caller.
@@ -78,11 +82,12 @@ const orderNumberOf = (v: unknown): string | null => (typeof v === "string" && /
 export function systemStatus(actor: Actor, now: Date = new Date()): Promise<Result<SystemStatus>> {
   return run(async () => {
     await requireCan(actor, "system.view", NO_SYSTEM);
-    const base = { version: pkg.version, builtAt: await builtAt(), worker: null };
+    const base = { version: pkg.version, builtAt: await builtAt() };
     const database = await databaseHealth();
-    if (!database.ok) return { ...base, database, outbox: null, unprocessed: null, invalidSignatures: null };
+    if (!database.ok) return { ...base, database, worker: null, outbox: null, unprocessed: null, invalidSignatures: null };
     const stuck = { signatureValid: true, processedAt: null, attempts: { gt: 0 } };
-    const [pending, oldest, failed7d, count, events, day, week] = await Promise.all([
+    const [last, pending, oldest, failed7d, count, events, day, week] = await Promise.all([
+      readHeartbeat(prisma),
       pendingEmails(),
       prisma.emailOutbox.findFirst({ where: { status: "PENDING" }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
       prisma.emailOutbox.count({ where: { status: "FAILED", createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } } }),
@@ -99,6 +104,7 @@ export function systemStatus(actor: Actor, now: Date = new Date()): Promise<Resu
     return {
       ...base,
       database,
+      worker: { last, state: workerState(last, now), warning: workerWarning(last, now) },
       outbox: { pending, oldestPendingAt: oldest?.createdAt ?? null, failed7d },
       unprocessed: {
         count,

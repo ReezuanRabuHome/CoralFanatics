@@ -108,10 +108,12 @@ describe("guards", () => {
         "src/modules/checkout/service.ts": [/timingSafeEqual/, /!sameHash\(sha256\(c\.token\), o\.accessTokenHash\)/, /number !== c\.number/],
       },
     },
-    // The uptime monitor's and Docker's health check (Phase 7 prep). No account: it answers only whether the database is up
-    // and how many emails are waiting, never an error, address or version, never cached, and is limited per visitor.
+    // The uptime monitor's and Docker's health check (Phase 7 prep). No account: it answers only whether the database is up,
+    // how many emails are waiting and whether the worker is on time (ok, late or unknown), never an error, address or
+    // version, never cached, and is limited per visitor.
     "src/app/api/health/route.ts": {
-      reason: "The health check: database up or down and the email backlog count only, no details on failure, 60 a minute per visitor.",
+      reason:
+        "The health check: database up or down, the email backlog count and the worker's state word only, no details on failure, 60 a minute per visitor.",
       mustUse: [/return healthResponse\(req\)/, /export const dynamic = "force-dynamic"/],
       alsoCheck: {
         "src/modules/system/health.ts": [
@@ -120,7 +122,8 @@ describe("guards", () => {
           /const \{ db = prisma, limit = limitRequest, timeoutMs = HEALTH_TIMEOUT_MS \} = deps/,
           /if \(!allowed\) return new Response\(null, \{ status: 429, headers: NO_STORE \}\)/,
           /const down = \(\) => Response\.json\(\{ db: "down" \}, \{ status: 503, headers: NO_STORE \}\)/,
-          /return Response\.json\(\{ db: "ok", outbox \}, \{ headers: NO_STORE \}\)/,
+          /return Response\.json\(\{ db: "ok", outbox, worker \}, \{ headers: NO_STORE \}\)/,
+          /worker = workerState\(await withTimeout\(readHeartbeat\(db\), timeoutMs\), new Date\(\)\)/,
           /const NO_STORE = \{ "cache-control": "no-store" \}/,
         ],
       },

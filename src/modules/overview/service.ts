@@ -8,6 +8,8 @@ import { addDays } from "@/modules/reports/range";
 import { NO_REVENUE, revenueFigures, sumFigures, type SalesFigures } from "@/modules/reports/sales";
 import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
+import { NO_SYSTEM } from "@/modules/system/service";
+import { readHeartbeat, workerWarning } from "@/modules/worker/heartbeat";
 
 /**
  * The admin Overview (Phase 6 spec Goal 7, Decision 8; Deliverable 6 §2), from the database:
@@ -70,6 +72,17 @@ export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Re
       missingPhotos: { corals, products },
       links: LINKS,
     };
+  });
+}
+
+/**
+ * The worker's warning for Needs attention (pre-launch polish, item 3): the same words as the System page when the
+ * worker is late or has never run, else null. Only for those who can see System (the Owner and the Developer).
+ */
+export function workerAttention(actor: Actor, now: Date = new Date()): Promise<Result<{ warning: string | null; href: string }>> {
+  return run(async () => {
+    await requireCan(actor, "system.view", NO_SYSTEM);
+    return { warning: workerWarning(await readHeartbeat(prisma), now), href: "/admin/system" };
   });
 }
 

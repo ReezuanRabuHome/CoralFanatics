@@ -1,6 +1,8 @@
 /**
  * The background worker (Phase 5 spec, decisions 7 and 8): every WORKER_INTERVAL_SECONDS it releases expired holds,
  * sends the queued emails and prunes old junk webhook rows and sign-in attempts older than 30 days. One bad run is logged and the loop carries on.
+ * Each run ends by writing its heartbeat (the `workerHeartbeat` setting: when, and what it did), which the System
+ * page, the Overview and /api/health read (src/modules/worker/heartbeat.ts).
  * SIGTERM and SIGINT finish the current run, disconnect from the database and exit.
  *   npm run worker
  */
@@ -10,6 +12,7 @@ import { logTransportWarning, transportFromEnv } from "@/modules/email/transport
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { WORKER_RUN_LOCK, withWorkerLock } from "@/modules/worker/lock";
 import { sendDueEmails } from "@/modules/worker/outbox";
+import { recordHeartbeat } from "@/modules/worker/heartbeat";
 import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
 
 const name = (e: unknown) => (e instanceof Error ? e.name : "unknown error");
@@ -26,35 +29,51 @@ export async function runOnce(transport = transportFromEnv(), clock: () => Date 
 
 async function steps(transport: ReturnType<typeof transportFromEnv>, clock: () => Date): Promise<void> {
   const parts: string[] = [];
+  const failedSteps: string[] = [];
+  let released = 0;
+  let sent = 0;
   try {
     const r = await releaseExpiredOrders(clock());
+    if (!r.skipped) released = r.released;
     parts.push(r.skipped ? "expiry skipped (another worker holds the lock)" : `released ${r.released}${r.failed ? `, ${r.failed} failed` : ""}`);
   } catch (e) {
+    failedSteps.push("expiry");
     console.error(`[worker] expiry run failed: ${name(e)}`);
   }
   try {
     const r = await sendDueEmails(clock(), transport);
+    sent = r.sent;
     parts.push(`emails sent ${r.sent}, retrying ${r.retrying}, failed ${r.failed}${r.cancelled ? `, ${r.cancelled} skipped (customer anonymised)` : ""}`);
   } catch (e) {
+    failedSteps.push("emails");
     console.error(`[worker] email run failed: ${name(e)}`);
   }
   try {
     const n = await pruneBadSignatureEvents(clock());
     if (n) parts.push(`pruned ${n} old bad-signature events`);
   } catch (e) {
+    failedSteps.push("webhook pruning");
     console.error(`[worker] pruning failed: ${name(e)}`);
   }
   try {
     const n = await pruneLoginFailures(clock());
     if (n) parts.push(`pruned ${n} old sign-in attempts`);
   } catch (e) {
+    failedSteps.push("sign-in pruning");
     console.error(`[worker] pruning sign-in attempts failed: ${name(e)}`);
   }
   try {
     const n = await clearEndedHoldKeys();
     if (n) parts.push(`cleared the visitor key on ${n} ended orders`);
   } catch (e) {
+    failedSteps.push("visitor keys");
     console.error(`[worker] clearing ended orders' visitor keys failed: ${name(e)}`);
+  }
+  // The heartbeat: a run that reached here counts as a run, even with a failed step (ok: false says so).
+  try {
+    await recordHeartbeat({ at: clock(), ok: failedSteps.length === 0, released, sent, failedSteps }, prisma);
+  } catch (e) {
+    console.error(`[worker] recording the heartbeat failed: ${name(e)}`);
   }
   console.info(`[worker] run done: ${parts.join("; ") || "nothing to report"}`);
 }

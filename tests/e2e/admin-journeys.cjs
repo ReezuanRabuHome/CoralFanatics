@@ -451,7 +451,12 @@ async function signIn(page, email, { code } = {}) {
     await p.getByRole("heading", { level: 1, name: "System" }).waitFor();
     const text = await p.locator("main").innerText();
     expect(/Healthy: answered in \d+ ms/.test(text), "no database health line");
-    expect(text.includes("Not recorded"), "the worker's last run isn't shown as not recorded");
+    // The worker's heartbeat: its last run, or the plain warning when it hasn't run (no worker runs in these journeys).
+    const worker = await p.locator("[data-worker-state]").innerText();
+    expect(
+      /^(Last run: .+ ago|The worker hasn't (run for .+|recorded a run yet): holds won't expire and emails won't send\.)$/.test(worker),
+      `the worker reads "${worker}"`,
+    );
     expect(text.includes("Phase 7"), "backups don't say Phase 7");
     // The Developer reaches the audit log from System (and its menu item), not by typing the address.
     await p

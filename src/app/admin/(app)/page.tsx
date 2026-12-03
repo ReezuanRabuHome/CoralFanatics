@@ -6,7 +6,7 @@ import { env } from "@/env";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
-import { needsAttention, overviewSnapshot, revenueCards, type NeedsAttention, type RevenueCards } from "@/modules/overview/service";
+import { needsAttention, overviewSnapshot, revenueCards, workerAttention, type NeedsAttention, type RevenueCards } from "@/modules/overview/service";
 import { reportQueryToParams } from "@/modules/reports/range";
 import type { SalesFigures } from "@/modules/reports/sales";
 import { placedAt } from "./orders/format";
@@ -32,9 +32,13 @@ function age(from: Date, now: Date): string {
 
 type Line = { key: string; count: number; title: string; detail?: string; href: string };
 
-/** The Needs attention lines. A count of zero says so plainly, in quieter text, and still links to its list. */
-function attentionLines(a: NeedsAttention): Line[] {
+/**
+ * The Needs attention lines. A count of zero says so plainly, in quieter text, and still links to its list. The worker's
+ * warning comes first, and only when there is one (the Owner and the Developer only).
+ */
+function attentionLines(a: NeedsAttention, worker: { warning: string | null; href: string } | null): Line[] {
   const lines: Line[] = [];
+  if (worker?.warning) lines.push({ key: "worker", count: 1, title: worker.warning, detail: "See System for its last run.", href: worker.href });
   if (a.collectionsToday + a.deliveriesToday === 0) {
     lines.push({ key: "prepare", count: 0, title: "Nothing to prepare today.", href: "/admin/orders" });
   } else {
@@ -143,11 +147,16 @@ export default async function AdminOverview() {
   const actor = await requirePermission("dashboard.view");
   const now = new Date();
   // Revenue is left out of the HTML entirely for roles without it (not just hidden): it is never even computed.
-  const [showRevenue, reportsLink] = await Promise.all([isActorAllowed(actor, "dashboard.revenue"), isActorAllowed(actor, "reports.view")]);
-  const [attention, snapshot, revenue] = await Promise.all([
+  const [showRevenue, reportsLink, showSystem] = await Promise.all([
+    isActorAllowed(actor, "dashboard.revenue"),
+    isActorAllowed(actor, "reports.view"),
+    isActorAllowed(actor, "system.view"),
+  ]);
+  const [attention, snapshot, revenue, worker] = await Promise.all([
     needsAttention(actor, now),
     overviewSnapshot(actor, { now, withTotals: showRevenue }),
     showRevenue ? revenueCards(actor, now) : null,
+    showSystem ? workerAttention(actor, now) : null,
   ]);
   if (!attention.ok) throw new Error(attention.error);
   if (!snapshot.ok) throw new Error(snapshot.error);
@@ -155,7 +164,7 @@ export default async function AdminOverview() {
   const cards = revenue?.ok ? revenue : null;
   const salesHref = (range: { from: string; to: string }) =>
     reportsLink ? `/admin/reports?${reportQueryToParams({ report: "sales", group: "day", ...range })}` : undefined;
-  const lines = attentionLines(attention);
+  const lines = attentionLines(attention, worker?.ok ? worker : null);
   const today = new Intl.DateTimeFormat("en-SG", { weekday: "long", day: "numeric", month: "long", timeZone: SG }).format(now);
   const s = snapshot;
 

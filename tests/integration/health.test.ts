@@ -2,11 +2,12 @@ import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { GET } from "@/app/api/health/route";
 import { createPrisma } from "@/lib/db";
 import { type HealthDeps, healthResponse } from "@/modules/system/health";
+import { recordHeartbeat } from "@/modules/worker/heartbeat";
 import { db, resetData } from "./helpers";
 
 /**
  * GET /api/health (Phase 7 prep, Review Focus 5): public, for the uptime monitor and Docker's HEALTHCHECK.
- * 200 {"db":"ok","outbox":<pending emails>} when the database answers, 503 {"db":"down"} with no details when it doesn't.
+ * 200 {"db":"ok","outbox":<pending emails>,"worker":"ok"|"late"|"unknown"} when the database answers, 503 {"db":"down"} with no details when it doesn't.
  */
 beforeEach(() => resetData());
 
@@ -27,12 +28,32 @@ describe("/api/health", () => {
     const res = await GET(req());
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.text()).toBe('{"db":"ok","outbox":2}');
+    expect(await res.text()).toBe('{"db":"ok","outbox":2,"worker":"unknown"}');
   });
 
   test("an empty outbox reads 0", async () => {
     const res = await GET(req());
-    expect(await res.json()).toEqual({ db: "ok", outbox: 0 });
+    expect(await res.json()).toEqual({ db: "ok", outbox: 0, worker: "unknown" });
+  });
+
+  test('"worker" follows the heartbeat: ok within 5 minutes, late after, and the status stays 200 either way', async () => {
+    const beat = (minutes: number) => recordHeartbeat({ at: new Date(Date.now() - minutes * 60_000), ok: true, released: 0, sent: 0, failedSteps: [] }, db);
+    await beat(1);
+    let res = await GET(req("203.0.113.70"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ db: "ok", outbox: 0, worker: "ok" });
+    await beat(30);
+    res = await GET(req("203.0.113.70"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ db: "ok", outbox: 0, worker: "late" });
+  });
+
+  test("a heartbeat that can't be read in time is unknown, not a failed check", async () => {
+    const never = new Promise<never>(() => {});
+    const slowSetting = { $queryRaw: db.$queryRaw.bind(db), emailOutbox: db.emailOutbox, setting: { findUnique: () => never } } as unknown as HealthDeps["db"];
+    const res = await healthResponse(req("203.0.113.71"), { db: slowSetting, timeoutMs: 300 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ db: "ok", outbox: 0, worker: "unknown" });
   });
 
   test("answers 503 {db: down} with no stack, error message, address or version when the database can't be reached", async () => {
