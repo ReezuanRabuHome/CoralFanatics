@@ -22,6 +22,12 @@ function inline(text) {
   return s;
 }
 
+/**
+ * Words the file must never contain, not even by chance inside an embedded picture or font (base64 can spell "AI"
+ * between two symbols). The build checks the finished file against it.
+ */
+const FORBIDDEN = /claude|anthropic|openai|generated|generator|\bAI\b/i;
+
 const imageCache = new Map();
 /** Downscale and re-encode a screenshot to JPEG; very tall pages are cut at maxHeight. */
 async function shot(rel, kind) {
@@ -33,23 +39,32 @@ async function shot(rel, kind) {
   const meta = await sharp(file).metadata();
   const scale = Math.min(1, width / meta.width);
   const cropH = Math.min(meta.height, Math.round(maxHeight / scale));
-  const buf = await sharp(file)
-    .extract({ left: 0, top: 0, width: meta.width, height: cropH })
-    .resize({ width: Math.min(width, meta.width) })
-    .jpeg({ quality: 74, mozjpeg: true, chromaSubsampling: "4:4:4" })
-    .toBuffer();
-  const uri = `data:image/jpeg;base64,${buf.toString("base64")}`;
+  // Quality 74 as in version 1; a neighbouring quality only when the encoding happens to spell a word FORBIDDEN catches.
+  let uri;
+  for (const quality of [74, 73, 75, 72, 76, 71, 77]) {
+    const buf = await sharp(file)
+      .extract({ left: 0, top: 0, width: meta.width, height: cropH })
+      .resize({ width: Math.min(width, meta.width) })
+      .jpeg({ quality, mozjpeg: true, chromaSubsampling: "4:4:4" })
+      .toBuffer();
+    uri = `data:image/jpeg;base64,${buf.toString("base64")}`;
+    if (!FORBIDDEN.test(uri)) break;
+  }
   imageCache.set(key, uri);
   return uri;
 }
 
+/** A font as a quoted CSS url: a chance word in its base64 has a letter written as a CSS escape (\\49 for I). */
 async function font(rel) {
   const buf = await readFile(path.join(root, rel));
-  return `data:font/woff2;base64,${buf.toString("base64")}`;
+  const uri = `data:font/woff2;base64,${buf.toString("base64")}`;
+  const g = new RegExp(FORBIDDEN.source, "gi");
+  return `"${uri.replace(g, (m) => `${m[0]}\\${m.charCodeAt(1).toString(16)} ${m.slice(2)}`)}"`;
 }
 
 // ---------- what's built ----------
 const D = "docs/design";
+const V2 = `${D}/owner-review-v2`;
 const built = [
   {
     group: "The shop",
@@ -127,9 +142,28 @@ const built = [
         lines: [
           "For collection, checkout now asks “Collect from”: Changi Road or Yishun. The days and time windows follow that outlet’s hours, so Yishun offers no Sundays.",
           "Delivery is S$15, free when the items total S$200 or more. Checkout shows “Add S$X more for free delivery”.",
-          "We don’t have a current picture of this step yet. You’ll see it on the test site.",
         ],
-        shots: [],
+        shots: [
+          [`${V2}/1-checkout-collect-from-phone.jpg`, "phone", "Collect from, Yishun chosen, on a phone"],
+          [`${V2}/1-checkout-collect-from-desktop.jpg`, "desktop", "Checkout with Collect from on a computer"],
+          [`${V2}/2-checkout-delivery-fee-phone.jpg`, "phone", "Delivery fee and how much more for free delivery, on a phone"],
+          [`${V2}/2-checkout-delivery-fee-desktop.jpg`, "desktop", "Checkout with delivery on a computer"],
+        ],
+      },
+      {
+        title: "Order emails",
+        lines: [
+          "The customer gets an email when the order is paid, when it is ready for collection or out for delivery, and if it is cancelled.",
+          "The confirmation lists the items, the collection time and outlet (or the delivery address), and how to reach you. Your phone and email show “to be confirmed” until you send them.",
+          "The new-order email to you is sent once the shop’s email address is saved in Settings → Notifications (decision 12).",
+        ],
+        layout: "grid",
+        shots: [
+          [`${V2}/8a-order-confirmation-email.jpg`, "phone", "Order confirmed"],
+          [`${V2}/8b-ready-for-collection-email.jpg`, "phone", "Ready for collection"],
+          [`${V2}/8c-out-for-delivery-email.jpg`, "phone", "Out for delivery"],
+          [`${V2}/8d-order-cancelled-email.jpg`, "phone", "Order cancelled"],
+        ],
       },
     ],
   },
@@ -195,6 +229,17 @@ const built = [
         ],
       },
       {
+        title: "Adding a coral",
+        lines: [
+          "New coral: take or choose photos, pick the species, choose the outlet and set the price. The coral ID is given when you save.",
+          "Save as draft to check it later, or Publish now to put it on the shop.",
+        ],
+        shots: [
+          [`${V2}/7-new-coral-phone.jpg`, "phone", "New coral on a phone"],
+          [`${V2}/7-new-coral-desktop.jpg`, "desktop", "New coral on a computer"],
+        ],
+      },
+      {
         title: "Settings and Outlets",
         lines: [
           "Settings: what Staff may do, who gets the shop’s order emails, and whether the HitPay keys are set.",
@@ -206,13 +251,37 @@ const built = [
         ],
       },
       {
-        title: "Products, import and help",
+        title: "Product editor",
         lines: [
-          "The product editor has sizes, prices, stock and photos.",
-          "Products → Import takes a spreadsheet (CSV) of products and saves them as drafts, so you can check them before they go on sale.",
-          "Help in the admin has the daily guide for staff and the owner’s guide for you. We’ll show you Import and Help on the test site.",
+          "One page per product: name, category, brand, photos, sizes with their own price and stock, care details and specifications.",
+          "Stock is shown for each size at each outlet, with Adjust and Move.",
         ],
-        shots: [[`${D}/phase3-part2/product-editor-phone.jpg`, "phone", "Product editor on a phone"]],
+        shots: [
+          [`${V2}/6-product-editor-phone.jpg`, "phone", "Product editor on a phone"],
+          [`${V2}/6-product-editor-desktop.jpg`, "desktop", "Product editor on a computer"],
+        ],
+      },
+      {
+        title: "Products → Import",
+        lines: [
+          "Start from the template, fill it in Excel and save it as CSV. Choosing the file checks every row and shows what each one will become.",
+          "Nothing is saved until you press Import, and every product is saved as a draft, so you can check it before it goes on sale.",
+        ],
+        shots: [
+          [`${V2}/4-import-preview-phone.jpg`, "phone", "Import, the checked file, on a phone"],
+          [`${V2}/4-import-preview-desktop.jpg`, "desktop", "Import with the file checked, on a computer"],
+        ],
+      },
+      {
+        title: "Help",
+        lines: [
+          "Help in the admin has the daily guide for staff (signing in, adding a coral, orders, stock) and the owner’s guide for you (staff, settings, refunds, reports).",
+          "Staff see only the daily guide.",
+        ],
+        shots: [
+          [`${V2}/5-help-phone.jpg`, "phone", "Help on a phone"],
+          [`${V2}/5-help-desktop.jpg`, "desktop", "Help on a computer"],
+        ],
       },
     ],
   },
@@ -321,7 +390,7 @@ const decisions = [
         "The account pauses for 15 minutes and you get an email. Someone who knows a staff email could keep that one account paused.",
         "Other accounts are unaffected. Keep it?",
       ],
-      ["Who may add or close outlets", "Only you (the Owner).", "Should Staff be able to?"],
+      ["Who may add or close outlets", "Only you (the Owner).", "Should Staff be able to?", "Owner only. Staff can’t add or close outlets."],
       [
         "What Anonymise keeps",
         "Order amounts and items, staff notes on orders, cancel and refund notes, and the security log’s IP address on order rows.",
@@ -432,7 +501,7 @@ async function build() {
     builtHtml += `<h3 class="group">${esc(g.group)}</h3>`;
     for (const s of g.sections) {
       const figs = (await Promise.all(s.shots.map(figure))).join("");
-      const many = s.shots.length > 1 ? " pair" : s.shots[0]?.[1] === "desktop" ? " wide" : "";
+      const many = s.layout === "grid" ? " grid" : s.shots.length > 1 ? " pair" : s.shots[0]?.[1] === "desktop" ? " wide" : "";
       builtHtml += `<section class="card"><h4>${esc(s.title)}</h4>${s.lines
         .map((l) => `<p>${esc(l)}</p>`)
         .join("")}${figs ? `<div class="shots${many}">${figs}</div>` : ""}</section>`;
@@ -440,16 +509,24 @@ async function build() {
   }
 
   let n = 0;
+  let answered = 0;
   let decisionsHtml = "";
   for (const g of decisions) {
     decisionsHtml += `<h3 class="group">${esc(g.group)}</h3><ol class="decisions" start="${n + 1}">`;
-    for (const [q, now, why] of g.items) {
+    for (const [q, now, why, answer] of g.items) {
       n += 1;
+      // An answered item keeps its number, so replies by number still match.
+      if (answer) {
+        answered += 1;
+        decisionsHtml += `<li id="d${n}" class="answered"><span class="num">${n}</span><div><p class="q">${esc(q)}</p><p class="now"><span class="label">Answered:</span> ${esc(answer)}</p><p class="why">Nothing more needed.</p></div></li>`;
+        continue;
+      }
       decisionsHtml += `<li id="d${n}"><span class="num">${n}</span><div><p class="q">${esc(q)}</p><p class="now"><span class="label">Now:</span> ${esc(now)}</p><p class="why">${esc(why)}</p></div></li>`;
     }
     decisionsHtml += `</ol>`;
   }
   const decisionCount = n;
+  const openCount = n - answered;
 
   const policies = await policiesHtml();
   const policiesBlock = policies.map((p) => `<details class="policy"><summary>${esc(p.title)}</summary><div class="body">${p.html}</div></details>`).join("");
@@ -494,6 +571,8 @@ nav.toc a.primary{background:var(--gold);color:var(--navy);border-color:var(--go
 .shot .zoom{display:block;width:100%;padding:0;border:1px solid var(--line);background:#050C1E;cursor:zoom-in;overflow:hidden}
 .shot img{display:block;width:100%;height:auto;max-height:460px;object-fit:cover;object-position:top}
 .shot.phone{max-width:300px}
+.shots.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.shots.grid .shot.phone{max-width:none}
 .shot figcaption{font-size:.85rem;color:var(--muted);margin-top:6px}
 .zoom:focus-visible,nav.toc a:focus-visible,summary:focus-visible,.lb-close:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 @media (min-width:760px){
@@ -501,6 +580,8 @@ nav.toc a.primary{background:var(--gold);color:var(--navy);border-color:var(--go
   .shots.pair{grid-template-columns:minmax(0,1fr) minmax(0,2.6fr);align-items:start}
   .shots.wide .shot{max-width:760px}
   .shots.pair .shot.phone{max-width:none}
+  .shots.grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .shots.grid .shot.phone{max-width:none}
   .shot img{max-height:520px}
 }
 ol.decisions{list-style:none;margin:0;padding:0}
@@ -510,6 +591,9 @@ ol.decisions .q{color:var(--fg);font-weight:600;margin-top:.1rem}
 ol.decisions .now{color:var(--fg)}
 ol.decisions .label{color:var(--gold-text);font-weight:600}
 ol.decisions .why{color:var(--muted);font-size:.95rem}
+ol.decisions li.answered{background:transparent;border-style:dashed}
+ol.decisions li.answered .num{background:transparent;color:var(--gold-text);border:1px solid var(--gold)}
+.version{color:var(--muted);font-size:.95rem;margin:-.8rem 0 1.2rem}
 .reply{background:var(--surface2);border:1px dashed var(--field);padding:14px 16px;margin:1rem 0 1.4rem;max-width:44rem}
 .reply code{background:var(--bg);white-space:nowrap}
 details.policy{background:var(--surface);border:1px solid var(--line);margin-bottom:10px}
@@ -536,6 +620,7 @@ mark.tbc{background:transparent;color:var(--tbc);font-weight:600;text-decoration
 <div class="wrap">
 <header>
 <p class="brand">Coral Fanatics</p>
+<p class="version">Version 2, 3 Dec 2026</p>
 <h1>Your new website: what’s built and what we need from you</h1>
 <p class="lede">This page shows the new shop and admin as they are today, the questions we still need you to answer, and the draft policies. It works offline, so you can read it anywhere.</p>
 <ol class="steps">
@@ -545,7 +630,7 @@ mark.tbc{background:transparent;color:var(--tbc);font-weight:600;text-decoration
 <li>Send us your answers by message or email, by number, for example: “3: yes, 5: 14 days”.</li>
 </ol>
 <p class="next"><strong>Next step:</strong> we’ll put a test version online so you can try it with test payments. No real money is taken on it.</p>
-<nav class="toc" aria-label="On this page"><a href="#built">What’s built</a><a class="primary" href="#decide">Please decide (${decisionCount})</a><a href="#policies">Draft policies</a></nav>
+<nav class="toc" aria-label="On this page"><a href="#built">What’s built</a><a class="primary" href="#decide">Please decide (${openCount})</a><a href="#policies">Draft policies</a></nav>
 </header>
 
 <main>
@@ -554,7 +639,7 @@ mark.tbc{background:transparent;color:var(--tbc);font-weight:600;text-decoration
 ${builtHtml}
 
 <h2 id="decide">Please decide</h2>
-<p class="legend">Each item shows what the site does now, or the draft value. If the current choice is fine, “yes” is enough.</p>
+<p class="legend">Each item shows what the site does now, or the draft value. If the current choice is fine, “yes” is enough. Items you’ve answered are marked “Answered” and keep their numbers.</p>
 <div class="reply">Reply by number, for example: “3: yes, 5: 14 days, 12: hello@coralfanatics.com.sg”. Skip any you want to talk through and we’ll go over them together.</div>
 ${decisionsHtml}
 
@@ -586,9 +671,11 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape"&&lb.classLis
   // Formatted so the repository's format check passes on the built file.
   const options = (await prettier.resolveConfig(outFile)) ?? {};
   const formatted = await prettier.format(html, { ...options, filepath: outFile });
+  const bad = formatted.match(FORBIDDEN);
+  if (bad) throw new Error(`The file contains "${bad[0]}" near: ${formatted.slice(Math.max(0, bad.index - 40), bad.index + 40)}`);
   await writeFile(outFile, formatted);
   const kb = Math.round(Buffer.byteLength(formatted) / 1024);
-  console.log(`Wrote ${path.relative(root, outFile)} (${kb} KB, ${decisionCount} decisions, ${imageCache.size} images)`);
+  console.log(`Wrote ${path.relative(root, outFile)} (${kb} KB, ${decisionCount} decisions of which ${answered} answered, ${imageCache.size} images)`);
 }
 
 await build();
