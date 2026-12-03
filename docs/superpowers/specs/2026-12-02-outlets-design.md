@@ -25,4 +25,4 @@ Existing data moves to the first outlet. A migration creates the two outlets fro
 
 ## Open, for the owner
 
-- Whether Staff may add or close outlets. The default is Owner only, and Staff can move items between outlets.
+- ~~Whether Staff may add or close outlets.~~ **Answered 3 Dec: Owner only.** Staff can move items between outlets.
