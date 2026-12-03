@@ -8,8 +8,10 @@ import {
   coralJsonLd,
   decimalPrice,
   jsonLdString,
+  metaDescription,
   openGraphImage,
   pageMetadata,
+  productDescription,
   productJsonLd,
   robotsFor,
   robotsMetadata,
@@ -124,6 +126,57 @@ describe("page metadata, photo size", () => {
       pageMetadata({ description: "d", path: "/x", photo: { ...photo, width: 500, height: 300 } }).openGraph as { images: { width: number; height: number }[] }
     ).images[0]!;
     expect([small.width, small.height]).toEqual([400, 240]);
+  });
+});
+
+describe("plain-text descriptions for search results and link previews", () => {
+  const LONG =
+    "This **all-in-one** reef salt mixes fast and clear, with balanced calcium, alkalinity and magnesium for SPS and LPS corals.\n\n" +
+    "- Mixes in under an hour\n- No ammonia\n\nSee our [mixing guide](https://coralfanatics.com.sg/guide) before your first water change.";
+
+  test("short plain text is kept as it is", () => {
+    expect(metaDescription("Salt for reef tanks.")).toBe("Salt for reef tanks.");
+  });
+
+  test("no markdown marks, links reduced to their text, whitespace collapsed", () => {
+    const d = metaDescription("A **hardy** coral.\n\nSee [care](https://example.com/care).\n- Low light");
+    expect(d).toBe("A hardy coral. See care. Low light");
+  });
+
+  test("long text is trimmed to about 155 characters at a word boundary, with an ellipsis", () => {
+    const d = metaDescription(LONG);
+    expect(d.length).toBeLessThanOrEqual(155);
+    expect(d.length).toBeGreaterThan(120);
+    expect(d.endsWith("…")).toBe(true);
+    expect(d).not.toMatch(/[*\[\]()\n]|https?:/);
+    // Cut between words: what's before the ellipsis is a whole word of the original.
+    const words = d.slice(0, -1).split(" ");
+    expect(LONG.replace(/\*\*/g, "")).toContain(words.at(-1)!);
+    expect(d).not.toMatch(/[ ,;:]…$/);
+  });
+
+  test("one very long word is cut hard rather than left long", () => {
+    const d = metaDescription("x".repeat(400));
+    expect(d.length).toBeLessThanOrEqual(155);
+    expect(d.endsWith("…")).toBe(true);
+  });
+
+  test("a product's meta description: brand and name, then its plain description", () => {
+    expect(productDescription(product([1], { description: "**Fast** mixing salt. [Guide](https://x.example/g)" }))).toBe(
+      "Acme Reef Salt Mix. Fast mixing salt. Guide",
+    );
+    expect(productDescription(product([1], { brand: undefined, description: "" }))).toBe("Reef Salt Mix. Sold by Coral Fanatics, Singapore.");
+    expect(productDescription(product([1], { description: LONG })).length).toBeLessThanOrEqual(155);
+  });
+
+  test("page metadata, Open Graph and the product's JSON-LD all carry the plain text", () => {
+    const m = pageMetadata({ title: "t", description: "A **bold** claim\nover [two](https://x.example) lines", path: "/x" });
+    expect(m.description).toBe("A bold claim over two lines");
+    expect((m.openGraph as { description: string }).description).toBe("A bold claim over two lines");
+    const ld = productJsonLd(product([1], { description: LONG }), "/x");
+    expect(ld.description).toBe(metaDescription(LONG));
+    expect(ld.description).not.toContain("**");
+    expect(productJsonLd(product([1], { description: "" }), "/x")).not.toHaveProperty("description");
   });
 });
 

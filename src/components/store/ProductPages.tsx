@@ -17,7 +17,7 @@ import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
 import { fulfilment, policies } from "@/config/placeholders";
 import { JsonLd } from "@/components/store/JsonLd";
-import { breadcrumbJsonLd, pageMetadata, productJsonLd } from "@/modules/storefront/seo";
+import { breadcrumbJsonLd, pageMetadata, productDescription, productJsonLd } from "@/modules/storefront/seo";
 import type { Metadata } from "next";
 
 export const sectionMeta: Record<Section, { title: string; blurb: string; crumb: string }> = {
@@ -43,9 +43,8 @@ export function listingMetadata(section: Section): Metadata {
 export async function productMetadata(section: Section, slug: string): Promise<Metadata> {
   const p = await getProduct(section, slug);
   if (!p) return {};
-  const about = p.description.replace(/\s+/g, " ").trim();
-  const description = (p.brand ? `${p.brand} ${p.name}. ` : `${p.name}. `) + (about ? about.slice(0, 150) : "Sold by Coral Fanatics, Singapore.");
-  return pageMetadata({ title: p.brand ? `${p.brand} ${p.name}` : p.name, description, path: productHref(p), photo: p.photo });
+  // Plain text, about 155 characters: no ** or link marks in search results (productDescription).
+  return pageMetadata({ title: p.brand ? `${p.brand} ${p.name}` : p.name, description: productDescription(p), path: productHref(p), photo: p.photo });
 }
 
 export async function ProductListingPage({ section }: { section: Section }) {

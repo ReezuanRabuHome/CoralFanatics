@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseDescription } from "@/modules/catalog/description";
+import { parseDescription, plainDescription } from "@/modules/catalog/description";
 
 describe("parseDescription", () => {
   test("splits paragraphs on blank lines", () => {
@@ -43,5 +43,30 @@ describe("parseDescription", () => {
     const t = performance.now();
     parseDescription(big);
     expect(performance.now() - t).toBeLessThan(50);
+  });
+});
+
+describe("plainDescription", () => {
+  test("drops the bold marks and keeps the words", () => {
+    expect(plainDescription("A **hardy** coral.")).toBe("A hardy coral.");
+  });
+
+  test("a link becomes its text, without the address", () => {
+    expect(plainDescription("See our [care guide](https://coralfanatics.com.sg/care) first.")).toBe("See our care guide first.");
+  });
+
+  test("line breaks, blank lines and bullets become single spaces", () => {
+    expect(plainDescription("First line\nsecond line.\n\n- High light\n- Strong flow\r\n\r\nLast.")).toBe(
+      "First line second line. High light Strong flow Last.",
+    );
+  });
+
+  test("stray marks the editor wouldn't format are dropped too", () => {
+    expect(plainDescription("Half **bold and *one star, `code` and __under__")).toBe("Half bold and one star, code and under");
+  });
+
+  test("empty and blank text give an empty string", () => {
+    expect(plainDescription("")).toBe("");
+    expect(plainDescription(" \n\n \t")).toBe("");
   });
 });

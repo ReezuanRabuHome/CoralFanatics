@@ -30,3 +30,20 @@ export function parseDescription(src: string): DescNode[] {
   }
   return nodes;
 }
+
+const inlineText = (parts: Inline[]) => parts.map((p) => p.text).join("");
+
+/**
+ * The description as one line of plain text, for places that can't show formatting: the page's meta description,
+ * Open Graph and JSON-LD. Bold keeps its words, a link keeps its text (never the address), paragraphs and bullets
+ * are joined with single spaces (bullet dashes dropped), and stray marks the editor doesn't format (a lone `*`, backticks, `__`) are dropped.
+ */
+export function plainDescription(src: string): string {
+  // A bullet line inside a paragraph keeps its "- " when shown; here it goes, like any other mark.
+  const pieces = parseDescription(src.replace(/^[ \t]*- /gm, "")).flatMap((n) => (n.type === "p" ? [inlineText(n.children)] : n.items.map(inlineText)));
+  return pieces
+    .join(" ")
+    .replace(/\*+|`+|__+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

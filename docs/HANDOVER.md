@@ -123,7 +123,7 @@ The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vl
    - **Needs the owner:** whether Staff may add or close outlets (Owner only for now); a look at the collection windows rule and the "six open days" (design issues, Outlets 10); staff then move what is really at Yishun (every existing coral and stock row was put at Changi Road).
 16. **Pre-launch polish (3 Dec):** small launch items from the checklist, one commit each.
    - **Error pages:** `src/app/error.tsx`, `global-error.tsx`, `(store)/error.tsx` (inside the shop's header and footer) and `admin/(app)/error.tsx` (inside the admin shell): "Something went wrong on our side", a gold **Try again** (Next 16's `retry`, which asks the server again), a way home, and on the shop the phone and email from the placeholders file. Never the message or stack; the digest only as "Reference: …" for `dc logs app`. No motion. `/e2e-error` throws only when HitPay is the local fake (the journeys' settings), so the shopper journeys check the real 500 page; it is a 404 anywhere else.
-
+   - **Plain-text descriptions for search results:** the meta description, Open Graph and the product JSON-LD are plain text (no `**`, a link's text only, whitespace collapsed) and about 155 characters, cut at a word boundary with "…" (`metaDescription` and `productDescription` in `src/modules/storefront/seo.ts`, `plainDescription` in `src/modules/catalog/description.ts`).
 ## Security review findings (1 Dec 2026)
 The whole-app security review before go-live found no Critical or High issues. One line per finding, and where it stands. "Fixed in the launch fixes" means the code commits `e8abc9f`, `efcc776`, `7894735` and `ad80033` (with the docs in `ef77284` and the commit after it), each with its tests. The launch checklist (`docs/launch-checklist.md`) carries every open item, marked **security gate** where it must be done before real orders.
 
@@ -173,7 +173,7 @@ Details: `docs/planning/domain-and-dns.md`.
      - set how long personal data is kept (PDPA: unpaid orders, sent emails, failed sign-ins), for the privacy policy and a later worker job;
      - know the launch fixes' visible changes (`docs/design-issues-for-review.md`, "Launch fixes"): failed sign-in alerts go to the Owner's own account email, so it must be an inbox the Owner reads.
    - **The developer:**
-     - code still to write: the worker heartbeat (shown on System and in `/api/health`, with an alert), plain-text meta descriptions for products (no `**` or link marks), the CDN purge on photo delete (or the manual purge), and the CSP line for Cloudflare Web Analytics if it's used;
+     - code still to write: the worker heartbeat (shown on System and in `/api/health`, with an alert), the CDN purge on photo delete (or the manual purge), and the CSP line for Cloudflare Web Analytics if it's used;
      - decide how staging runs (the compose file serves one site on 80/443; a staging site block or a temporary second droplet);
      - the firewall in the right order: 22 and an open 80/443 first, then proxy the DNS records (orange cloud), start Caddy and check the certificate, and only then close 80/443 to Cloudflare's ranges (Let's Encrypt must reach Caddy for the first certificate; `docs/runbooks/deploy.md`, first deploy steps 2, 6 and 7);
      - A records only for the droplet (no AAAA); with an AAAA record, Cloudflare's IPv6 ranges in the Cloud Firewall too, and a check over IPv6 that the app sees the visitor's own address (the session query in deploy step 8), not Cloudflare's;

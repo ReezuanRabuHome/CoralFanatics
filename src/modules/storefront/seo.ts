@@ -5,6 +5,7 @@
  */
 import type { Metadata, MetadataRoute } from "next";
 import { siteUrl } from "@/config/placeholders";
+import { plainDescription } from "@/modules/catalog/description";
 import { DAYS, type OutletFacts } from "@/lib/stores";
 import { mediaUrl, photoWidths } from "@/modules/media/widths";
 import type { PhotoRef, ProductView, SpecimenStatus, SpecimenView } from "./types";
@@ -26,19 +27,43 @@ export function openGraphSize(photo: PhotoRef | undefined): { width: number; hei
   return { width, height: Math.round((photo.height * width) / photo.width) };
 }
 
+/** About what search results show before they cut a description off. */
+export const META_DESCRIPTION_MAX = 155;
+
+/**
+ * A description as search results and link previews should get it: plain text (no `**`, links reduced to their text,
+ * whitespace collapsed; `plainDescription`), and at most `max` characters, cut at a word boundary with "…".
+ */
+export function metaDescription(text: string, max = META_DESCRIPTION_MAX): string {
+  const plain = plainDescription(text);
+  if (plain.length <= max) return plain;
+  const room = plain.slice(0, max - 1);
+  const space = room.lastIndexOf(" ");
+  // One very long word: cut it rather than leave the description long.
+  const cut = space > max / 2 ? room.slice(0, space) : room;
+  return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
+}
+
+/** A product page's description: "Brand Name. " and its own description, else a plain line about the shop. */
+export function productDescription(p: Pick<ProductView, "brand" | "name" | "description">): string {
+  const about = plainDescription(p.description);
+  return metaDescription(`${p.brand ? `${p.brand} ${p.name}` : p.name}. ${about || "Sold by Coral Fanatics, Singapore."}`);
+}
+
 const DEFAULT_TITLE = "Coral Fanatics · Corals, marine life and reef essentials in Singapore";
 
-/** Title, description, canonical address and Open Graph for a shop page. */
+/** Title, description (as plain text, `metaDescription`), canonical address and Open Graph for a shop page. */
 export function pageMetadata(o: { title?: string; description: string; path: string; photo?: PhotoRef }): Metadata {
+  const description = metaDescription(o.description);
   const image = openGraphImage(o.photo);
   const size = openGraphSize(o.photo);
   return {
     ...(o.title ? { title: o.title } : {}),
-    description: o.description,
+    description,
     alternates: { canonical: absoluteUrl(o.path) },
     openGraph: {
       title: o.title ?? DEFAULT_TITLE,
-      description: o.description,
+      description,
       url: absoluteUrl(o.path),
       siteName: "Coral Fanatics",
       locale: "en_SG",
@@ -97,7 +122,7 @@ export function productJsonLd(p: ProductView, path: string) {
     "@type": "Product",
     name: p.name,
     ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
-    ...(p.description ? { description: p.description.slice(0, 300) } : {}),
+    ...(plainDescription(p.description) ? { description: metaDescription(p.description) } : {}),
     ...(images.length ? { image: images } : {}),
     offers: p.variants.map((v) => ({
       "@type": "Offer",
