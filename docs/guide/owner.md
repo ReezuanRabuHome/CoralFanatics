@@ -34,7 +34,7 @@ There must always be one active Owner, and nobody can change their own role or d
 
 - **View revenue:** sales figures on the Overview, and each customer's total spent.
 - **Publish** (on by default): put corals and products on the shop, new ones included, and take them off. Staff set a new item's price while it is a draft and publish it themselves. When it's off, Staff save drafts and you publish.
-- **Change prices** (off by default): change the price of a coral or product that has been on sale, and record an in-store sale at another price than the list price. Without it, Staff can still price a new item before its first publish. It lets Staff use **Products > Import** too, because the file sets prices.
+- **Change prices** (off by default): change the price of a coral or product that has been on sale, and record an in-store sale at another price than the list price. Without it, Staff can still price a new item before its first publish.
 
 Press **Save Staff permissions**. Staff see the change on their next page.
 

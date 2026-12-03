@@ -8,8 +8,7 @@
  *   DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 OUT=docs/design/owner-review-v2 node tests/e2e/owner-review-screenshots.cjs
  *
  * Writes, on desktop and phone: checkout with "Collect from" (Yishun chosen) and with delivery and its fee line; one
- * paid order through the fake HitPay (desktop). Then, as the Owner: Products > Import (empty and with the template's
- * preview), Help, the product editor and the new-coral form. Then the order emails: the paid order's confirmation,
+ * paid order through the fake HitPay (desktop). Then, as the Owner: Help, the product editor and the new-coral form. Then the order emails: the paid order's confirmation,
  * "ready for collection", "out for delivery" and "cancelled" (from the e2e:setup --paid-orders orders), sent by the
  * worker to .emails/ (EMAIL_TRANSPORT=log) and rendered offline in the browser.
  * The script starts the fake HitPay and the worker itself. Test data only. Re-run e2e:setup before running it again.
@@ -161,13 +160,6 @@ async function advance(page, button, status) {
       const page = await context.newPage();
       const shot = shooter(page, name);
       await signIn(page);
-
-      await go(page, "/admin/products/import");
-      if (name === "desktop") await shot("3-import-empty");
-      await page.locator("#import-file").setInputFiles("public/templates/products-import-template.csv");
-      await page.locator("tr[data-import-line]").first().waitFor({ state: "attached" });
-      await settle(page);
-      await shot("4-import-preview");
 
       await go(page, "/admin/help");
       await shot("5-help", { full: name === "desktop" });

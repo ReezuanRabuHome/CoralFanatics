@@ -1,6 +1,6 @@
-# Getting corals ready
+# Adding corals
 
-Corals are not imported from a sheet. Each coral is a single piece with its own ID, price and photos, so each one is added in the admin with **New coral**. It takes a minute or two per piece once the species are in. The steps on screen are in the admin guide, under "Adding a coral" ([daily.md](../guide/daily.md)).
+Each coral is a single piece with its own ID, price and photos, so each one is added in the admin with **New coral**, on a computer or a phone. It takes a minute or two per piece once the species are in. The steps on screen are in the admin guide, under "Adding a coral" ([daily.md](../guide/daily.md)).
 
 You can get everything ready now, before the admin is running: the species list, the photos, and a note of each piece's price and outlet.
 
@@ -37,7 +37,7 @@ The ID, such as CF-SPS-0142, is given when the coral is saved. You don't choose 
 
 A piece can be saved as a draft and finished later. It goes on sale when it is published, and publishing needs at least one photo. For more pieces of the same species, open a coral and press **Duplicate as new coral**: it keeps the species and outlet, you add the new photos and price, and it is saved as a draft.
 
-Unique fish and invertebrates (one animal, one ID) are added the same way, with **New piece**.
+Unique fish and invertebrates (one animal, one ID) are added the same way, with **New piece**. Everything sold by quantity (equipment, additives, and fish and invertebrates without their own ID) is a counted product: see [Adding products](products.md).
 
 ## 3. Photos
 

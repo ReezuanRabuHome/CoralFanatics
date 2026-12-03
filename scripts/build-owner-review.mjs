@@ -262,17 +262,6 @@ const built = [
         ],
       },
       {
-        title: "Products → Import",
-        lines: [
-          "Start from the template, fill it in Excel and save it as CSV. Choosing the file checks every row and shows what each one will become.",
-          "Nothing is saved until you press Import, and every product is saved as a draft, so you can check it before it goes on sale.",
-        ],
-        shots: [
-          [`${V2}/4-import-preview-phone.jpg`, "phone", "Import, the checked file, on a phone"],
-          [`${V2}/4-import-preview-desktop.jpg`, "desktop", "Import with the file checked, on a computer"],
-        ],
-      },
-      {
         title: "Help",
         lines: [
           "Help in the admin has the daily guide for staff (signing in, adding a coral, orders, stock) and the owner’s guide for you (staff, settings, refunds, reports).",
@@ -374,7 +363,7 @@ const decisions = [
         "HitPay (live), Resend for emails, the server, and Cloudflare. Also: which Vodien account holds the email, and the UEN.",
         "All accounts belong to the shop, not to us.",
       ],
-      ["Your product list", "Test products for now.", "Send a spreadsheet or we’ll send the import template."],
+      ["Your product list", "Test products for now.", "", "Removed: Items are added in the admin, on a computer or phone, so no spreadsheet is needed."],
     ],
   },
   {
@@ -515,10 +504,13 @@ async function build() {
     decisionsHtml += `<h3 class="group">${esc(g.group)}</h3><ol class="decisions" start="${n + 1}">`;
     for (const [q, now, why, answer] of g.items) {
       n += 1;
-      // An answered item keeps its number, so replies by number still match.
+      // An answered or removed item keeps its number, so replies by number still match.
       if (answer) {
         answered += 1;
-        decisionsHtml += `<li id="d${n}" class="answered"><span class="num">${n}</span><div><p class="q">${esc(q)}</p><p class="now"><span class="label">Answered:</span> ${esc(answer)}</p><p class="why">Nothing more needed.</p></div></li>`;
+        const removed = answer.startsWith("Removed: ");
+        const label = removed ? "Removed:" : "Answered:";
+        const text = removed ? answer.slice("Removed: ".length) : answer;
+        decisionsHtml += `<li id="d${n}" class="answered"><span class="num">${n}</span><div><p class="q">${esc(q)}</p><p class="now"><span class="label">${label}</span> ${esc(text)}</p><p class="why">Nothing more needed.</p></div></li>`;
         continue;
       }
       decisionsHtml += `<li id="d${n}"><span class="num">${n}</span><div><p class="q">${esc(q)}</p><p class="now"><span class="label">Now:</span> ${esc(now)}</p><p class="why">${esc(why)}</p></div></li>`;
@@ -639,7 +631,7 @@ mark.tbc{background:transparent;color:var(--tbc);font-weight:600;text-decoration
 ${builtHtml}
 
 <h2 id="decide">Please decide</h2>
-<p class="legend">Each item shows what the site does now, or the draft value. If the current choice is fine, “yes” is enough. Items you’ve answered are marked “Answered” and keep their numbers.</p>
+<p class="legend">Each item shows what the site does now, or the draft value. If the current choice is fine, “yes” is enough. Items you’ve answered are marked “Answered”, and items no longer needed “Removed”. Both keep their numbers.</p>
 <div class="reply">Reply by number, for example: “3: yes, 5: 14 days, 12: hello@coralfanatics.com.sg”. Skip any you want to talk through and we’ll go over them together.</div>
 ${decisionsHtml}
 

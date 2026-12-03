@@ -39,7 +39,7 @@
 
 ## Phase 8 items buildable here
 
-8. **CSV import for dry goods** (Owner and Developer: `catalog.edit` plus `catalog.price`).
+8. **CSV import for dry goods** (Owner and Developer: `catalog.edit` plus `catalog.price`). Removed on 3 Dec on the owner's decision (items are added in the admin, on a computer or phone); kept here as history.
    - **Admin → Products → Import:** upload a CSV, then see a preview table with each row's outcome (new product, new size or error with the reason). Nothing is written until **Import** is pressed.
    - Products are created as drafts, with opening stock as RECEIVED "Opening stock". The whole import happens in one transaction, or not at all.
    - **Columns:** `category path` ("Equipment › Pumps"), `name`, `brand`, `size`, `sku` (optional, otherwise suggested), `price`, `compare at` (optional), `stock`, `low stock at`, `description`, `livestock` (yes/no).

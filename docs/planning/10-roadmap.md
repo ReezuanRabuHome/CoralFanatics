@@ -85,7 +85,7 @@ Assumptions: **one developer working with Claude Code**, ~20–25 focused hours/
 - Runbooks: deploy, rollback, restore, key rotation, incident response, "HitPay webhook down".
 
 ## Phase 8: Content, training and launch
-- Bulk import of dry goods (CSV importer), then staff enter livestock through the new-specimen flow.
+- Bulk import of dry goods (CSV importer), then staff enter livestock through the new-specimen flow. (Owner, 3 Dec: no import; products and livestock are entered in the admin.)
 - **Training** (2 sessions of ~2h, plus a short written guide with screenshots and 5-minute screen recordings):
   1. Daily: adding specimens, marking sold in store, processing orders, adjusting stock.
   2. Owner: settings, users and roles, refunds, reports, what to do if something looks wrong.

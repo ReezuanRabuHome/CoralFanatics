@@ -50,7 +50,7 @@ alias dc='docker compose -f deploy/docker-compose.prod.yml'
    docker stats --no-stream
    ```
 2. **A service near its limit** (`docker stats` shows MEM USAGE close to LIMIT) is restarted by Docker when it goes over. `dc ps` shows how long each has been up; a short uptime that keeps resetting means it is being restarted. `dc logs --tail 100 <service>` shows what it was doing.
-3. **A one-off spike** (a big import, a large report or export): it passes. Restart the service if it stays high:
+3. **A one-off spike** (a large report or export): it passes. Restart the service if it stays high:
    ```bash
    dc restart app
    ```

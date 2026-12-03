@@ -29,6 +29,20 @@ There is a screen recording of these steps on an iPad in the docs folder: [addin
 
 To list another piece of the same species, open a coral and press **Duplicate as new coral**: same species, new photos, a new ID, as a draft.
 
+## Adding a product
+
+Equipment, additives, food, and fish and invertebrates sold by quantity are products. Add them here, on a computer or a phone.
+
+1. **Products**, then **New product**.
+2. Under **Basics**, enter the **Product name**, and choose the **Category** and the **Brand**. If the brand isn't in the list, press **New brand**.
+3. Under **Photos**, add up to 8. The first one is the main photo.
+4. Under **Sizes and options**, fill in each size: **Size name**, **Price (S$)**, **Low-stock number** and **Opening stock**. Leave **SKU** blank to use the suggestion. Press **Add size** for another one.
+5. Choose the outlet under **Opening stock goes to**.
+6. Add the description, highlights, specifications and, for livestock, the care details, then press **Create product**. It is saved as a draft.
+7. On the product's page, press **Publish** under **Visibility** to put it on sale. Publishing needs at least one photo and one size.
+
+Stock at the other outlet is added with **Receive stock** (see "Receiving a delivery").
+
 ## Moving items between outlets
 
 The shop has two outlets, Changi Road (Hexacube) and Yishun. Every coral, and every unit of stock, is at one of them, and shoppers see where ("At Yishun", "In stock at Changi Road, Yishun"). When you carry something to the other outlet, record it so the shop stays right.

@@ -14,6 +14,8 @@ Written 1–2 Dec 2026 at the end of the autonomous run ("continue the next step
 | 8 | CSV import for dry goods, the training guide, the admin Help page, runbooks, the launch checklist | Admin → Products → Import, Admin → Help, `docs/runbooks/`, `docs/launch-checklist.md` |
 | Launch fixes | From the final reviews and a whole-app security review: base product groups for a fresh shop, hold and sign-in limits, Staff price rules, R2 failure paths, runbook corrections | `docs/HANDOVER.md` (security findings list) |
 
+Note (3 Dec): the CSV import in Phase 8 was removed on the owner's decision; items are added in the admin (`docs/adding-items/`).
+
 How each piece was checked: every task had a written brief, an implementer, an independent reviewer and a fix round, and each phase then had a whole-phase review on the strongest model and one fix wave. A separate security review covered the whole app (sign-in, roles, webhook, uploads, rate limits): it found **no Critical or High issues**, and its two Medium findings are fixed.
 
 Final numbers: about 489 unit tests, about 560 integration tests (real PostgreSQL, also run once with the database in Singapore time), and the browser journeys on Chromium and WebKit: consumer 56, checkout 16, admin 38, livestock 22, products 23, orders 13. A backup and restore was run for real (35 tables matched).
