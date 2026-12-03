@@ -19,7 +19,7 @@ const { existsSync, readdirSync, readFileSync, mkdirSync } = require("node:fs");
 const playwright = require("playwright");
 const { AxeBuilder } = require("@axe-core/playwright");
 const { Client } = require("pg");
-const { RSC_FETCH_ABORTED, FETCH_ABORTED_SAME_ORIGIN } = require("./lib/noise.cjs");
+const { isNavigationAbortedFetch, FETCH_ABORTED_SAME_ORIGIN } = require("./lib/noise.cjs");
 const { startFakeHitPay, startWorker, testDatabaseUrl } = require("./lib/checkout-env.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
@@ -90,7 +90,8 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     );
     page.on("console", (m) => {
       if (m.type() !== "error") return;
-      if (RSC_FETCH_ABORTED.test(m.text()) || FETCH_ABORTED_SAME_ORIGIN.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt, text: m.text() });
+      if (isNavigationAbortedFetch(m.text()) || FETCH_ABORTED_SAME_ORIGIN.test(m.text()))
+        return void loadFailed.push({ at: Date.now(), navAt, text: m.text() });
       if (!benign(m.text())) errors.push(`${page.url()}: ${m.text()}`);
     });
     return page;

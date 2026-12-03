@@ -10,7 +10,7 @@ const { readFileSync, mkdirSync } = require("node:fs");
 const ExcelJS = require("exceljs");
 const playwright = require("playwright");
 const { totp } = require("./lib/totp.cjs");
-const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
+const { isNavigationAbortedFetch } = require("./lib/noise.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 const BROWSER = process.env.BROWSER || "chromium";
@@ -190,7 +190,8 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     const benign = (t) => /401|403|404|429|Failed to load resource/.test(t) || /_rsc=.*due to access control checks/.test(t);
     // WebKit words "a fetch was cut short because the page navigated" as a plain "Load failed". That is only
     // ignored when this page navigated within 1.5 s of it (before or after); a "Load failed" with no navigation
-    // near it is a real failed request and still fails the final check.
+    // near it is a real failed request and still fails the final check. The console error "TypeError: Load failed" is
+    // the same abort caught by our own error.tsx (Save's router.refresh() cut short by the reload; see lib/noise.cjs).
     const navAt = [];
     page.on("framenavigated", (f) => f === page.mainFrame() && navAt.push(Date.now()));
     page.on("pageerror", (e) =>
@@ -200,7 +201,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     );
     page.on("console", (m) => {
       if (m.type() !== "error") return;
-      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (isNavigationAbortedFetch(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
       if (!benign(m.text())) errors.push(m.text());
     });
     return page;

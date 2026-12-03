@@ -14,7 +14,7 @@ const playwright = require("playwright");
 const { devices } = playwright;
 const BROWSER = process.env.BROWSER || "chromium";
 const { totp } = require("./lib/totp.cjs");
-const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
+const { isNavigationAbortedFetch } = require("./lib/noise.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 const { password: PASSWORD, secrets } = JSON.parse(readFileSync(".e2e/totp.json", "utf8"));
@@ -74,7 +74,7 @@ async function signIn(page, email, { code } = {}) {
     );
     page.on("console", (m) => {
       if (m.type() !== "error") return;
-      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (isNavigationAbortedFetch(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
       if (!benign(m.text())) errors.push(m.text());
     });
     return page;

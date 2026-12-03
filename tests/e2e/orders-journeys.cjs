@@ -18,7 +18,7 @@ const ExcelJS = require("exceljs");
 const playwright = require("playwright");
 const { Client } = require("pg");
 const { totp } = require("./lib/totp.cjs");
-const { RSC_FETCH_ABORTED } = require("./lib/noise.cjs");
+const { isNavigationAbortedFetch } = require("./lib/noise.cjs");
 const { testDatabaseUrl } = require("./lib/checkout-env.cjs");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
@@ -178,7 +178,7 @@ async function advance(page, buttonName, newStatus, { noEmail = false, expectEma
     );
     page.on("console", (m) => {
       if (m.type() !== "error") return;
-      if (RSC_FETCH_ABORTED.test(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
+      if (isNavigationAbortedFetch(m.text())) return void loadFailed.push({ at: Date.now(), navAt });
       if (!benign(m.text())) errors.push(m.text());
     });
     return page;
