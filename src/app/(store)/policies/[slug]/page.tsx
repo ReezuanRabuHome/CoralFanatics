@@ -4,8 +4,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { store } from "@/config/placeholders";
 import { DRAFT_NOTICE, parseInline, policyPages, policySlugs, type PolicyBlock, type PolicyPage } from "@/modules/policies/content";
-import { shopOutlets } from "@/modules/outlets/shop";
-import { storeAddressLines, storeHoursLines } from "@/lib/stores";
+import { PolicyOutlets } from "@/components/store/PolicyOutlets";
 
 /**
  * Policy pages: drafts for the owner to edit (src/modules/policies/content.ts, docs/policies-draft.md). Each page says
@@ -53,24 +52,6 @@ function Inline({ src }: { src: string }) {
   );
 }
 
-async function Outlets() {
-  const outlets = await shopOutlets();
-  return (
-    <div className="grid gap-6 sm:grid-cols-2">
-      {outlets.map((o) => (
-        <address key={o.id} className="rounded-[10px] border border-line bg-surface-2 p-5 not-italic">
-          <p className="font-semibold text-fg">{o.name}</p>
-          {[...storeAddressLines(o), ...storeHoursLines(o)].map((l) => (
-            <p key={l} className="mt-1 text-[15px] text-fg-2">
-              {l}
-            </p>
-          ))}
-        </address>
-      ))}
-    </div>
-  );
-}
-
 function Block({ b }: { b: PolicyBlock }) {
   if ("h" in b) return <h2 className="t-title mt-12 text-[1.75rem] first:mt-0">{b.h}</h2>;
   if ("p" in b)
@@ -94,7 +75,7 @@ function Block({ b }: { b: PolicyBlock }) {
   }
   return (
     <div className="mt-6">
-      <Outlets />
+      <PolicyOutlets />
     </div>
   );
 }

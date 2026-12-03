@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { Photo } from "@/components/Photo";
 import { DiveTorch } from "@/components/story/DiveTorch";
 import { storeAddress, storeHoursLines } from "@/lib/stores";
-import { shopOutlets } from "@/modules/outlets/shop";
+import { OUTLETS_UNAVAILABLE, outletsIfAvailable } from "@/modules/outlets/shop";
 
 export const metadata: Metadata = pageMetadata({
   title: "Our story",
@@ -14,7 +14,7 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function OurStoryPage() {
-  const outlets = await shopOutlets();
+  const outlets = await outletsIfAvailable();
   return (
     <>
       <section className="pt-32 pb-16 lg:pt-40 lg:pb-20">
@@ -60,8 +60,9 @@ export default async function OurStoryPage() {
         <div className="container-wide reveal">
           <p className="eyebrow">Visit</p>
           <h2 className="t-title mt-3">Come and see the tanks</h2>
+          {!outlets && <p className="t-sub mt-5 text-fg-2">{OUTLETS_UNAVAILABLE}</p>}
           <div className="mt-5 grid gap-6 sm:grid-cols-2 sm:gap-10">
-            {outlets.map((s) => (
+            {(outlets ?? []).map((s) => (
               <div key={s.id}>
                 <h3 className="text-[17px] font-medium text-fg">{s.name}</h3>
                 <address className="t-sub mt-1 text-fg-2 not-italic">{storeAddress(s)}</address>

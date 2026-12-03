@@ -3,11 +3,15 @@ import { Header } from "@/components/store/Header";
 import { Footer } from "@/components/store/Footer";
 import { AnalyticsBeacon } from "@/components/store/AnalyticsBeacon";
 import { env } from "@/env";
-import { shopOutlets } from "@/modules/outlets/shop";
+import { outletsIfAvailable } from "@/modules/outlets/shop";
 
-/** Storefront shell. Everything sits on the dark actinic surface unless a page opts into the reading surface. */
+/**
+ * Storefront shell. Everything sits on the dark actinic surface unless a page opts into the reading surface.
+ * The outlets in the header menu and footer are extra: with the database down they are left out (outletsIfAvailable)
+ * and the page itself decides whether it can still show (the policies can; a coral page shows the error page).
+ */
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
-  const outlets = await shopOutlets();
+  const outlets = (await outletsIfAvailable()) ?? [];
   return (
     <div data-surface="actinic" className="surface-actinic min-h-dvh bg-surface text-fg">
       <BagProvider>
