@@ -20,9 +20,10 @@ const FAKE = vi.hoisted(() => {
 import { checkoutDates } from "@/modules/checkout/rules";
 import { placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { handleHitPayWebhook } from "@/modules/payments/webhook";
+import { limitRequest } from "@/modules/auth/rate-limit";
 import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { sendDueEmails } from "@/modules/worker/outbox";
-import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
+import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures, pruneRequestLimits } from "@/modules/worker/prune";
 import { withWorkerLock } from "@/modules/worker/lock";
 import { HEARTBEAT_KEY, readHeartbeat, recordHeartbeat, workerState } from "@/modules/worker/heartbeat";
 import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
@@ -494,6 +495,37 @@ describe("pruning", () => {
     expect(await pruneLoginFailures(now)).toBe(3);
     expect(await pruneLoginFailures(now)).toBe(0);
     expect(await db.loginFailure.count()).toBe(4);
+  });
+
+  test("request limits whose window ended over a day ago go, at most 1,000 a run; open and recent ones stay", async () => {
+    const now = new Date();
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const day = 86_400_000;
+    await db.requestLimit.createMany({
+      data: [
+        // Started 2 days ago: whatever its window (an hour at most), it ended over a day ago.
+        ...Array.from({ length: 1_002 }, (_, i) => ({ key: `checkout:10.0.${i >> 8}.${i & 255}`, windowStart: ago(2 * day), count: 3 })),
+        // Started a day and a minute ago: a window of the longest length (an hour) would have ended under a day ago, so it stays.
+        { key: "lookup:10.9.0.1", windowStart: ago(day + 60_000), count: 1 },
+        // Open right now.
+        { key: "bag:10.9.0.2", windowStart: ago(10_000), count: 5 },
+      ],
+    });
+    expect(await pruneRequestLimits(now)).toBe(1_000);
+    expect(await pruneRequestLimits(now)).toBe(2);
+    expect(await pruneRequestLimits(now)).toBe(0);
+    expect((await db.requestLimit.findMany({ orderBy: { key: "asc" } })).map((r) => r.key)).toEqual(["bag:10.9.0.2", "lookup:10.9.0.1"]);
+  });
+
+  test("an open window keeps counting after a prune (limitRequest)", async () => {
+    expect((await limitRequest("retry:10.9.0.3", 2, 60_000)).ok).toBe(true);
+    await pruneRequestLimits(new Date());
+    expect((await limitRequest("retry:10.9.0.3", 2, 60_000)).ok).toBe(true);
+    expect((await limitRequest("retry:10.9.0.3", 2, 60_000)).ok).toBe(false);
+    // A key whose row was pruned starts a new window.
+    await db.requestLimit.update({ where: { key: "retry:10.9.0.3" }, data: { windowStart: new Date(Date.now() - 2 * 86_400_000) } });
+    expect(await pruneRequestLimits(new Date())).toBe(1);
+    expect((await limitRequest("retry:10.9.0.3", 2, 60_000)).ok).toBe(true);
   });
 
   test("bad-signature events older than 30 days go, at most 1,000 a run; signed ones stay", async () => {

@@ -174,12 +174,20 @@ export async function settleAttempt(attempt: Attempt, outcome: "failed" | "succe
 }
 
 /**
+ * The longest window limitRequest takes. The worker deletes a key's row once its window can only have ended more
+ * than a day ago (pruneRequestLimits), which it can tell from windowStart alone because no window is longer than this.
+ */
+export const LONGEST_REQUEST_WINDOW_MS = 60 * 60_000;
+
+/**
  * A counter for public endpoints: at most `limit` requests per key in a window of `windowMs`. One row per
  * key however many requests come (the login limiter above records one row per attempt), and one atomic
  * statement, so parallel requests cannot all slip under the limit. A key's window starts with its first
- * request and the count starts again once the window has ended.
+ * request and the count starts again once the window has ended. Old rows are deleted by the worker
+ * (pruneRequestLimits), not here, so no shopper's request ever waits on a clean-up.
  */
 export async function limitRequest(key: string, limit: number, windowMs: number): Promise<{ ok: boolean; retryAfterSeconds: number }> {
+  if (windowMs > LONGEST_REQUEST_WINDOW_MS) throw new Error(`limitRequest: a window over ${LONGEST_REQUEST_WINDOW_MS} ms would be pruned while still open`);
   const now = new Date();
   const cutoff = new Date(now.getTime() - windowMs);
   const [row] = await prisma.$queryRaw<{ count: number; windowStart: Date }[]>`
@@ -189,8 +197,6 @@ export async function limitRequest(key: string, limit: number, windowMs: number)
       "count" = CASE WHEN "RequestLimit"."windowStart" <= ${cutoff}::timestamp THEN 1 ELSE "RequestLimit"."count" + 1 END,
       "windowStart" = CASE WHEN "RequestLimit"."windowStart" <= ${cutoff}::timestamp THEN ${now}::timestamp ELSE "RequestLimit"."windowStart" END
     RETURNING "count", "windowStart"`;
-  // Old keys are not read again: now and then remove the ones a day past their window.
-  if (Math.random() < 0.01) await prisma.requestLimit.deleteMany({ where: { windowStart: { lt: new Date(now.getTime() - 86_400_000) } } }).catch(() => {});
   const retryAfterSeconds = Math.max(1, Math.ceil((row!.windowStart.getTime() + windowMs - now.getTime()) / 1000));
   return { ok: row!.count <= limit, retryAfterSeconds };
 }

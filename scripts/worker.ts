@@ -1,6 +1,6 @@
 /**
  * The background worker (Phase 5 spec, decisions 7 and 8): every WORKER_INTERVAL_SECONDS it releases expired holds,
- * sends the queued emails and prunes old junk webhook rows and sign-in attempts older than 30 days. One bad run is logged and the loop carries on.
+ * sends the queued emails and prunes old junk webhook rows and sign-in attempts older than 30 days, and request limits a day past their window. One bad run is logged and the loop carries on.
  * Each run ends by writing its heartbeat (the `workerHeartbeat` setting: when, and what it did), which the System
  * page, the Overview and /api/health read (src/modules/worker/heartbeat.ts).
  * SIGTERM and SIGINT finish the current run, disconnect from the database and exit.
@@ -13,7 +13,7 @@ import { releaseExpiredOrders } from "@/modules/worker/expiry";
 import { WORKER_RUN_LOCK, withWorkerLock } from "@/modules/worker/lock";
 import { sendDueEmails } from "@/modules/worker/outbox";
 import { recordHeartbeat } from "@/modules/worker/heartbeat";
-import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures } from "@/modules/worker/prune";
+import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures, pruneRequestLimits } from "@/modules/worker/prune";
 
 const name = (e: unknown) => (e instanceof Error ? e.name : "unknown error");
 
@@ -61,6 +61,13 @@ async function steps(transport: ReturnType<typeof transportFromEnv>, clock: () =
   } catch (e) {
     failedSteps.push("sign-in pruning");
     console.error(`[worker] pruning sign-in attempts failed: ${name(e)}`);
+  }
+  try {
+    const n = await pruneRequestLimits(clock());
+    if (n) parts.push(`pruned ${n} old request limits`);
+  } catch (e) {
+    failedSteps.push("request-limit pruning");
+    console.error(`[worker] pruning request limits failed: ${name(e)}`);
   }
   try {
     const n = await clearEndedHoldKeys();

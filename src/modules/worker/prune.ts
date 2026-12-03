@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { LONGEST_REQUEST_WINDOW_MS } from "@/modules/auth/rate-limit";
 
 export const PRUNE_AFTER_DAYS = 30;
 export const PRUNE_CAP = 1_000;
@@ -28,6 +29,20 @@ export async function pruneLoginFailures(now: Date): Promise<number> {
     DELETE FROM "LoginFailure" WHERE id IN (
       SELECT id FROM "LoginFailure" WHERE "createdAt" < ${before}
       ORDER BY "createdAt" LIMIT ${PRUNE_CAP})`;
+}
+
+/**
+ * Deletes request-limit rows (one per visitor key and endpoint, limitRequest) whose window ended more than a day ago,
+ * at most 1,000 per run (oldest first). A row's window is at most LONGEST_REQUEST_WINDOW_MS long, so a row that
+ * started before (now − 1 day − that) has certainly ended a day ago; a key seen again just starts a new row. This
+ * replaces the old 1-in-100 clean-up on the request path: shoppers' requests no longer pay for it.
+ */
+export async function pruneRequestLimits(now: Date): Promise<number> {
+  const before = new Date(now.getTime() - 86_400_000 - LONGEST_REQUEST_WINDOW_MS);
+  return prisma.$executeRaw`
+    DELETE FROM "RequestLimit" WHERE "key" IN (
+      SELECT "key" FROM "RequestLimit" WHERE "windowStart" < ${before}::timestamp
+      ORDER BY "windowStart" LIMIT ${PRUNE_CAP})`;
 }
 
 /**
