@@ -1020,6 +1020,37 @@ async function payAtHitPay(page) {
     await shop.close();
   });
 
+  await check("A server error shows the shop's error page, with Try again and a way home, and leaks nothing", async () => {
+    // /e2e-error throws while rendering on the server, only when HitPay is the local fake (the journeys' checkout settings).
+    // Its own page, not watched: the 500 and the server error are the point here.
+    const e = await (await newVisitor()).newPage();
+    const res = await e.goto(BASE + "/e2e-error", { waitUntil: "load" });
+    expect(res.status() !== 404, "/e2e-error is a 404: start the server with the checkout settings (HITPAY_API_BASE=http://localhost:4010)");
+    expect(res.status() === 500, `the failing page answers ${res.status()}, not 500`);
+    await e.getByRole("heading", { level: 1, name: "Something went wrong on our side" }).waitFor();
+    expect(await e.getByRole("button", { name: "Try again" }).isVisible(), "no Try again button");
+    expect(await e.locator("main").getByRole("link", { name: "Go to the homepage" }).isVisible(), "no way home");
+    expect(await e.locator("header").first().isVisible(), "the shop's header is gone");
+    // The thrown text is nowhere: not on the page, not in the HTML or the data the browser was sent.
+    const html = await e.content();
+    const body = await res.text();
+    for (const text of [html, body]) {
+      expect(!text.includes("e2e-error-detail"), "the error's message reached the browser");
+      expect(!/at \w+ \(|\.tsx?:\d+/.test(text), "a stack trace reached the browser");
+    }
+    const ref = await e.getByText(/^Reference: /).textContent();
+    expect(/^Reference: [A-Za-z0-9]{1,40}$/.test(ref || ""), `the reference reads "${ref}"`);
+    // Its colours are the shop's: navy background, gold Try again.
+    const bg = await e.evaluate(() => getComputedStyle(document.querySelector("[data-surface]")).backgroundColor);
+    expect(bg === "rgb(10, 23, 51)", `background is ${bg}`);
+    const gold = await e.getByRole("button", { name: "Try again" }).evaluate((b) => getComputedStyle(b).backgroundColor);
+    expect(gold === "rgb(235, 196, 85)", `Try again is ${gold}`);
+    // Try again asks the server again (and fails again here); the page stays the error page, not a blank one.
+    await e.getByRole("button", { name: "Try again" }).click();
+    await e.getByRole("heading", { level: 1, name: "Something went wrong on our side" }).waitFor();
+    await e.close();
+  });
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));
