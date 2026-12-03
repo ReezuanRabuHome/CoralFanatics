@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { StatusFlip } from "@/components/motion/StatusFlip";
@@ -75,9 +75,8 @@ export function HoldPanel({
   const [label, setLabel] = useState(() => holdView(holdSeconds * 1000 - leftAtStart, { totalSeconds: holdSeconds }).label);
   const [warning, setWarning] = useState(false);
   const [expired, setExpired] = useState(leftAtStart <= 0);
-  // Keep the latest callback without restarting the countdown when the parent re-renders.
-  const close = useRef(onClose);
-  close.current = onClose;
+  // Escape calls the latest onClose without re-running the dialog's effect (focus, scroll lock) when the parent re-renders.
+  const close = useEffectEvent(() => onClose?.());
 
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -107,7 +106,7 @@ export function HoldPanel({
     // Modal behaviour: Escape closes (never cancels), Tab stays inside the dialog, the page behind does not scroll.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        close.current?.();
+        close();
         return;
       }
       if (e.key !== "Tab" || !dialog.current) return;

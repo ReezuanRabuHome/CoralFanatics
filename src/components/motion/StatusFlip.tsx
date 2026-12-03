@@ -29,16 +29,21 @@ export function StatusFlip({ status, from }: { status: SpecimenStatus; from?: Sp
   useEffect(() => {
     if (shown === status) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
-      setShown(status);
-      return;
-    }
-    setTurning(true);
-    timer.current = setTimeout(() => {
-      setShown(status);
-      setTurning(false);
-    }, HALF_MS);
+    // The flip starts on the next frame (a timer, not a state change in the effect itself): turn the old face away,
+    // then show the new one. Under reduced motion the text swaps on that frame, with no turn.
+    const frame = requestAnimationFrame(() => {
+      if (reduced) {
+        setShown(status);
+        return;
+      }
+      setTurning(true);
+      timer.current = setTimeout(() => {
+        setShown(status);
+        setTurning(false);
+      }, HALF_MS);
+    });
     return () => {
+      cancelAnimationFrame(frame);
       if (timer.current) clearTimeout(timer.current);
     };
   }, [status, shown]);

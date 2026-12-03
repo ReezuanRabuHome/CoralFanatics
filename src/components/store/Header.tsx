@@ -30,7 +30,11 @@ export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] 
   const pathname = usePathname();
   // First paint guesses from the route, so reading pages never flash dark.
   const [surface, setSurface] = useState<Surface>(readingRoutes.some((r) => pathname.startsWith(r)) ? "reading" : "actinic");
-  const [menuOpen, setMenuOpen] = useState(false);
+  // The mobile menu remembers the page it was opened on, so it is closed on any other page: navigating closes it
+  // without an effect (and without a render with the menu still open on the new page).
+  const [menuOpenOn, setMenuOpenOn] = useState<string | null>(null);
+  const menuOpen = menuOpenOn === pathname;
+  const setMenuOpen = (open: boolean) => setMenuOpenOn(open ? pathname : null);
   useEffect(() => {
     const header = document.querySelector<HTMLElement>("header[data-site-header]");
     const on = () => {
@@ -48,7 +52,6 @@ export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] 
     };
   }, [pathname]);
   const { count, setOpen, addedTick } = useBag();
-  useEffect(() => setMenuOpen(false), [pathname]);
 
   const scope = surface === "reading" ? "surface-reading" : "surface-actinic";
 
@@ -92,7 +95,7 @@ export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] 
               className="relative grid size-9 place-items-center md:hidden"
               aria-label={menuOpen ? "Close menu" : "Open menu"}
               aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => setMenuOpen(!menuOpen)}
             >
               <span className={`absolute h-px w-[17px] bg-current transition-transform duration-300 ${menuOpen ? "rotate-45" : "-translate-y-[4px]"}`} />
               <span className={`absolute h-px w-[17px] bg-current transition-transform duration-300 ${menuOpen ? "-rotate-45" : "translate-y-[4px]"}`} />

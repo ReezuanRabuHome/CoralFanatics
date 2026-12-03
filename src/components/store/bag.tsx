@@ -165,6 +165,10 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
     }
     rawRef.current = lines;
     loaded.current = true;
+    // The saved bag lives in this browser's storage, which the server never sees: reading it once after hydration and
+    // putting it into state is the one way to render the same HTML on the server and the first client render.
+    // (A lazy useState initialiser would read it during hydration and mismatch the server's empty bag.)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing from localStorage once after mount
     setRaw(lines);
     void refresh(lines);
   }, [refresh]);
