@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { BASE_CATALOGUE, ensureBaseCatalogue } from "@/modules/catalog/base-catalogue";
 import { createSpecies } from "@/modules/catalog/species";
-import { previewImport } from "@/modules/catalog/import";
 import { createCoral } from "@/modules/livestock/service";
 import { getCoralType } from "@/modules/storefront/corals";
 import { categoryTree } from "@/modules/storefront/map";
@@ -109,18 +108,6 @@ describe("the base catalogue (npm run catalogue:base)", () => {
     const species = ok(await createSpecies(owner, { name: "Lime Acropora", categoryId: sps.id }));
     const coral = ok(await createCoral(owner, { speciesId: species.id, priceCents: 8500, uploadIds: [], publish: false }));
     expect(coral.code).toBe("CF-SPS-0001");
-  });
-
-  test("the CSV import template's category paths resolve after it", async () => {
-    await ensureBaseCatalogue(db);
-    const owner = actorOf(await createUser({ email: "owner@example.test", role: "OWNER" }));
-    const text = readFileSync("public/templates/products-import-template.csv", "utf8");
-    const r = ok(await previewImport(owner, text));
-    expect(r.rows).toHaveLength(3);
-    // Every row's category path is found; the example brand is the only thing a fresh shop still has to add.
-    expect(r.rows.filter((row) => row.outcome === "error" && !/^Unknown brand "Sample Brand"/.test(row.message ?? ""))).toEqual([]);
-    await db.brand.create({ data: { name: "Sample Brand", slug: "sample-brand" } });
-    expect(ok(await previewImport(owner, text)).summary).toEqual({ products: 2, sizes: 3, errors: 0 });
   });
 
   test("the TEST seed builds its groups from the same list", () => {

@@ -7,8 +7,6 @@ import { refuse } from "@/modules/shared/service";
 export type Tx = Prisma.TransactionClient;
 export const TX = { maxWait: 15_000, timeout: 30_000 };
 export const NO_EDIT = "You don't have permission to edit the catalogue.";
-/** The CSV import needs catalog.edit and catalog.price (its prices come from the file). */
-export const NO_IMPORT = "You don't have permission to import products.";
 export const CHANGED = "This product changed while you were working. Refresh and try again.";
 export const UNIQUE_ELSEWHERE = "This species is sold as unique pieces; manage it on the Livestock and Species pages.";
 export const CORALS_ELSEWHERE = "Corals are listed as unique pieces on the Livestock page.";

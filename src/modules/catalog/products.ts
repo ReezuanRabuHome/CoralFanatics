@@ -6,7 +6,7 @@ import type { Actor } from "@/modules/auth/session";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, Refusal, requireCan, run, type Result } from "@/modules/shared/service";
 import { slugify } from "./categories";
-import { audit, CHANGED, CORALS_ELSEWHERE, UNIQUE_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, NO_IMPORT, TX, type Tx } from "./product-common";
+import { audit, CHANGED, CORALS_ELSEWHERE, UNIQUE_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, TX, type Tx } from "./product-common";
 import { combineRows, rollUpStock, type StockState } from "@/modules/inventory/stock";
 import { lockOpenOutlet } from "@/modules/outlets/service";
 import type { ProductQuery, ProductSortKey, ProductType } from "./product-query";
@@ -38,8 +38,7 @@ const careSchema = z.object({
 const cents = z.number().int("Use a whole number of cents.").min(0, "Prices can't be negative.").max(100_000_000, "That price is too high.");
 const count = (message: string) => z.number().int("Use a whole number.").min(0, message).max(1_000_000, "That number is too high.");
 
-/** The editor's limits for one size; the CSV import checks its rows against the same ones. */
-export const variantSchema = z.object({
+const variantSchema = z.object({
   id: z.string().min(1).optional(),
   name: z.string().trim().min(1, "Name each size.").max(60, "Keep the size name short."),
   sku: z.string().trim().max(40, "Keep the SKU to 40 characters.").optional(),
@@ -54,8 +53,7 @@ export const variantSchema = z.object({
 export type VariantInput = z.input<typeof variantSchema>;
 const variantsSchema = z.array(variantSchema).min(1, "Add at least one size.").max(20, "A product can have at most 20 sizes.");
 
-/** The editor's limits for a product's details; the CSV import checks its rows against the same ones. */
-export const productFields = z.object({
+const productFields = z.object({
   categoryId: z.string().min(1, "Choose a category."),
   name: z.string().trim().min(1, "Enter the product name.").max(100, "Use a shorter name."),
   brandId: z.string().min(1).nullable().optional(),
@@ -108,7 +106,7 @@ function checkVariantNames(variants: { name: string }[]) {
   if (new Set(names).size !== names.length) refuse("Each size needs a different name.");
 }
 
-export const normSku = (sku: string) => {
+const normSku = (sku: string) => {
   const s = sku.trim().toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9._-]*$/.test(s)) refuse("SKUs use letters, numbers, dashes and dots.");
   return s;
@@ -172,7 +170,6 @@ async function createVariant(
   sortOrder: number,
   taken: Set<string>,
   productArchived = false,
-  reason = "Opening stock",
 ) {
   const stock = v.openingStock ?? 0;
   if (stock > 0 && productArchived) refuse("This product is archived. Restore it before adding stock.");
@@ -200,7 +197,7 @@ async function createVariant(
         type: "RECEIVED",
         quantityDelta: stock,
         onHandAfter: stock,
-        reason,
+        reason: "Opening stock",
         userId: actor.id,
       },
     });
@@ -211,7 +208,7 @@ async function createVariant(
 // ── Create ──
 
 /** A new counted product as a draft, with its sizes and their opening stock. The caller has checked the category and brand. */
-async function insertDraft(tx: Tx, actor: Actor, d: Fields, livestock: boolean, taken: Set<string>, reason?: string) {
+async function insertDraft(tx: Tx, actor: Actor, d: Fields, livestock: boolean, taken: Set<string>) {
   const fields = dataOf(d, livestock);
   const p = await tx.product.create({
     data: {
@@ -223,32 +220,8 @@ async function insertDraft(tx: Tx, actor: Actor, d: Fields, livestock: boolean, 
       status: "DRAFT",
     },
   });
-  for (const [i, v] of d.variants.entries()) await createVariant(tx, actor, p.id, d.name, v, i, taken, false, reason);
+  for (const [i, v] of d.variants.entries()) await createVariant(tx, actor, p.id, d.name, v, i, taken);
   return p;
-}
-
-/**
- * The CSV import's write (modules/catalog/import.ts), inside its one transaction: each product as a draft, through the
- * same checks and writes as the editor (category not Corals, brand held still, SKU rules, sizes' limits), with opening
- * stock as RECEIVED movements carrying `reason`. Writes no audit row: the import writes one for the whole file.
- * Checks catalog.edit and catalog.price itself, like every other writer here, whatever its caller has checked.
- */
-export async function createImportedDrafts(tx: Tx, actor: Actor, products: unknown[], reason: string): Promise<{ sizes: number; openingStock: number }> {
-  await requireCan(actor, "catalog.edit", NO_IMPORT);
-  await requireCan(actor, "catalog.price", NO_IMPORT);
-  const taken = await takenSkus(tx);
-  let sizes = 0;
-  let openingStock = 0;
-  for (const input of products) {
-    const d = parse(productFields, input);
-    checkVariantNames(d.variants);
-    const categoryLivestock = await checkCategory(tx, d.categoryId);
-    await checkBrand(tx, d.brandId);
-    await insertDraft(tx, actor, d, d.isLivestock ?? categoryLivestock, taken, reason);
-    sizes += d.variants.length;
-    openingStock += d.variants.reduce((n, v) => n + (v.openingStock ?? 0), 0);
-  }
-  return { sizes, openingStock };
 }
 
 export function createProduct(actor: Actor, input: unknown): Promise<Result<{ id: string }>> {

@@ -769,64 +769,6 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await staff.getByRole("heading", { level: 1, name: "Journey Single Tang" }).waitFor();
   });
 
-  await check("Owner imports the template on iPad and sees the drafts", async () => {
-    // Staff without "Change prices" don't get the importer: no link, and the page says so.
-    await go(staff, BASE + "/admin/products");
-    expect((await staff.getByRole("link", { name: "Import", exact: true }).count()) === 0, "Staff without price permission see the Import link");
-    await go(staff, BASE + "/admin/products/import");
-    await staff.getByText("You don't have permission to import products.").waitFor();
-    expect((await staff.getByLabel("CSV file").count()) === 0, "Staff without price permission get the file picker");
-
-    await go(lister, BASE + "/admin/products");
-    await lister.getByRole("link", { name: "Import", exact: true }).click();
-    await lister.waitForURL(/\/admin\/products\/import$/);
-    await lister.getByRole("heading", { level: 1, name: "Import products" }).waitFor();
-    await lister.waitForFunction(() => document.querySelector('[data-hydrates][data-ready="true"]'));
-    const template = await lister.getByRole("link", { name: "Download the template" }).getAttribute("href");
-    const res = await lister.request.get(BASE + template);
-    expect(res.ok(), `the template answered ${res.status()}`);
-    expect(
-      (await res.text()).replace(/^\uFEFF/, "").startsWith("category path,name,brand,size,sku,price,compare at,stock,low stock at,description,livestock"),
-      "the template's header",
-    );
-    await noSidewaysScroll(lister, "import page on iPad");
-
-    // First the file with a mistake (a price with three decimals), then the same file name fixed: the picker is
-    // cleared after each check, so choosing "products.csv" again checks the new bytes.
-    const fixed = readFileSync("public/templates/products-import-template.csv");
-    const broken = Buffer.from(fixed.toString("utf8").replace("24.90", "24.999"), "utf8");
-    const picker = lister.getByLabel("CSV file");
-    // Too big first: refused before reading, and the picker is cleared then too, so the trimmed file (same name) is
-    // checked when it is chosen again.
-    await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: Buffer.concat([fixed, Buffer.alloc(1_000_001, 0x20)]) });
-    await lister.getByText("The file is larger than 1 MB. Split it into smaller files.").waitFor();
-    expect((await picker.inputValue()) === "", "the picker still holds the file after the over-1 MB refusal");
-    await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: broken });
-    const firstPreview = lister.getByRole("region", { name: "2 new products with 2 sizes; 1 row has errors" });
-    await firstPreview.waitFor();
-    await firstPreview.locator("tr[data-import-line]").getByText('The price "24.999" isn\'t a price in S$, like 12.90.').waitFor();
-    expect(await lister.getByRole("button", { name: "Import", exact: true }).isDisabled(), "Import is on while a row has an error");
-    expect((await picker.inputValue()) === "", "the picker still holds the file after the check");
-    expect((await lister.locator("[data-import-file]").innerText()).trim() === "Checked: products.csv", "the checked file's name isn't shown");
-    await picker.setInputFiles({ name: "products.csv", mimeType: "text/csv", buffer: fixed });
-    await lister.getByRole("region", { name: "2 new products with 3 sizes" }).waitFor();
-    expect((await lister.locator("[data-import-file]").innerText()).trim() === "Checked: products.csv", "the checked file's name isn't shown");
-    const outcomes = await lister.locator("tr[data-import-line] td:nth-child(2)").allInnerTexts();
-    expect(outcomes.map((o) => o.trim()).join(",") === "New product,New product,New size", `outcomes: ${outcomes.join(", ")}`);
-    // Nothing is written by the preview.
-    await go(invOwner, BASE + "/admin/products?status=DRAFT&q=Wavemaker");
-    expect((await invOwner.getByText("Wavemaker 4000").count()) === 0, "the preview wrote a product");
-    await noSidewaysScroll(lister, "import preview on iPad");
-    const button = lister.getByRole("button", { name: "Import", exact: true });
-    const bb = await button.boundingBox();
-    expect(bb && bb.height >= 44, `the Import button is ${bb && bb.height}px tall`);
-    await button.click();
-    await lister.getByText("Imported 2 products with 3 sizes as drafts.").waitFor({ timeout: 30_000 });
-    await lister.getByRole("link", { name: "See the drafts" }).click();
-    await lister.waitForURL(/\/admin\/products\?status=DRAFT/);
-    for (const name of ["Wavemaker 4000", "Magnesium Supplement"]) await lister.getByRole("link", { name, exact: true }).first().waitFor();
-  });
-
   await check("No JavaScript errors during the product journeys", async () => {
     const all = [...errors, ...strayLoadFailed()];
     expect(all.length === 0, all.slice(0, 3).join(" | "));

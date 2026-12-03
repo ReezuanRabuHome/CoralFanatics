@@ -3,7 +3,6 @@ import { revalidatePath } from "next/cache";
 import { requireActor } from "@/modules/auth/session";
 import * as brands from "./brands";
 import * as categories from "./categories";
-import * as imports from "./import";
 import * as products from "./products";
 import * as species from "./species";
 
@@ -183,33 +182,6 @@ export async function getProductAction(id: string) {
 export async function bulkProductsAction(input: unknown) {
   const actor = await requireActor();
   const r = await products.bulkProducts(actor, input);
-  revalidatePath("/admin/products");
-  return r;
-}
-
-/** The CSV file from the import form, as text: at most 1 MB and UTF-8 (checked here, on the server). */
-async function readCsvUpload(form: FormData): Promise<{ ok: true; text: string; name: string } | { ok: false; error: string }> {
-  const file = form.get("file");
-  if (!(file instanceof File) || !file.size) return { ok: false, error: "Choose a CSV file." };
-  if (file.size > imports.MAX_BYTES) return { ok: false, error: imports.TOO_BIG };
-  const d = imports.decodeCsvFile(new Uint8Array(await file.arrayBuffer()));
-  return d.ok ? { ok: true, text: d.text, name: file.name } : d;
-}
-
-export async function previewImportAction(form: FormData) {
-  const actor = await requireActor();
-  if (!(await imports.canImport(actor))) return { ok: false as const, error: imports.NO_IMPORT };
-  const file = await readCsvUpload(form);
-  if (!file.ok) return file;
-  return imports.previewImport(actor, file.text);
-}
-
-export async function commitImportAction(form: FormData) {
-  const actor = await requireActor();
-  if (!(await imports.canImport(actor))) return { ok: false as const, error: imports.NO_IMPORT };
-  const file = await readCsvUpload(form);
-  if (!file.ok) return file;
-  const r = await imports.commitImport(actor, file.text, file.name);
   revalidatePath("/admin/products");
   return r;
 }
