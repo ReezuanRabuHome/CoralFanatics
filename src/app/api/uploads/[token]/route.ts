@@ -1,4 +1,5 @@
 import { apiActor, sameOrigin } from "@/modules/auth/session";
+import { PHOTO_QUEUE_FULL, photoQueueFull } from "@/modules/media/process";
 import { checkUploadSlot, receiveUpload } from "@/modules/media/uploads";
 
 const tooBig = () => Response.json({ ok: false, error: "The file is bigger than expected." }, { status: 413 });
@@ -34,6 +35,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ token: s
   const slot = await checkUploadSlot(actor, token, contentType);
   if (!slot.ok) return Response.json(slot, { status: 400 });
   if (Number(req.headers.get("content-length") ?? 0) > slot.maxBytes) return tooBig();
+  // The photo line is full: refuse before reading the body, so a refused upload never sits in memory. The slot stays
+  // unused; the browser asks for a new one when it tries again.
+  if (photoQueueFull()) return Response.json({ ok: false, error: PHOTO_QUEUE_FULL }, { status: 503, headers: { "retry-after": "5" } });
   const body = await readAtMost(req.body, slot.maxBytes);
   if (!body) return tooBig();
   const r = await receiveUpload(actor, token, body, contentType);

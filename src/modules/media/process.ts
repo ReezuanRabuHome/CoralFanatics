@@ -1,6 +1,6 @@
 import "server-only";
 import sharp, { type Metadata, type Sharp } from "sharp";
-import { limitConcurrency } from "@/lib/queue";
+import { limitConcurrency, QueueFullError } from "@/lib/queue";
 import { deleteQuietly, mediaStorage, type MediaStorage } from "./storage";
 import { WIDTHS } from "./widths";
 
@@ -22,8 +22,17 @@ const MAX_PIXELS = 50_000_000;
 /**
  * One photo at a time in this process, whoever asks (uploads, the seed): a 50 MP photo can take a few hundred MB while
  * it is decoded, and two at once could run the app container out of memory (security review L5).
+ *
+ * Each photo waiting its turn holds its whole upload (up to 25 MB) in memory, so the line is capped too: at most
+ * MAX_WAITING_PHOTOS wait, and the next is refused at once with PHOTO_QUEUE_FULL (the upload route checks before it
+ * reads the body, and processPhoto refuses again in case several arrive together).
  */
-const oneAtATime = limitConcurrency(1);
+export const MAX_WAITING_PHOTOS = 4;
+export const PHOTO_QUEUE_FULL = "Too many photos are uploading at once. Please wait a moment and try again.";
+const oneAtATime = limitConcurrency(1, { maxWaiting: MAX_WAITING_PHOTOS });
+
+/** True when a photo sent now would be refused: one is being processed and MAX_WAITING_PHOTOS are waiting. */
+export const photoQueueFull = () => oneAtATime.full();
 
 export class PhotoError extends Error {}
 /** The photo was fine but couldn't be saved (photo storage is down or refused it). */
@@ -45,7 +54,9 @@ export const FLATTEN_BACKGROUND = "#0A1733";
 const hex = (n: number) => n.toString(16).padStart(2, "0");
 
 export function processPhoto(input: Buffer, keyBase: string, storage: MediaStorage = mediaStorage()): Promise<Processed> {
-  return oneAtATime(() => processOne(input, keyBase, storage));
+  return oneAtATime(() => processOne(input, keyBase, storage)).catch((e: unknown) => {
+    throw e instanceof QueueFullError ? new PhotoError(PHOTO_QUEUE_FULL) : e;
+  });
 }
 
 async function processOne(input: Buffer, keyBase: string, storage: MediaStorage): Promise<Processed> {
