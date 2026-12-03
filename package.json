@@ -25,7 +25,8 @@
     "catalogue:base": "tsx --env-file-if-exists=.env --conditions=react-server scripts/catalogue-base.ts",
     "worker": "tsx --env-file-if-exists=.env --require ./scripts/server-only-shim.cjs scripts/worker.ts",
     "e2e:setup": "tsx --env-file-if-exists=.env --conditions=react-server scripts/e2e-setup.ts",
-    "policies:md": "tsx scripts/policies-markdown.ts"
+    "policies:md": "tsx scripts/policies-markdown.ts",
+    "owner-review": "node scripts/build-owner-review.mjs"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "5.3.0",
