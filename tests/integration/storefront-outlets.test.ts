@@ -16,8 +16,9 @@ import SearchPage from "@/app/(store)/search/page";
 import CoralTypePage from "@/app/(store)/corals/[type]/page";
 import sitemap from "@/app/sitemap";
 import { ProductDetailPage } from "@/components/store/ProductPages";
-import { getCoral } from "@/modules/storefront/corals";
+import { getCoral, listCorals } from "@/modules/storefront/corals";
 import { getProduct } from "@/modules/storefront/products";
+import { isVisibleSpecimen, visibleSpecimenWhere } from "@/modules/storefront/visibility";
 import { db, resetData, YISHUN } from "./helpers";
 
 /** Shoppers see where things are and can filter by outlet (outlets design, decision 4). */
@@ -50,6 +51,38 @@ describe("where things are", () => {
     expect(salt!.stockAt.map((o) => o.name)).toEqual(["Changi Road"]);
     const html = render(await NewArrivalsPage({ searchParams: Promise.resolve({}) }));
     expect(html).not.toContain('aria-label="Filter by outlet"');
+  });
+});
+
+describe("a closed outlet", () => {
+  test("its sold corals stay visible (page, Show sold); its corals on sale do not; the sitemap lists corals on sale only", async () => {
+    // CF-SPS-0144 and CF-SPS-0141 are at Yishun and on sale in the seed; sell one, close the outlet.
+    await db.specimen.update({ where: { code: "CF-SPS-0144" }, data: { status: "SOLD", soldAt: new Date(), soldChannel: "ONLINE" } });
+    await db.outlet.update({ where: { id: YISHUN }, data: { active: false } });
+
+    const sold = await getCoral("CF-SPS-0144");
+    expect(sold?.status).toBe("SOLD");
+    expect(await getCoral("CF-SPS-0141")).toBeNull();
+
+    // "Show sold" lists the sold piece (its card leaves out the outlet: it is history); the one on sale is gone.
+    const codes = (await listCorals("sps")).map((c) => c.code);
+    expect(codes).toContain("CF-SPS-0144");
+    expect(codes).not.toContain("CF-SPS-0141");
+    expect(sold?.status).toBe("SOLD");
+
+    const urls = (await sitemap()).map((e) => e.url.toLowerCase());
+    expect(urls.some((u) => u.endsWith("cf-sps-0141"))).toBe(false);
+    expect(urls.some((u) => u.endsWith("cf-sps-0144"))).toBe(false);
+
+    // The row rule agrees with the query rule.
+    const rows = await db.specimen.findMany({
+      select: { id: true, status: true, product: { select: { status: true } }, outlet: { select: { active: true } } },
+    });
+    const byWhere = new Set((await db.specimen.findMany({ where: visibleSpecimenWhere, select: { id: true } })).map((r) => r.id));
+    for (const r of rows) expect(isVisibleSpecimen(r)).toBe(byWhere.has(r.id));
+    const ids = Object.fromEntries((await db.specimen.findMany({ select: { id: true, code: true } })).map((r) => [r.code, r.id]));
+    expect(byWhere.has(ids["CF-SPS-0144"]!)).toBe(true);
+    expect(byWhere.has(ids["CF-SPS-0141"]!)).toBe(false);
   });
 });
 

@@ -212,10 +212,12 @@ describe("guards", () => {
     },
   };
 
-  test("the shop's coral rule hides corals at a closed outlet, in the query and in the row check (review I1)", () => {
+  test("the shop's coral rule hides corals on sale at a closed outlet, and keeps sold ones, in the query and in the row check (review I1, owner 3 Dec)", () => {
     const v = readFileSync("src/modules/storefront/visibility.ts", "utf8");
-    expect(v).toMatch(/product: \{ status: \{ not: "ARCHIVED" \} \},\n\s+outlet: \{ active: true \},/);
-    expect(v).toMatch(/&& s\.outlet\.active;/);
+    expect(v).toMatch(
+      /product: \{ status: \{ not: "ARCHIVED" \} \},\n\s+OR: \[\{ status: "SOLD" \}, \{ status: \{ in: \["AVAILABLE", "RESERVED"\] \}, outlet: \{ active: true \} \}\],/,
+    );
+    expect(v).toMatch(/s\.status === "SOLD" \|\| \(\["AVAILABLE", "RESERVED"\]\.includes\(s\.status\) && s\.outlet\.active\)/);
     // Checkout holds a coral only while its outlet is open, decided in the transaction.
     expect(readFileSync("src/modules/checkout/service.ts", "utf8")).toMatch(
       /AND EXISTS \(SELECT 1 FROM "Outlet" o WHERE o\.id = "Specimen"\."outletId" AND o\.active\)/,

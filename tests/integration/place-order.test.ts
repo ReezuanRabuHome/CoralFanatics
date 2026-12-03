@@ -235,6 +235,7 @@ describe("placeOrder", () => {
       const byWhere = new Set((await db.specimen.findMany({ where: visibleSpecimenWhere, select: { id: true } })).map((r) => r.id));
       expect(rows.length).toBe(2);
       for (const r of rows) expect(isVisibleSpecimen(r), `${r.status}/${r.product.status}/${r.outlet.active}`).toBe(byWhere.has(r.id));
+      // Only sold pieces stay visible at a closed outlet (owner's ruling, 3 Dec); none of these two is sold.
       if (closed) expect(byWhere.size).toBe(0);
     }
   });
