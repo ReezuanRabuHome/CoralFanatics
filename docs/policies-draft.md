@@ -157,6 +157,8 @@ Some of these companies may handle data outside Singapore. We use them under the
 
 We don't use tracking, analytics or advertising cookies.
 
+We use Cloudflare Web Analytics to count page visits and measure how fast our pages load; it sets no cookies and does not identify you or follow you across other websites.
+
 ### Your choices and rights
 
 - You can ask to see the personal data we hold about you, to correct it, or to have it deleted. Email **Email to be confirmed** with "Privacy" in the subject. We reply within 30 days.

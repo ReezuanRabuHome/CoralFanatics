@@ -202,6 +202,9 @@ const pages = {
         ],
       },
       { p: "We don't use tracking, analytics or advertising cookies." },
+      {
+        p: "We use Cloudflare Web Analytics to count page visits and measure how fast our pages load; it sets no cookies and does not identify you or follow you across other websites.",
+      },
       { h: "Your choices and rights" },
       {
         ul: [

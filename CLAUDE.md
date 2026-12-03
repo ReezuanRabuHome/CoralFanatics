@@ -19,7 +19,7 @@ npm run db:migrate       # apply/create migrations (dev DB); db:deploy applies o
 npm run dev              # local dev, http://localhost:3000
 npm run build && npm start   # next start prints a harmless "does not work with output: standalone" warning; production runs the Docker image (deploy/README.md)
 npm run typecheck
-BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 58 shopper checks incl. axe, JSON-LD, sitemap, live status; needs Playwright, e2e:setup first and the server started with the checkout settings below (it starts the fake HitPay itself)
+BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 59 shopper checks incl. axe, JSON-LD, sitemap, live status; needs Playwright, e2e:setup first and the server started with the checkout settings below (it starts the fake HitPay itself)
 # Checkout settings for the journeys (test values only): start the server with
 #   DATABASE_URL=$DATABASE_URL_TEST HITPAY_API_BASE=http://localhost:4010 HITPAY_API_KEY=e2e-hitpay-key HITPAY_WEBHOOK_SALT=e2e-hitpay-salt HOLD_MINUTES=1 EMAIL_TRANSPORT=log npm start
 DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs   # 17 checkout checks (pay, fail + Try again, hold expiry, late payment, lookup, cookie, phone, collection at Yishun); starts the fake HitPay (port 4010) and a worker itself (BROWSER=webkit for Safari's engine)
@@ -44,6 +44,7 @@ BASE_URL=http://localhost:3000 OUT=docs/design/phase5 node tests/e2e/phase5-scre
 DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 OUT=docs/design/phase6 node tests/e2e/phase6-screenshots.cjs   # Overview, orders, order, packing slip, customers, customer + PDPA, reports, Settings, audit log, System on desktop, iPad and phone, as the Owner (adds its own paid orders; re-run e2e:setup first)
 npm run admin:create-owner -- --email <email>   # one-time first Owner invite link
 npm run admin:reset-two-factor -- --email <email>   # server-only recovery for a lost two-factor device (audited)
+npm run policies:md     # writes docs/policies-draft.md from src/modules/policies/content.ts (the shop's draft policy pages; a unit test keeps them in sync)
 npm run catalogue:base   # a fresh database's groups and menu sub-categories (Corals with SPS/LPS/SFT codes, Marine life with Fish/Invertebrates, Equipment, Additives); safe to re-run, changes nothing that exists; on the server: dc run --rm worker npm run catalogue:base
 ```
 Run the journey checks after any storefront change, against `npm start`. CI (`.github/workflows/ci.yml`) runs all of the above except the look check on every push.
@@ -60,6 +61,7 @@ Prisma refuses `migrate reset` from an AI agent without the user's explicit cons
 - `docs/runbooks/` (server tasks for the developer), `docs/launch-checklist.md`, `docs/guide/` (the training guide; `daily.md` and `owner.md` are rendered by the admin's Help page through `src/modules/help/`, so keep them in its markdown subset: headings, paragraphs, `- `/`1. ` lists, bold, code, links; images are left out there)
 - `docs/adr/`: decision records (Prisma 7, Better Auth invite-only, preview freeze, admin look + permissions, photo storage, stock locking incl. outlets)
 - `src/config/placeholders.ts`: **every unconfirmed business fact lives here only** (phone, email, policies, delivery days, siteUrl) and the confirmed delivery fee (`fulfilment.deliveryFee`). The outlets' addresses and hours are data, not here
+- `src/modules/policies/content.ts`: the five draft policy pages (delivery and collection, livestock guarantee, returns, privacy notice, terms), marked "to be confirmed"; `docs/policies-draft.md` is generated from it. Error pages: `src/app/error.tsx`, `global-error.tsx` and the store and admin ones. The worker writes a heartbeat each run (System page, Overview, `/api/health` `worker`). Optional Cloudflare Web Analytics with `CF_ANALYTICS_TOKEN` (needed as a build arg and at runtime, like `SITE_INDEXABLE`)
 - `src/modules/outlets/` (Outlet reads with a 5-second cache, `shop.ts` for shop pages, the Settings → Outlets service and actions; pages in `src/app/admin/(app)/settings/outlets/`); `prisma/founding-outlets.ts` (the founding outlets' INSERT, read from the outlets migration by the TEST seed and the tests' reset); `src/lib/stores.ts` (how an outlet's address and hours read); `src/components/store/OutletChips.tsx` (the shop's outlet filter)
 - `prisma/seed-data.ts`: the TEST products/specimens/orders the seed loads (formerly `src/data/sample.ts`); nothing under `src/` may import it (`tests/unit/storefront-no-sample.test.ts`)
 - `src/lib/motion.ts`, `src/lib/{decode,depth,hold}.ts` + `src/components/motion/`, `src/components/home/`, `src/components/story/`: the eight rev 4 motions
