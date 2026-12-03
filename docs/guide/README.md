@@ -6,6 +6,7 @@ It is written task by task. Each task says where to go in the admin, what to pre
 
 - [Daily tasks](daily.md), for everyone: adding a coral, marking it sold in store, preparing and handing over orders, counting and receiving stock, and exporting a sheet for the tank count or the till.
 - [Owner tasks](owner.md), for the Owner: users and roles, what Staff may do, refunds, reports, customers' data requests (PDPA), and what to do if something looks wrong.
+- [Catalogue import kit](../catalogue-kit/README.md), for getting the shop's products and corals ready before they are entered: the product sheet to import, and what to prepare and photograph for each coral.
 
 The same guide is in the admin under **Help** (the Owner tasks show only to the Owner). The pictures here are screenshots of the real admin, taken with test data, so names and prices are made up.
 

@@ -174,6 +174,7 @@ Details: `docs/planning/domain-and-dns.md`.
      - save the notification addresses in **Settings > Notifications**;
      - sign off the open questions in `docs/design-issues-for-review.md` and the Phase 3–6 screenshots;
      - enter the products (CSV import) and corals with real photos; the live test payment and refund; Google Search Console and Business Profile;
+     - the products can be written up now in the catalogue import kit (`docs/catalogue-kit/`: the import sheet, and what to prepare and photograph for each coral), ready for **Products > Import** once the admin runs;
      - set how long personal data is kept (PDPA: unpaid orders, sent emails, failed sign-ins), for the privacy policy and a later worker job;
      - know the launch fixes' visible changes (`docs/design-issues-for-review.md`, "Launch fixes"): failed sign-in alerts go to the Owner's own account email, so it must be an inbox the Owner reads.
    - **The developer:**
