@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { policies } from "@/config/placeholders";
+import { livestockTermsAccepted } from "@/modules/policies/content";
 import { db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
@@ -418,7 +418,7 @@ describe("placeOrder", () => {
     expect(live.ok).toBe(true);
     const o = await db.order.findUniqueOrThrow({ where: { number: "CF-10002" } });
     expect(o.containsLivestock).toBe(true);
-    expect(o.livestockTermsVersion).toBe(createHash("sha256").update(policies.livestockTerms).digest("hex").slice(0, 12));
+    expect(o.livestockTermsVersion).toBe(createHash("sha256").update(livestockTermsAccepted()).digest("hex").slice(0, 12));
     expect(o.termsAcceptedAt).toBeInstanceOf(Date);
   });
 

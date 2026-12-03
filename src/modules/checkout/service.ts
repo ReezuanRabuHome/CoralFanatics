@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { policies } from "@/config/placeholders";
+import { livestockTermsAccepted } from "@/modules/policies/content";
 import { env } from "@/env";
 import { Prisma, type ActorType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -513,7 +513,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       gstCents: 0,
       totalCents: priced.totalCents,
       containsLivestock: priced.containsLivestock,
-      ...(priced.containsLivestock ? { livestockTermsVersion: termsVersion(policies.livestockTerms), termsAcceptedAt: now } : {}),
+      ...(priced.containsLivestock ? { livestockTermsVersion: termsVersion(livestockTermsAccepted()), termsAcceptedAt: now } : {}),
       reservationExpiresAt: holdEndsAt,
       customerNote: d.note || null,
       idempotencyKey: d.idempotencyKey,

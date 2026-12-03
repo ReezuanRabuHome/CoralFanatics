@@ -484,6 +484,11 @@ export function CheckoutForm({
             {containsLivestock && (
               <Step title="Livestock terms">
                 <p className="text-[17px] text-fg-2">{policies.livestockTerms}</p>
+                <p className="mt-3 text-[17px]">
+                  <Link href="/policies/livestock" target="_blank" className="link">
+                    Read the livestock guarantee<span className="sr-only"> (opens in a new tab)</span>
+                  </Link>
+                </p>
                 <label className="mt-6 flex cursor-pointer items-start gap-3 text-[17px]">
                   <input
                     type="checkbox"

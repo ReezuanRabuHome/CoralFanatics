@@ -31,7 +31,7 @@ const cols = [
     title: "Help",
     links: [
       ["Collection & Delivery", "/policies/delivery"],
-      ["Livestock Policy", "/policies/livestock"],
+      ["Livestock Guarantee", "/policies/livestock"],
       ["Order Status", "/order-lookup"],
       ["Contact Us", "/#visit"],
     ],
@@ -83,8 +83,7 @@ export function Footer({ outlets }: { outlets: (OutletFacts & { id: string })[] 
             {[
               ["Terms of Sale", "/policies/terms"],
               ["Privacy Policy", "/policies/privacy"],
-              ["Livestock Terms", "/policies/livestock"],
-              ["Returns", "/policies/returns"],
+              ["Returns & Refunds", "/policies/returns"],
             ].map(([l, h]) => (
               <li key={h} className="px-2.5 first:pl-0">
                 <Link href={h!} className="hover:text-fg hover:underline">

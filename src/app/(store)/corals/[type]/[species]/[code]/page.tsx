@@ -203,6 +203,11 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                     <p>{fulfilment.collection.detail}</p>
                     <p>{fulfilment.delivery.detail}</p>
                     <p className="text-fg-2">{policies.livestockTerms}</p>
+                    <p>
+                      <Link href="/policies/livestock" className="link">
+                        Livestock guarantee
+                      </Link>
+                    </p>
                   </div>
                 ),
               },

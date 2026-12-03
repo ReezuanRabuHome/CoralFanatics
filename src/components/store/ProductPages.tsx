@@ -119,6 +119,13 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
         <p>{fulfilment.collection.detail}</p>
         <p>{delivery}</p>
         {extra && <p className="text-fg-2">{extra}</p>}
+        {extra && (
+          <p>
+            <Link href="/policies/livestock" className="link">
+              Livestock guarantee
+            </Link>
+          </p>
+        )}
       </div>
     ),
   });
