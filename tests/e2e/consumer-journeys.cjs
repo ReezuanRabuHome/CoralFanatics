@@ -549,8 +549,10 @@ async function payAtHitPay(page) {
     }
     await d.getByRole("button", { name: "Cancel and return to checkout" }).click();
     await dialog.waitFor({ state: "detached" });
-    await d.waitForTimeout(200);
-    expect(/^Pay/.test(await d.evaluate(() => document.activeElement?.textContent?.trim() ?? "")), "focus did not return to Pay");
+    // Waits for the focus to land (not a fixed pause); a focus that is lost, not late, still fails after 3 s.
+    await d.waitForFunction(() => /^Pay/.test(document.activeElement?.textContent?.trim() ?? ""), null, { timeout: 3000 }).catch(() => {});
+    const focused = await d.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent?.trim().slice(0, 30) ?? ""}`);
+    expect(/^BUTTON Pay/.test(focused), `focus did not return to Pay (it is on ${focused})`);
   });
 
   await check("Dive torch text sits on a solid panel", async () => {

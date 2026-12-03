@@ -133,19 +133,30 @@ export function CheckoutForm({
   const freeFrom = formatPrice(fulfilment.deliveryFee.freeFromCents).replace(/\.00$/, "");
   const total = subtotalCents + deliveryCents;
 
+  // When the hold panel closes (Cancel, Start again or Escape), keyboard focus goes back to where the shopper was: the
+  // Pay button. Done in an effect once the panel has gone, not straight away: until the panel's own clean-up has run,
+  // the form behind it is still inert and can't take focus (a requestAnimationFrame could run before that and lose it).
+  // React runs a removed component's effect clean-ups before the effects of the components that stay.
+  const panelShown = !!hold && !holdHidden;
+  const focusPayOnClose = useRef(false);
+  useEffect(() => {
+    if (panelShown || !focusPayOnClose.current) return;
+    focusPayOnClose.current = false;
+    payButton.current?.focus();
+  }, [panelShown]);
+
   const closeHold = useCallback(() => {
     setHold(null);
     setHoldHidden(false);
     setHoldError(null);
     setPaying(false);
-    // Return keyboard focus to where the shopper was: the Pay button.
-    requestAnimationFrame(() => payButton.current?.focus());
+    focusPayOnClose.current = true;
   }, []);
 
   /** Escape: the panel closes, the order stays held. */
   const hideHold = useCallback(() => {
     setHoldHidden(true);
-    requestAnimationFrame(() => payButton.current?.focus());
+    focusPayOnClose.current = true;
   }, []);
 
   /** Cancel (or Start again): the order is released at once, so its items are back on sale. */

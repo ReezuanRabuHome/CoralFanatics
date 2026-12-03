@@ -12,8 +12,17 @@ type Tx = Prisma.TransactionClient;
 
 /** What each journey order holds: corals by count, counted sizes by quantity. */
 const PAID_ORDERS = {
-  // Collected at Yishun while its coral is at Changi Road: the order page and packing slip list the move.
-  collection: { method: "COLLECTION", corals: 1, sizes: [2], name: "Journey Collector", phone: "+65 9123 4501", outlet: "yishun" },
+  // Collected at Yishun while its coral and its size are at Changi Road: the order page and packing slip list both
+  // moves (the journey ticks the coral's, and the size's is still on the packing slip).
+  collection: {
+    method: "COLLECTION",
+    corals: 1,
+    sizes: [2],
+    sizesAt: "changi-road",
+    name: "Journey Collector",
+    phone: "+65 9123 4501",
+    outlet: "yishun",
+  },
   delivery: { method: "DELIVERY", corals: 0, sizes: [1], name: "Journey Receiver", phone: "+65 9123 4502" },
   cancel: { method: "COLLECTION", corals: 1, sizes: [1], name: "Journey Canceller", phone: "+65 9123 4503" },
   slip: { method: "DELIVERY", corals: 1, sizes: [3], name: "Journey Packer", phone: "+65 9123 4504" },
@@ -33,6 +42,8 @@ const PAID_ORDERS = {
     collected?: boolean;
     /** Where a collection is collected (an outlet slug); Changi Road when left out. */
     outlet?: "changi-road" | "yishun";
+    /** Take the sizes from stock at this outlet only (an outlet slug); any outlet when left out. */
+    sizesAt?: "changi-road" | "yishun";
   }
 >;
 export type PaidOrderKey = keyof typeof PAID_ORDERS;
@@ -53,8 +64,9 @@ export async function createPaidOrders(now = new Date()): Promise<Record<PaidOrd
   });
   const sizes = await prisma.inventoryItem.findMany({
     where: { trackInventory: true, reserved: 0, onHand: { gt: 0 }, variant: { status: "ACTIVE", product: { status: "PUBLISHED", isLivestock: false } } },
-    orderBy: { variant: { sku: "asc" } },
-    include: { variant: { include: { product: { select: { id: true, name: true } } } } },
+    // A size has a row per outlet with the same SKU: the outlet breaks the tie, so each run picks the same rows.
+    orderBy: [{ variant: { sku: "asc" } }, { outlet: { sortOrder: "asc" } }, { id: "asc" }],
+    include: { variant: { include: { product: { select: { id: true, name: true } } } }, outlet: { select: { slug: true } } },
   });
   const today = new Date(`${sgDay(now)}T00:00:00Z`);
   const out = {} as Record<PaidOrderKey, string>;
@@ -66,8 +78,9 @@ export async function createPaidOrders(now = new Date()): Promise<Record<PaidOrd
     // Each order line takes its own stock row (never one reused across orders): the next unused size with enough on
     // hand for the line's quantity. Too few such sizes is a clear error, not a negative stock count.
     const mySizes = spec.sizes.map((qty) => {
-      const i = sizes.findIndex((z, n) => !used.has(n) && z.onHand >= qty);
-      if (i < 0) throw new Error(`The TEST seed has no unused counted size with ${qty} on hand left for the "${key}" journey order.`);
+      const at = "sizesAt" in spec ? spec.sizesAt : undefined;
+      const i = sizes.findIndex((z, n) => !used.has(n) && z.onHand >= qty && (!at || z.outlet.slug === at));
+      if (i < 0) throw new Error(`The TEST seed has no unused counted size with ${qty} on hand${at ? ` at ${at}` : ""} left for the "${key}" journey order.`);
       used.add(i);
       return { item: sizes[i]!, qty };
     });
