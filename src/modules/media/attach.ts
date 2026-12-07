@@ -42,8 +42,8 @@ export async function attachUploads(
       },
     });
   }
-  const fromInbox = uploads.filter((u) => u.inboxBatchId).length;
-  if (fromInbox)
+  const fromInbox = uploads.filter((u) => u.inboxBatchId);
+  if (fromInbox.length)
     await writeAudit(
       {
         actorUserId: actor.id,
@@ -51,7 +51,7 @@ export async function attachUploads(
         action: "inbox.photos_used",
         entityType: "photo-inbox",
         entityId: "inbox",
-        after: { photos: fromInbox, ...owner },
+        after: { photos: fromInbox.length, ...owner, ids: fromInbox.map((u) => u.id), fileNames: fromInbox.map((u) => u.fileName) },
       },
       tx,
     );

@@ -1,10 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { limitConcurrency } from "@/lib/queue";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, requireCan, run, type Result } from "@/modules/shared/service";
-import { inboxIdsFrom, MAX_INBOX, PHOTOS_PER_ITEM, type InboxPick } from "./inbox-rules";
+import { inboxIdsFrom, MAX_DELETE, MAX_INBOX, PHOTOS_PER_ITEM, type InboxPick } from "./inbox-rules";
 import { deleteQuietly } from "./storage";
 
 /**
@@ -43,7 +44,7 @@ export function listInbox(actor: Actor): Promise<Result<{ photos: InboxPhoto[] }
     const rows = await prisma.pendingUpload.findMany({
       where: inInbox,
       select: { id: true, keyBase: true, fileName: true, createdAt: true, warning: true, inboxBatch: { select: { userId: true } } },
-      orderBy: [{ inboxBatch: { createdAt: "asc" } }, { fileName: "asc" }, { id: "asc" }],
+      orderBy: [{ inboxBatch: { createdAt: "asc" } }, { inboxSeq: { sort: "asc", nulls: "last" } }, { fileName: "asc" }, { id: "asc" }],
     });
     const users = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.inboxBatch!.userId))] } }, select: { id: true, name: true } });
     const name = new Map(users.map((u) => [u.id, u.name]));
@@ -78,12 +79,17 @@ export function inboxPhotosFor(actor: Actor, ids: string[]): Promise<Result<{ ph
 export function deleteInboxPhotos(actor: Actor, input: unknown): Promise<Result<{ deleted: number }>> {
   return run(async () => {
     await requireCan(actor, "catalog.edit", NO_PERMISSION);
-    const d = parse(z.object({ ids: z.array(z.string().min(1).max(40)).min(1, "Tick at least one photo.").max(MAX_INBOX) }), input);
+    const d = parse(
+      z.object({
+        ids: z.array(z.string().min(1).max(40)).min(1, "Tick at least one photo.").max(MAX_DELETE, `Delete up to ${MAX_DELETE} photos at a time.`),
+      }),
+      input,
+    );
     const gone = await prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<{ keyBase: string | null }[]>`
+      const rows = await tx.$queryRaw<{ id: string; keyBase: string | null; fileName: string | null }[]>`
         DELETE FROM "PendingUpload"
         WHERE id = ANY(${d.ids}::text[]) AND "inboxBatchId" IS NOT NULL AND "status" = 'READY' AND "width" IS NOT NULL
-        RETURNING "keyBase"`;
+        RETURNING id, "keyBase", "fileName"`;
       if (rows.length)
         await writeAudit(
           {
@@ -92,13 +98,15 @@ export function deleteInboxPhotos(actor: Actor, input: unknown): Promise<Result<
             action: "inbox.photos_deleted",
             entityType: "photo-inbox",
             entityId: "inbox",
-            after: { deleted: rows.length },
+            after: { deleted: rows.length, ids: rows.map((r) => r.id), fileNames: rows.map((r) => r.fileName) },
           },
           tx,
         );
       return rows;
     }, TX);
-    for (const g of gone) if (g.keyBase) await deleteQuietly(g.keyBase);
+    // A few at a time: each photo is several files (and several calls to R2).
+    const files = limitConcurrency(4);
+    await Promise.all(gone.map((g) => (g.keyBase ? files(() => deleteQuietly(g.keyBase!)) : null)));
     return { deleted: gone.length };
   });
 }

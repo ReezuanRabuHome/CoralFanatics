@@ -176,6 +176,8 @@ model PendingUpload {
   inboxBatch     InboxBatch?         @relation(fields: [inboxBatchId], references: [id], onDelete: Restrict)
   /// The file's own name (e.g. IMG_4821.jpg), for the inbox's order.
   fileName       String?
+  /// The file's place in its upload (the browser sorts names the way people read them: IMG_9 before IMG_10).
+  inboxSeq       Int?
   /// SHA-256 of the uploaded bytes while the photo sits in the inbox (cleared when it is used): no two the same.
   inboxHash      String?             @unique
 

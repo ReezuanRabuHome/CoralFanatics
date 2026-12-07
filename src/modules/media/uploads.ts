@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { Prisma, type PendingUpload } from "@/generated/prisma/client";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
-import { ALREADY_IN_INBOX, INBOX_FULL, INBOX_TAKEN, MAX_INBOX } from "./inbox-rules";
+import { ALREADY_IN_INBOX, INBOX_FULL, INBOX_TAKEN, MAX_INBOX, SLOT_EXPIRED } from "./inbox-rules";
 import { PhotoError, processPhoto } from "./process";
 import { deleteQuietly } from "./storage";
 
@@ -22,6 +22,8 @@ export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const SLOT_MINUTES = 10;
 export const HOLD_HOURS = 24;
 export const MAX_WAITING_UPLOADS = 40;
+/** An inbox photo still unprocessed after this long was cut off by a restart (processing takes seconds). */
+export const STUCK_MINUTES = 60;
 const TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
 const hash = (t: string | Buffer) => createHash("sha256").update(t).digest("hex");
@@ -34,7 +36,7 @@ async function waitingSlot(actor: Actor, token: string, contentType: string) {
   const slot = (await prisma.pendingUpload.findUnique({ where: { tokenHash: hash(token) } })) ?? refuse("This upload address isn't valid.");
   if (slot.userId !== actor.id) refuse("This upload address isn't yours.");
   if (slot.status !== "WAITING") refuse("This upload address has already been used.");
-  if (slot.expiresAt.getTime() <= Date.now()) refuse("This upload address has expired.");
+  if (slot.expiresAt.getTime() <= Date.now()) refuse(SLOT_EXPIRED);
   if (contentType.split(";")[0]!.trim() !== slot.contentType) refuse("The file type doesn't match.");
   return slot;
 }
@@ -48,6 +50,7 @@ const inboxInput = z
   .object({
     batchId: z.string().min(1).max(40),
     fileName: z.string().trim().min(1, "The file has no name.").max(200, "The file name is too long."),
+    seq: z.number().int().min(0).max(MAX_INBOX).optional(),
     sha256: z
       .string()
       .regex(/^[0-9a-f]{64}$/)
@@ -84,7 +87,7 @@ export function createUploadSlot(actor: Actor, input: unknown): Promise<Result<{
           where: { inboxBatchId: { not: null }, OR: [{ status: "READY" }, { status: "WAITING", expiresAt: { gt: new Date() } }] },
         });
         if (held >= MAX_INBOX) refuse(INBOX_FULL);
-        return made((await tx.pendingUpload.create({ data: { ...slot, inboxBatchId: batch!.id, fileName: inbox.fileName } })).id);
+        return made((await tx.pendingUpload.create({ data: { ...slot, inboxBatchId: batch!.id, fileName: inbox.fileName, inboxSeq: inbox.seq ?? null } })).id);
       }, TX);
     }
     // Photos that arrived, plus slots still open. A slot that ran out unused was never a photo, so it doesn't count.
@@ -174,6 +177,13 @@ export async function purgeStaleUploads(): Promise<number> {
     DELETE FROM "PendingUpload" WHERE "createdAt" < ${cutoff}
       AND ("status" = 'WAITING' OR ("status" = 'READY' AND "inboxBatchId" IS NULL)) RETURNING "keyBase"`;
   // The rows are gone already: a file storage can't delete now is logged and left (nothing serves it), and the rest go on.
+  // An inbox photo whose processing never finished (the app stopped part way) is cleared after an hour: it can't be
+  // seen or deleted, would count toward the inbox's limit and would block the same file going in again.
+  const stuckCutoff = new Date(Date.now() - STUCK_MINUTES * 60_000);
+  const stuck = await prisma.$queryRaw<{ keyBase: string | null }[]>`
+    DELETE FROM "PendingUpload" WHERE "createdAt" < ${stuckCutoff}
+      AND "status" = 'READY' AND "inboxBatchId" IS NOT NULL AND "width" IS NULL RETURNING "keyBase"`;
+  stale.push(...stuck);
   for (const s of stale) if (s.keyBase) await deleteQuietly(s.keyBase);
   await prisma.pendingUpload.deleteMany({ where: { createdAt: { lt: cutoff }, status: "ATTACHED" } });
   return stale.length;

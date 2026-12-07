@@ -40,16 +40,16 @@ afterAll(async () => {
 /** A batch made straight in the database (the service that starts one is tested below). */
 const batchFor = async (u: U, at = new Date()) => (await db.inboxBatch.create({ data: { userId: u.id, fileCount: 1, createdAt: at } })).id;
 
-const inboxSlot = (u: U, batchId: string, fileName = "IMG_0001.jpg", extra: { sha256?: string; size?: number } = {}) =>
+const inboxSlot = (u: U, batchId: string, fileName = "IMG_0001.jpg", extra: { sha256?: string; size?: number; seq?: number } = {}) =>
   createUploadSlot(actorOf(u), {
     contentType: "image/jpeg",
     size: extra.size ?? LIME.length,
-    inbox: { batchId, fileName, ...(extra.sha256 ? { sha256: extra.sha256 } : {}) },
+    inbox: { batchId, fileName, ...(extra.sha256 ? { sha256: extra.sha256 } : {}), ...(extra.seq !== undefined ? { seq: extra.seq } : {}) },
   });
 
 /** Uploads a photo into the inbox and returns its upload id. */
-async function toInbox(u: U, batchId: string, fileName = "IMG_0001.jpg", body: Buffer = LIME): Promise<string> {
-  const s = await inboxSlot(u, batchId, fileName, { size: body.length });
+async function toInbox(u: U, batchId: string, fileName = "IMG_0001.jpg", body: Buffer = LIME, seq?: number): Promise<string> {
+  const s = await inboxSlot(u, batchId, fileName, { size: body.length, seq });
   if (!s.ok) throw new Error(s.error);
   const r = await receiveUpload(actorOf(u), tokenOf(s.uploadUrl), body, "image/jpeg");
   if (!r.ok) throw new Error(r.error);
@@ -228,7 +228,7 @@ describe("the inbox service", () => {
     expect(await db.pendingUpload.count({ where: { inboxHash: { not: null } } })).toBe(0);
     expect(await db.auditLog.findFirst({ where: { action: "inbox.photos_used" } })).toMatchObject({
       actorUserId: owner.id,
-      after: { photos: 2, specimenId: s.id },
+      after: { photos: 2, specimenId: s.id, ids: [p2, p1], fileNames: ["2.jpg", "1.jpg"] },
     });
   });
 
@@ -279,7 +279,10 @@ describe("the inbox service", () => {
     expect(await db.pendingUpload.findUnique({ where: { id: p1 } })).toBeNull();
     expect(await mediaStorage().get(`uploads/${p1}/400.jpg`)).toBeNull();
     expect(await mediaStorage().get(`uploads/${p2}/400.jpg`)).not.toBeNull();
-    expect(await db.auditLog.findFirst({ where: { action: "inbox.photos_deleted" } })).toMatchObject({ actorUserId: owner.id, after: { deleted: 1 } });
+    expect(await db.auditLog.findFirst({ where: { action: "inbox.photos_deleted" } })).toMatchObject({
+      actorUserId: owner.id,
+      after: { deleted: 1, ids: [p1], fileNames: ["1.jpg"] },
+    });
   });
 
   test("delete carries on when photo storage can't delete the files", async () => {
@@ -325,6 +328,36 @@ describe("the inbox service", () => {
     expect((await inbox.listInbox(off)).ok).toBe(false);
     expect((await inbox.deleteInboxPhotos(off, { ids: ["x"] })).ok).toBe(false);
     expect((await inbox.inboxPhotosFor(off, ["x"])).ok).toBe(false);
+  });
+});
+
+describe("review fixes", () => {
+  test("a photo stuck in processing (the app restarted) is cleared after an hour, with its files and its place", async () => {
+    const batchId = await batchFor(staff);
+    const stuck = await toInbox(staff, batchId, "stuck.jpg");
+    const fresh = await toInbox(staff, batchId, "fresh.jpg", await sharp(LIME).rotate(90).jpeg().toBuffer());
+    // What a crash between the claim and the end of processing leaves: READY with no size yet.
+    await db.pendingUpload.updateMany({ where: { id: { in: [stuck, fresh] } }, data: { width: null, height: null } });
+    await db.pendingUpload.update({ where: { id: stuck }, data: { createdAt: new Date(Date.now() - 2 * 3_600_000) } });
+    await db.pendingUpload.update({ where: { id: fresh }, data: { createdAt: new Date(Date.now() - 10 * 60_000) } });
+    expect(await purgeStaleUploads()).toBe(1);
+    expect(await db.pendingUpload.findUnique({ where: { id: stuck } })).toBeNull();
+    expect(await mediaStorage().get(`uploads/${stuck}/400.jpg`)).toBeNull();
+    expect(await db.pendingUpload.findUnique({ where: { id: fresh } })).not.toBeNull();
+    // The same file can now go into the inbox again.
+    expect((await inboxSlot(staff, batchId, "again.jpg", { sha256: sha(LIME) })).ok).toBe(true);
+  });
+
+  test("a delete takes at most 100 photos at a time", async () => {
+    const ids = Array.from({ length: 101 }, (_, i) => `id${i}`);
+    expect(await inbox.deleteInboxPhotos(actorOf(staff), { ids })).toEqual({ ok: false, error: "Delete up to 100 photos at a time." });
+  });
+
+  test("within one upload the order is the browser's (IMG_9 before IMG_10), not plain text order", async () => {
+    const batchId = await batchFor(staff);
+    await toInbox(staff, batchId, "IMG_10.jpg", LIME, 1);
+    await toInbox(staff, batchId, "IMG_9.jpg", await sharp(LIME).rotate(90).jpeg().toBuffer(), 0);
+    expect(ok(await inbox.listInbox(actorOf(staff))).photos.map((p) => p.fileName)).toEqual(["IMG_9.jpg", "IMG_10.jpg"]);
   });
 });
 
