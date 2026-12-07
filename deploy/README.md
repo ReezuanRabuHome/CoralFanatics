@@ -6,16 +6,18 @@ The shop runs on its own DigitalOcean droplet (2 GB, Singapore) with Docker Comp
 |---|---|
 | `../Dockerfile` | The two images: `app` (the shop) and `worker` (the background worker, plus the tools for migrations and the admin scripts) |
 | `docker-compose.prod.yml` | The four services: `app`, `worker`, `db` (PostgreSQL 17) and `caddy` (HTTPS) |
-| `Caddyfile` | Caddy: the certificate, `www` to the main address, everything else to the app |
+| `Caddyfile` | Caddy: the certificate for the site's address (`CF_SITE_HOST`), other names (`www` from launch day) sent on to it, everything else to the app |
 | `.env.production.example` | The app's and the worker's settings, with no secrets. Copied to `.env.production` |
 | `db.env.example` | The database password only. Copied to `db.env` |
 | `backup.env.example` | The backup settings, read by `backup.sh` on the server only. Copied to `backup.env` |
-| `.env.example` | The image tag compose runs (`CF_IMAGE_TAG`). Copied to `.env` |
+| `.env.example` | What compose fills in: the image tag (`CF_IMAGE_TAG`) and the site's address (`CF_SITE_HOST`, `CF_REDIRECT_HOSTS`). Copied to `.env` |
 | `backup.sh`, `restore.sh` | Encrypted database backups, and restoring one into a scratch database |
 
 Each container gets only its own file: the app and worker never see the database password file or the backup token, and the database never sees the app's keys. The real files are never committed (`.gitignore`); keep a copy of each in the shop's password manager.
 
-The step-by-step runbooks are in `docs/runbooks/`: [deploy](../docs/runbooks/deploy.md), [rollback](../docs/runbooks/rollback.md), [restore](../docs/runbooks/restore.md), [key rotation](../docs/runbooks/key-rotation.md), [incident](../docs/runbooks/incident.md), [HitPay webhook down](../docs/runbooks/hitpay-webhook-down.md), [disk or memory alert](../docs/runbooks/disk-memory-alert.md) and [staff on- and offboarding](../docs/runbooks/staff-on-offboarding.md). Every Cloudflare and Cloud Firewall setting, click by click with its value, is in the [Cloudflare setup sheet](../docs/runbooks/cloudflare-setup.md).
+One droplet serves both stages (7 Dec 2026): first the pre-launch site at `staging.coralfanatics.com.sg`, then, on launch day, the live shop at `coralfanatics.com.sg` with the same database and photos ([launch switch](../docs/runbooks/launch-switch.md)). The address is the one setting `CF_SITE_HOST` in `deploy/.env`: compose gives it to Caddy, and to the app and worker as `BETTER_AUTH_URL=https://<CF_SITE_HOST>`.
+
+The step-by-step runbooks are in `docs/runbooks/`: [deploy](../docs/runbooks/deploy.md), [launch switch](../docs/runbooks/launch-switch.md), [rollback](../docs/runbooks/rollback.md), [restore](../docs/runbooks/restore.md), [key rotation](../docs/runbooks/key-rotation.md), [incident](../docs/runbooks/incident.md), [HitPay webhook down](../docs/runbooks/hitpay-webhook-down.md), [disk or memory alert](../docs/runbooks/disk-memory-alert.md) and [staff on- and offboarding](../docs/runbooks/staff-on-offboarding.md). Every Cloudflare and Cloud Firewall setting, click by click with its value, is in the [Cloudflare setup sheet](../docs/runbooks/cloudflare-setup.md).
 
 All the commands below run from the repository folder on the server (for example `/opt/coralfanatics`). To save typing:
 
@@ -63,11 +65,11 @@ The steps match the [deploy runbook](../docs/runbooks/deploy.md), which has ever
    for f in .env.production db.env backup.env .env; do cp "deploy/$f.example" "deploy/$f"; done
    chmod 600 deploy/.env.production deploy/db.env deploy/backup.env
    ```
-   Fill in every empty value. The database password goes in `db.env` and again inside `DATABASE_URL` in `.env.production`. `BETTER_AUTH_URL` is exactly `https://coralfanatics.com.sg` on production. `.env` holds `CF_IMAGE_TAG`, the image tag to run.
+   Fill in every empty value. The database password goes in `db.env` and again inside `DATABASE_URL` in `.env.production`. `.env` holds `CF_IMAGE_TAG`, the image tag to run, and the site's address: `CF_SITE_HOST=staging.coralfanatics.com.sg` with `CF_REDIRECT_HOSTS` empty before launch (`coralfanatics.com.sg` and `www.coralfanatics.com.sg` from launch day). Compose sets `BETTER_AUTH_URL` from it; leave that line commented out in `.env.production`. Before launch, `HITPAY_API_BASE=https://api.sandbox.hit-pay.com` with the sandbox key and salt, and `SITE_INDEXABLE=false`.
 4. Start the database: `dc up -d db`.
 5. Create the tables: `dc run --rm worker npx prisma migrate deploy`.
-   - 5b. Create the shop's product groups: `dc run --rm worker npm run catalogue:base`. A fresh database has no product groups, and the admin can't create top-level ones. It adds the groups and the sub-categories the shop's menu links to, adds no products, and changes nothing that already exists.
-6. In Cloudflare, **SSL/TLS**: Custom, **Full (strict)**. Leave **Always Use HTTPS** off; Caddy redirects itself. Then point the domain and `www` at the droplet with proxied A records only (no AAAA), and start everything: `dc up -d`. Caddy gets the certificate on its first start. Check: `curl -fsS -o /dev/null -w '%{http_code}\n' https://coralfanatics.com.sg/api/health` prints `200`. A `301` or `308`, or "too many redirects" in a browser, means the SSL mode isn't Full (strict): Flexible (or Automatic, which can choose Flexible before the droplet has a certificate) sends plain HTTP to Caddy, which redirects it to HTTPS for ever.
+   - 5b. Create the shop's product groups: `dc run --rm worker npm run catalogue:base` (never `npm run db:seed` on a server: it loads TEST data). A fresh database has no product groups, and the admin can't create top-level ones. It adds the groups and the sub-categories the shop's menu links to, adds no products, and changes nothing that already exists.
+6. In Cloudflare, **SSL/TLS**: Custom, **Full (strict)**. Leave **Always Use HTTPS** off; Caddy redirects itself. Then point the site at the droplet with proxied A records only (no AAAA: before launch `staging`, on launch day the apex and `www`), and start everything: `dc up -d`. Caddy gets the certificate on its first start. Check: `curl -fsS -o /dev/null -w '%{http_code}\n' https://coralfanatics.com.sg/api/health` prints `200`. A `301` or `308`, or "too many redirects" in a browser, means the SSL mode isn't Full (strict): Flexible (or Automatic, which can choose Flexible before the droplet has a certificate) sends plain HTTP to Caddy, which redirects it to HTTPS for ever.
 7. The firewall, second part: change the Cloud Firewall's 80 and 443 rules to Cloudflare's ranges only (https://www.cloudflare.com/ips/). Keep **Always Use HTTPS** off from now on: renewals use Let's Encrypt's plain-HTTP check, which arrives through Cloudflare. To turn it on, move to a Cloudflare Origin CA certificate first (the comment above the site block in the `Caddyfile`).
 8. Create the first Owner: `dc run --rm worker npm run admin:create-owner -- --email <the owner's email>`. It prints a one-time invite link. Then check the app sees visitors' own addresses (the session query in the runbook, step 8).
 

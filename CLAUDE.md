@@ -47,6 +47,7 @@ npm run admin:create-owner -- --email <email>   # one-time first Owner invite li
 npm run admin:reset-two-factor -- --email <email>   # server-only recovery for a lost two-factor device (audited)
 npm run policies:md     # writes docs/policies-draft.md from src/modules/policies/content.ts (the shop's draft policy pages; a unit test keeps them in sync)
 npm run catalogue:base   # a fresh database's groups and menu sub-categories (Corals with SPS/LPS/SFT codes, Marine life with Fish/Invertebrates, Equipment, Additives); safe to re-run, changes nothing that exists; on the server: dc run --rm worker npm run catalogue:base
+npm run launch:clear-test-orders   # launch day on the one server: dry run lists the test orders, customers, payments and what goes back; -- --confirm --i-understand-these-are-test-orders clears them in one transaction, keeping catalogue/photos/outlets/staff/settings/audit (corals and stock put back with movements + audit); refuses on live HitPay; on the server: dc run --rm worker npm run launch:clear-test-orders (docs/runbooks/launch-switch.md)
 ```
 Run the journey checks after any storefront change, against `npm start`. CI (`.github/workflows/ci.yml`) runs all of the above except the look check on every push.
 Prisma refuses `migrate reset` from an AI agent without the user's explicit consent: don't work around it; tests use `migrate deploy` plus table truncation on `*_test` databases only.

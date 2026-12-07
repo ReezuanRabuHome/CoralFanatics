@@ -2,8 +2,9 @@
 
 ## When to use this
 
-- **First deploy:** putting the shop on a new DigitalOcean droplet for the first time (staging or production).
+- **First deploy:** putting the shop on a new DigitalOcean droplet for the first time. On the shop's droplet (created 7 Dec 2026) this is the **pre-launch site** at `staging.coralfanatics.com.sg`: see "First deploy (the pre-launch site on the staging address)" below.
 - **Routine deploy:** putting a new version of the shop on a server that already runs it.
+- **Launch day:** the same server becomes the live shop at `coralfanatics.com.sg`, keeping the catalogue and clearing the test orders: [launch switch](launch-switch.md).
 
 The background and the reasons are in [`deploy/README.md`](../../deploy/README.md). This page is the checklist to follow on the day.
 
@@ -50,7 +51,23 @@ docker tag ghcr.io/<org>/coralfanatics-app:<tag>    coralfanatics-app:<tag>
 docker tag ghcr.io/<org>/coralfanatics-worker:<tag> coralfanatics-worker:<tag>
 ```
 
-## First deploy
+## First deploy (the pre-launch site on the staging address)
+
+The shop runs on **one droplet** (Ubuntu 24.04, SGP1, 2 GB; the developer's decision of 7 Dec 2026). It starts as the pre-launch site, where the owner enters the real catalogue and everyone trains and tests with the HitPay sandbox, and the same server, database, photo bucket and data become the live shop on launch day ([launch switch](launch-switch.md)). So follow the steps below with these values; wherever a step shows `coralfanatics.com.sg` in a command, use `staging.coralfanatics.com.sg` until launch day:
+
+| Setting | Pre-launch value |
+|---|---|
+| `CF_SITE_HOST` in `deploy/.env` | `staging.coralfanatics.com.sg` (Caddy serves it; compose gives the app and worker `BETTER_AUTH_URL=https://staging.coralfanatics.com.sg`) |
+| `CF_REDIRECT_HOSTS` in `deploy/.env` | empty |
+| `HITPAY_API_BASE` in `deploy/.env.production` | `https://api.sandbox.hit-pay.com` |
+| `HITPAY_API_KEY`, `HITPAY_WEBHOOK_SALT` | the **sandbox** key, and the salt of the sandbox webhook endpoint `https://staging.coralfanatics.com.sg/api/webhooks/hitpay`. Typed into the file on the server only, from the password manager |
+| `SITE_INDEXABLE` | `false`, and the app image built **without** `--build-arg SITE_INDEXABLE=true` |
+| `CF_ANALYTICS_TOKEN` | unset (Web Analytics is for the live shop only) |
+| `EMAIL_TRANSPORT` | `resend` once Resend is verified (test orders then email their test addresses); `log` until then, and no customer email is sent |
+| Cloudflare | `A staging → <DROPLET_IP>`, proxied; Access on the whole staging site, with the two open paths ([Cloudflare setup](cloudflare-setup.md), section 5), switched on **before** any real data goes in |
+| The database | the migrations and `catalogue:base` only (step 5). **Never `npm run db:seed`** on this server: its TEST products and orders would mix with the owner's real catalogue |
+
+`BETTER_AUTH_SECRET`, the database password, the R2 photo bucket and token and the backup settings made here stay for the live shop, so make them fresh on this server (step 3) and keep them nowhere but the password manager. The droplet's IP address goes into Cloudflare and the password manager only, never into this repository (with the records proxied, it stays private).
 
 1. **Install the tools** on the server. The droplet image is **Ubuntu 24.04 LTS** (x86-64). Docker with the Compose plugin, then `git`, `age` and `rclone`:
    ```bash
@@ -80,7 +97,7 @@ docker tag ghcr.io/<org>/coralfanatics-worker:<tag> coralfanatics-worker:<tag>
    for f in .env.production db.env backup.env .env; do cp "deploy/$f.example" "deploy/$f"; done
    chmod 600 deploy/.env.production deploy/db.env deploy/backup.env
    ```
-   Fill in every empty value (each file says what each line is). The database password goes in `db.env` and again inside `DATABASE_URL` in `.env.production`. `BETTER_AUTH_SECRET` is fresh for this server: `openssl rand -base64 48`, never the `.env.example` value. `BETTER_AUTH_URL` is exactly the site's address: `https://coralfanatics.com.sg` on production (no `www`, no `/` at the end), the staging address on staging. It decides the secure cookies, the sign-in origin check, the photo-upload check and HitPay's return address. `deploy/.env` holds `CF_IMAGE_TAG`, the image tag to run. Save a copy of each file in the password manager.
+   Fill in every empty value (each file says what each line is), with the pre-launch values in the table above. The database password goes in `db.env` and again inside `DATABASE_URL` in `.env.production`. `BETTER_AUTH_SECRET` is fresh for this server: `openssl rand -base64 48`, never the `.env.example` value. `deploy/.env` holds `CF_IMAGE_TAG` (the image tag to run) and the site's address: `CF_SITE_HOST` exactly the host, no `https://`, no `www`, no `/` (`staging.coralfanatics.com.sg` before launch, `coralfanatics.com.sg` from launch day), and `CF_REDIRECT_HOSTS` (empty before launch). Compose hands `CF_SITE_HOST` to Caddy and sets `BETTER_AUTH_URL=https://<CF_SITE_HOST>` for the app and the worker, so the two can't disagree; `BETTER_AUTH_URL` stays commented out in `.env.production`. It decides the secure cookies, the sign-in origin check, the photo-upload check and HitPay's return address. Save a copy of each file in the password manager.
 4. **Start the database:**
    ```bash
    dc up -d db
@@ -93,10 +110,10 @@ docker tag ghcr.io/<org>/coralfanatics-worker:<tag> coralfanatics-worker:<tag>
      ```bash
      dc run --rm worker npm run catalogue:base
      ```
-     It prints each category it adds: Corals (SPS, LPS and Soft corals, with the codes SPS, LPS and SFT), Marine life (Fish, Invertebrates), Equipment and Additives. A second run says there is nothing to add. Once the admin is up (step 8), **Categories** lists them.
+     Never run `npm run db:seed` on a server: it loads TEST products and orders. It prints each category it adds: Corals (SPS, LPS and Soft corals, with the codes SPS, LPS and SFT), Marine life (Fish, Invertebrates), Equipment and Additives. A second run says there is nothing to add. Once the admin is up (step 8), **Categories** lists them.
 6. **Set Cloudflare's SSL mode, proxy the DNS, then start everything.**
    - In Cloudflare, **SSL/TLS**: Custom, **Full (strict)**. Leave **Always Use HTTPS** off; Caddy redirects itself. Do this before Caddy starts. With Flexible, or with Automatic (which can pick Flexible while the droplet has no certificate yet), Cloudflare talks to the droplet over plain HTTP, Caddy redirects that to HTTPS, and browsers go round in circles ("too many redirects").
-   - In Cloudflare DNS, point `coralfanatics.com.sg` and `www` at the droplet with **A records only** (no AAAA record for the droplet), **proxied** (orange cloud).
+   - In Cloudflare DNS, point the site at the droplet with **A records only** (no AAAA record for the droplet), **proxied** (orange cloud): before launch the one record `staging` → `<DROPLET_IP>`, with the staging Access applications already on ([Cloudflare setup](cloudflare-setup.md), sections 2 and 5); the apex and `www` move on launch day ([launch switch](launch-switch.md)).
    - Start the rest:
      ```bash
      dc up -d
@@ -105,7 +122,7 @@ docker tag ghcr.io/<org>/coralfanatics-worker:<tag> coralfanatics-worker:<tag>
      ```bash
      curl -fsS -o /dev/null -w '%{http_code}\n' https://coralfanatics.com.sg/api/health
      ```
-     prints `200`. A `301` or `308` means the SSL mode isn't Full (strict) (see "If it goes wrong"). Until Caddy has its certificate (a minute or so), Cloudflare answers `526`: wait and try again.
+     prints `200` (on the pre-launch site, `https://staging.coralfanatics.com.sg/api/health`, open through Access's bypass). A `301` or `308` means the SSL mode isn't Full (strict) (see "If it goes wrong"). Until Caddy has its certificate (a minute or so), Cloudflare answers `526`: wait and try again.
 7. **Firewall, second part: the website from Cloudflare only.** Now that the records are proxied and the certificate is in place, change the Cloud Firewall's inbound rules for 80 and 443 to Cloudflare's IPv4 ranges only (https://www.cloudflare.com/ips/). Check that the shop still answers: the `curl` line in step 6 prints `200`.
    - **Renewals:** Caddy renews the certificate through Let's Encrypt's plain-HTTP check, which now arrives through Cloudflare. Keep **Always Use HTTPS** off from now on, or renewals stop silently. If it ever has to be on, move to a Cloudflare Origin CA certificate first (the comment above the site block in `deploy/Caddyfile`).
    - **If you do add an AAAA record** for the droplet's IPv6 address, add Cloudflare's IPv6 ranges to the same rules, or IPv6 visitors get intermittent Cloudflare errors.

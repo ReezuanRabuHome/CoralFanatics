@@ -39,8 +39,8 @@ Because email runs on the Vodien cPanel plan, **that plan's renewal is an existi
 | Name | Points to | Purpose | When |
 |---|---|---|---|
 | `preview.coralfanatics.com.sg` | Cloudflare Pages (prototype) | Private client preview, behind Cloudflare Access | Now (optional) |
-| `staging.coralfanatics.com.sg` | DigitalOcean droplet | Staging site, behind Cloudflare Access | Phase 7 |
-| `coralfanatics.com.sg` | DigitalOcean droplet (proxied) | Live shop | Launch |
+| `staging.coralfanatics.com.sg` | The shop's one DigitalOcean droplet (A record, proxied) | The pre-launch site, behind Cloudflare Access. **Decided 7 Dec 2026:** staging runs on the same droplet that becomes the live shop, and the record is removed at launch (see below) | Phase 7 |
+| `coralfanatics.com.sg` | The same droplet (A record, proxied) | Live shop | Launch |
 | `www.coralfanatics.com.sg` | Redirect to apex | One canonical address | Launch |
 | ~~`media.coralfanatics.com.sg`~~ | Not used | Product photos are served by the shop at `coralfanatics.com.sg/media/…` from a **private** R2 bucket (`src/app/media/[...key]/route.ts`); the bucket has no public address or custom domain (launch checklist security gate). Corrected 3 Dec 2026 | — |
 | `send.coralfanatics.com.sg` (+ `resend._domainkey`) | Resend records | Order emails sent from the shop domain; the existing apex SPF stays as it is | Phase 6 |
@@ -127,4 +127,8 @@ Rollback: set the nameservers back to `ns1.vodien.com` and `ns2.vodien.com`.
 4. In Vodien, replace the nameservers with the two Cloudflare nameservers shown.
 5. Wait for activation (usually a few hours; allow up to 24–48h for .sg).
 6. Test: send and receive an email, and open webmail.
-7. Later phases: add `staging.` and the Resend records (no `media.`: photos are served by the shop). The step-by-step sheet with every value: `docs/runbooks/cloudflare-setup.md`. On launch day, point `@` and `www` to the DigitalOcean server and turn the proxy on for those two names only.
+7. Later phases: add `staging.` (an A record to the droplet, proxied) and the Resend records (no `media.`: photos are served by the shop). The step-by-step sheet with every value: `docs/runbooks/cloudflare-setup.md`. On launch day, point `@` and `www` to the DigitalOcean server and turn the proxy on for those two names only.
+
+## Staging and launch on one server (decided 7 Dec 2026)
+
+The developer created the shop's droplet on 7 Dec 2026 (Ubuntu 24.04, SGP1, 2 GB) and decided, to keep the cost to that one server, that it runs first as the pre-launch site at `staging.coralfanatics.com.sg` (Cloudflare Access, not indexable, HitPay sandbox) and becomes the live shop on launch day with the same database, photo bucket and data. DNS on launch day: the apex and `www` become proxied A records to the droplet (the preview Worker's custom domain and its Access application come off the apex first), and the `staging` record is deleted. The droplet's IP address is kept out of this repository. Steps: `docs/runbooks/launch-switch.md`; the records: `docs/runbooks/cloudflare-setup.md`, section 2.

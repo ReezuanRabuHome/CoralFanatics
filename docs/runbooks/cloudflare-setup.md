@@ -14,8 +14,7 @@ This sheet is the Cloudflare part of [deploy](deploy.md), "First deploy" (steps 
 
 | Placeholder | What it is | Where it comes from |
 |---|---|---|
-| `<DROPLET_IP>` | The production droplet's public IPv4 address | DigitalOcean, **Droplets** > the droplet |
-| `<STAGING_IP>` | The staging server's IPv4 address (the same as `<DROPLET_IP>` if staging shares the droplet) | The same. How staging runs is still to decide ("What the shop must decide", below) |
+| `<DROPLET_IP>` | The shop's one droplet's public IPv4 address (created 7 Dec 2026): the pre-launch site at `staging.` first, then the live shop. Kept in the password manager, never in this repository | DigitalOcean, **Droplets** > the droplet |
 | `<YOUR_IP>` | The developer's own public IP, for SSH | https://ifconfig.me from the developer's computer |
 | `<OWNER_EMAIL>`, `<DEVELOPER_EMAIL>`, staff emails | Who may pass Cloudflare Access | The owner |
 
@@ -25,7 +24,7 @@ Fixed values, from the existing deploy files (use them exactly):
 |---|---|---|
 | `coralfanatics.com.sg` | The shop's one address (no `www`) | `deploy/Caddyfile`, `BETTER_AUTH_URL` |
 | `www.coralfanatics.com.sg` | Redirects to the address above (Caddy does it) | `deploy/Caddyfile` |
-| `staging.coralfanatics.com.sg` | The staging site | `docs/planning/domain-and-dns.md` |
+| `staging.coralfanatics.com.sg` | The pre-launch site, on the same droplet until launch day | `deploy/.env` `CF_SITE_HOST`, `docs/planning/domain-and-dns.md` |
 | `cf-photos` | The private photo bucket | `deploy/.env.production.example` (`R2_BUCKET`), launch checklist |
 | `cf-backups` | The private backup bucket | `deploy/backup.env.example` (`BACKUP_R2_BUCKET`), `deploy/README.md` |
 | Nameservers `hope.ns.cloudflare.com`, `tadeo.ns.cloudflare.com` | The zone's Cloudflare nameservers at Vodien | `docs/HANDOVER.md` |
@@ -60,13 +59,13 @@ One check on the apex SPF `TXT` (`v=spf1 …`): it must **not** contain `+a` (`d
 
 | Type | Name | Content | Proxy status | TTL |
 |---|---|---|---|---|
-| A | `staging` | `<STAGING_IP>` | **Proxied** (orange cloud) | Auto |
+| A | `staging` | `<DROPLET_IP>` | **Proxied** (orange cloud) | Auto |
 
-Turn on the Access application for staging (section 5) **before** the staging site has any data in it. Caddy's site block must name `staging.coralfanatics.com.sg` on the staging server (the `Caddyfile` in the repository names production only; see "What the shop must decide").
+Staging runs on the shop's one droplet (decided 7 Dec 2026): the pre-launch site, where the owner enters the real catalogue, becomes the live shop on launch day with the same server and data ([launch switch](launch-switch.md)). Turn on the Access application for staging (section 5) **before** the site has any data in it. Caddy serves whatever `CF_SITE_HOST` in `deploy/.env` names: `staging.coralfanatics.com.sg` until launch day. On launch day this record is deleted once the apex and `www` point at the same droplet.
 
 ### The shop (Launch)
 
-The apex and `www` are taken by the frozen Phase 1 preview until launch: a Cloudflare **Worker** named `coralfanatics` holds `coralfanatics.com.sg` as its custom domain, behind an Access application ("Coral Fanatics preview"). Do these in order, at a quiet time:
+Part of the [launch switch](launch-switch.md), step 7: do it after the test orders are cleared and the live settings are in, just before `dc up -d`. The apex and `www` are taken by the frozen Phase 1 preview until launch: a Cloudflare **Worker** named `coralfanatics` holds `coralfanatics.com.sg` as its custom domain, behind an Access application ("Coral Fanatics preview"). Do these in order, at a quiet time:
 
 1. **Workers & Pages** > `coralfanatics` > **Settings > Domains & Routes**: remove the custom domain `coralfanatics.com.sg` (and `www` if it was added). This deletes the record the Worker made. The preview stays reachable at its `workers.dev` address (keep that behind Access, or turn it off).
 2. **Zero Trust > Access > Applications** > "Coral Fanatics preview" > **Configure**: remove `coralfanatics.com.sg` and `www.coralfanatics.com.sg` from its domains (or delete the application if the `workers.dev` address is off). **If you skip this, the whole live shop asks every shopper for an email PIN.**
@@ -147,7 +146,7 @@ The app reads and writes photos over R2's private S3 API and **serves them itsel
 
 Also set `MEDIA_DRIVER=r2` (already in the template). With `MEDIA_DRIVER=r2` the app and worker refuse to start while any of the four is blank. Save all four in the password manager.
 
-Staging and production can share one bucket only if they share one database; with two databases, make a second bucket (for example `cf-photos-staging`) and a second token for it, so deleting a photo on staging can't touch production's files.
+The pre-launch site and the live shop are one server with one database, so they use the one `cf-photos` bucket and token: the photos the owner uploads before launch are the live shop's photos. (A separate staging database would need its own bucket and token, so deleting a photo there couldn't touch the shop's files.)
 
 ### The backup bucket and token (the same way)
 
@@ -272,11 +271,11 @@ Run from your own computer (not the droplet). Swap in `staging.coralfanatics.com
 - **The live shop asks shoppers for a PIN:** the preview's Access application still lists the apex (section 2, "The shop", step 2), or an application covers the whole host.
 - **HitPay payments stay unpaid on staging:** the `api/webhooks/hitpay` Bypass application is missing; on either site, check **Security > Events** for blocked calls (Bot Fight Mode, the rate-limiting rule).
 - **Email stopped:** a mail record was changed, proxied or deleted. Compare with the export from section 2 and `docs/planning/domain-and-dns.md`; mail names are always DNS only.
-- **Back out of launch:** set the apex and `www` records back to what the export shows (or re-add the Worker's custom domain), so the preview answers again behind Access.
+- **Back out of launch:** set the apex and `www` records back to what the export shows (or re-add the Worker's custom domain), so the preview answers again behind Access, and follow [launch switch](launch-switch.md), "If it goes wrong".
 
 ## What the shop must decide
 
-- **How staging runs** (launch checklist, "How staging runs"): a temporary second droplet (`<STAGING_IP>` differs) or a staging site block on the production droplet. Either way the staging server's Caddy site address must be `staging.coralfanatics.com.sg`, which `deploy/Caddyfile` doesn't have yet.
+- ~~**How staging runs**~~ **Decided 7 Dec 2026 (developer):** one droplet. It runs first as the pre-launch site at `staging.coralfanatics.com.sg` (`CF_SITE_HOST` in `deploy/.env`, A record `staging` → `<DROPLET_IP>`, Access on), and the same server, database and photo bucket become the live shop on launch day ([launch switch](launch-switch.md)). No second droplet, no extra cost.
 - **Access on production `/admin`**: yes or no (section 5). Yes means every staff email is kept in the Access policy.
 - **Web Analytics**: yes or no (section 6).
 - **Who is allowed through staging's Access**: the owner, the developer and which staff.
