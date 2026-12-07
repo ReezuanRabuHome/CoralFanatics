@@ -155,7 +155,7 @@ enum PendingUploadStatus {
   ATTACHED
 }
 
-/// Photos uploaded but not yet attached to a coral: the per-user holding area (deleted after 24 h if unused).
+/// Photos uploaded but not yet attached to a coral: the per-user holding area (deleted after 24 h if unused), and the shared Photo inbox.
 model PendingUpload {
   id             String              @id @default(cuid(2))
   userId         String
@@ -171,8 +171,27 @@ model PendingUpload {
   warning        String?
   expiresAt      DateTime
   createdAt      DateTime            @default(now())
+  /// Set for a photo uploaded to the shared Photo inbox (never purged after 24 h; not in the per-person 40).
+  inboxBatchId   String?
+  inboxBatch     InboxBatch?         @relation(fields: [inboxBatchId], references: [id], onDelete: Restrict)
+  /// The file's own name (e.g. IMG_4821.jpg), for the inbox's order.
+  fileName       String?
+  /// SHA-256 of the uploaded bytes while the photo sits in the inbox (cleared when it is used): no two the same.
+  inboxHash      String?             @unique
 
   @@index([userId, status])
+  @@index([inboxBatchId, status])
+}
+
+/// One drop or pick of photos into the Photo inbox (photo inbox design, 7 Dec 2026). Its time orders the inbox.
+model InboxBatch {
+  id        String          @id @default(cuid(2))
+  userId    String
+  fileCount Int
+  createdAt DateTime        @default(now())
+  photos    PendingUpload[]
+
+  @@index([createdAt])
 }
 
 // ───────────── Outlets ─────────────
