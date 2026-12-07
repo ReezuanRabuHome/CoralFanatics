@@ -1,5 +1,6 @@
 /**
- * Counted-product journeys (Phase 3 Part 2): the product editor and the brands page, on iPad and phone.
+ * Counted-product journeys (Phase 3 Part 2): the product editor and the brands page, on iPad and phone; and the
+ * Photo inbox (7 Dec): bulk upload, a coral and a product from ticked photos, delete.
  *
  *   DATABASE_URL=$DATABASE_URL_TEST npm run e2e:setup
  *   npm run build && DATABASE_URL=$DATABASE_URL_TEST npm start
@@ -767,6 +768,88 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await staff.waitForURL(new RegExp(`/admin/species/${id}`));
     await staff.getByText("This product is now sold as unique pieces. Add pieces on the Livestock page.").waitFor();
     await staff.getByRole("heading", { level: 1, name: "Journey Single Tang" }).waitFor();
+  });
+
+  // ── Photo inbox (7 Dec): bulk upload, then items made from ticked photos ──
+  const inboxTiles = (page) => page.getByRole("list", { name: "Photos in the inbox" }).getByRole("button");
+  /** Waits until the grid shows `n` photos (it refreshes itself a moment after uploads land). */
+  async function tilesAre(page, n) {
+    await page.waitForFunction((want) => document.querySelectorAll('[aria-label="Photos in the inbox"] button').length === want, n, { timeout: 30_000 });
+  }
+  const tileKey = async (tile) => (await tile.locator("img").getAttribute("src")).replace(/^\/api\/media\/(uploads\/[^/]+)\/.*$/, "$1");
+
+  await check("Photo inbox on iPad: upload three, a repeat is skipped, tick two, New coral has them in tick order, Save and next", async () => {
+    await go(staff, BASE + "/admin/inbox");
+    await staff.getByRole("heading", { level: 1, name: "Photo inbox" }).waitFor();
+    await staff
+      .getByLabel("Add photos")
+      .setInputFiles(["public/photos/chalice-orange-teal.jpg", "public/photos/electric-blue-hermit-crabs.jpg", "public/photos/yellow-watchman-goby.jpg"]);
+    await staff.getByText("Done: 3 of 3 in the inbox.").waitFor({ timeout: 60_000 });
+    await tilesAre(staff, 3);
+    // Ordered by file name within one upload.
+    const names = await inboxTiles(staff).evaluateAll((b) => b.map((x) => x.getAttribute("aria-label").split(",")[0]));
+    expect(names.join("|") === "chalice-orange-teal.jpg|electric-blue-hermit-crabs.jpg|yellow-watchman-goby.jpg", `order: ${names.join(" | ")}`);
+    // The same file again is skipped.
+    await staff.getByLabel("Add photos").setInputFiles("public/photos/chalice-orange-teal.jpg");
+    await staff.getByText("Already in the inbox", { exact: true }).waitFor({ timeout: 30_000 });
+    await staff.getByText("Done: 3 of 4 in the inbox, 1 already there.").waitFor();
+    // An inbox photo is never on the shop's own photo address.
+    const first = await tileKey(inboxTiles(staff).nth(0));
+    const shop = await staff.request.get(`${BASE}/media/${first}/400.webp`);
+    expect(shop.status() === 404, `the shop's /media served an inbox photo (${shop.status()})`);
+    // Tick the third, then the first: that is the photos' order on the coral.
+    const order = [await tileKey(inboxTiles(staff).nth(2)), first];
+    await inboxTiles(staff).nth(2).click();
+    await inboxTiles(staff).nth(0).click();
+    await staff.getByText("2 photos ticked").waitFor();
+    await staff.getByRole("link", { name: "New coral or unique piece" }).click();
+    await staff.waitForURL(/\/admin\/livestock\/new\?inbox=/);
+    await staff.getByText("From the photo inbox").nth(1).waitFor();
+    const placed = await staff
+      .locator("img[src^='/api/media/uploads/']")
+      .evaluateAll((i) => i.map((x) => x.getAttribute("src").replace(/^\/api\/media\/(uploads\/[^/]+)\/.*$/, "$1")));
+    expect(placed.join() === order.join(), `photos placed ${placed.join()} but ticked ${order.join()}`);
+    await staff.getByLabel("Species").fill("Hammer");
+    await staff.getByRole("option", { name: /Hammer Coral/ }).click();
+    await staff.getByLabel("Price (S$)").fill("95");
+    await staff.getByRole("button", { name: "Save and next" }).click();
+    await staff.waitForURL(/\/admin\/inbox\?saved=CF-LPS-\d{4}$/);
+    const code = new URL(staff.url()).searchParams.get("saved");
+    await staff.getByText(`Saved ${code} as a draft.`).waitFor();
+    await tilesAre(staff, 1);
+    await noSidewaysScroll(staff, "photo inbox on iPad");
+    // The coral has both photos, the first ticked as its main photo.
+    await go(staff, `${BASE}/admin/livestock/${code}`);
+    const onCoral = await staff.locator("img[src^='/api/media/uploads/']").evaluateAll((i) => i.map((x) => x.getAttribute("src")));
+    expect(onCoral.length >= 2 && onCoral[0].includes(order[0]), `coral photos: ${onCoral.join(" | ")}`);
+  });
+
+  await check("Photo inbox on a phone: three across, a bar above the menu, New product opens with the photo, Delete asks first", async () => {
+    const p = await fresh(phone);
+    await signIn(p, "staff@e2e.test");
+    await go(p, BASE + "/admin/inbox");
+    await p.getByLabel("Add photos").setInputFiles(["public/photos/acropora-lime.jpg", "public/photos/nyos-quantum-skimmer.jpg"]);
+    await p.getByText("Done: 2 of 2 in the inbox.").waitFor({ timeout: 60_000 });
+    await tilesAre(p, 3);
+    const tops = await inboxTiles(p).evaluateAll((b) => b.map((x) => Math.round(x.getBoundingClientRect().top)));
+    expect(new Set(tops).size === 1, `not three across: tops ${tops.join(", ")}`);
+    await inboxTiles(p).nth(1).click();
+    const bar = await p.getByRole("region", { name: "Ticked photos" }).boundingBox();
+    const nav = await p.getByRole("navigation", { name: "Admin mobile" }).boundingBox();
+    expect(bar && nav && bar.y + bar.height <= nav.y + 1, `the action bar overlaps the menu (${JSON.stringify(bar)} / ${JSON.stringify(nav)})`);
+    await noSidewaysScroll(p, "photo inbox on a phone");
+    await p.getByRole("link", { name: "New product" }).click();
+    await p.waitForURL(/\/admin\/products\/new\?inbox=/);
+    await p.getByText("From the photo inbox").waitFor();
+    await p.getByRole("button", { name: "Save and next" }).waitFor();
+    await go(p, BASE + "/admin/inbox");
+    await inboxTiles(p).nth(1).click();
+    await p.getByRole("button", { name: "Delete", exact: true }).click();
+    await p.getByRole("dialog", { name: "Delete 1 photo?" }).waitFor();
+    await p.getByRole("button", { name: "Delete photos" }).click();
+    await p.getByText("Deleted 1 photo.").waitFor();
+    await tilesAre(p, 2);
+    await p.close();
   });
 
   await check("No JavaScript errors during the product journeys", async () => {

@@ -107,7 +107,7 @@ export function InboxUploader() {
   const finished = ups.length > 0 && !pending;
 
   return (
-    <section aria-label="Add photos" className="mt-6">
+    <section aria-label="Upload photos" className="mt-6">
       <div
         onDragOver={(e) => (e.preventDefault(), setDragging(true))}
         onDragLeave={() => setDragging(false)}
