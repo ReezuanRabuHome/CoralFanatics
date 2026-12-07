@@ -120,3 +120,6 @@ jobs:
       # prisma.config.ts needs a DATABASE_URL to load; this one is never connected to.
       - name: The worker image runs the Prisma CLI
         run: docker run --rm -e DATABASE_URL=postgresql://ci@localhost:5432/ci --entrypoint npx coralfanatics-worker:ci prisma --version
+      # Launch day runs npm run launch:clear-test-orders in the worker image (docs/runbooks/launch-switch.md).
+      - name: The worker image has the launch script
+        run: docker run --rm --entrypoint sh coralfanatics-worker:ci -c 'test -f scripts/launch-clear-test-orders.ts && test -f src/modules/launch/clear-test-orders.ts && test -x node_modules/.bin/tsx && grep -q launch:clear-test-orders package.json'
