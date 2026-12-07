@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { Prisma, type PendingUpload } from "@/generated/prisma/client";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
-import { ALREADY_IN_INBOX, INBOX_FULL, MAX_INBOX } from "./inbox-rules";
+import { ALREADY_IN_INBOX, INBOX_FULL, INBOX_TAKEN, MAX_INBOX } from "./inbox-rules";
 import { PhotoError, processPhoto } from "./process";
 import { deleteQuietly } from "./storage";
 
@@ -140,14 +140,25 @@ export function receiveUpload(
   });
 }
 
-/** Moves the user's ready photos out of the holding area, in the order given. */
+/**
+ * Moves ready photos onto an item, in the order given: the user's own form uploads, and photos from the shared Photo
+ * inbox (anyone's). The take is one conditional update, so when two people save with the same inbox photo at once,
+ * the second waits for the first, finds it gone and is refused (its whole save rolls back).
+ */
 export async function takeReadyUploads(tx: Prisma.TransactionClient, userId: string, uploadIds: string[]): Promise<PendingUpload[]> {
   if (!uploadIds.length) return [];
   if (new Set(uploadIds).size !== uploadIds.length) refuse("Each photo can only be added once.");
-  const rows = await tx.pendingUpload.findMany({ where: { id: { in: uploadIds }, userId, status: "READY", width: { not: null } } });
-  if (rows.length !== new Set(uploadIds).size) refuse("Some photos are no longer available. Upload them again.");
-  const taken = await tx.pendingUpload.updateMany({ where: { id: { in: uploadIds }, userId, status: "READY" }, data: { status: "ATTACHED" } });
-  if (taken.count !== rows.length) refuse("Some photos are no longer available. Upload them again.");
+  const takeable = { id: { in: uploadIds }, status: "READY" as const, OR: [{ userId, inboxBatchId: null }, { inboxBatchId: { not: null } }] };
+  const gone = async () =>
+    refuse(
+      (await tx.pendingUpload.count({ where: { id: { in: uploadIds }, inboxBatchId: { not: null } } }))
+        ? INBOX_TAKEN
+        : "Some photos are no longer available. Upload them again.",
+    );
+  const rows = await tx.pendingUpload.findMany({ where: { ...takeable, width: { not: null } } });
+  if (rows.length !== uploadIds.length) await gone();
+  const taken = await tx.pendingUpload.updateMany({ where: takeable, data: { status: "ATTACHED", inboxHash: null } });
+  if (taken.count !== rows.length) await gone();
   return uploadIds.map((id) => rows.find((r) => r.id === id)!);
 }
 

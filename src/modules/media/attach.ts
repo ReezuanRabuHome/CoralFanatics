@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Actor } from "@/modules/auth/session";
+import { writeAudit } from "@/modules/audit/audit";
 import { refuse } from "@/modules/shared/service";
 import { takeReadyUploads } from "./uploads";
 
@@ -10,7 +11,7 @@ export const MAX_PHOTOS = 8;
 export type PhotoOwner = { specimenId: string } | { productId: string };
 
 /**
- * Moves the actor's ready uploads out of the holding area onto a coral or product, after the ones it
+ * Moves the actor's ready uploads (and any Photo inbox photos) onto a coral or product, after the ones it
  * already has. The first photo of an owner with none is the primary one. Callers take the owner's row lock first.
  * `representativeIds` are upload ids to flag as "Representative photo" (livestock products only; the caller checks).
  */
@@ -41,4 +42,17 @@ export async function attachUploads(
       },
     });
   }
+  const fromInbox = uploads.filter((u) => u.inboxBatchId).length;
+  if (fromInbox)
+    await writeAudit(
+      {
+        actorUserId: actor.id,
+        actorType: "USER",
+        action: "inbox.photos_used",
+        entityType: "photo-inbox",
+        entityId: "inbox",
+        after: { photos: fromInbox, ...owner },
+      },
+      tx,
+    );
 }
