@@ -27,6 +27,7 @@ import {
 } from "./types";
 import { blankRow, rowsFrom, VariantRows, type Row } from "./VariantRows";
 import { ACTION_FAILED } from "@/lib/action-failed";
+import { missingNote, type InboxPick } from "@/modules/media/inbox-rules";
 
 const selectClass = "h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-fg focus:border-focus focus:outline-none disabled:opacity-50";
 /** Options collapse plain spaces, so each level of the category tree is indented with non-breaking spaces. */
@@ -85,6 +86,7 @@ export function ProductForm({
   brands: initialBrands,
   can,
   outlets = [],
+  inbox,
 }: {
   product?: EditorProduct;
   variants?: EditorVariant[];
@@ -97,6 +99,8 @@ export function ProductForm({
   can: EditorCan;
   /** The open outlets: a new size's opening stock goes to the one chosen (the first by default). */
   outlets?: { id: string; name: string }[];
+  /** A new product opened from the Photo inbox: its photos start in place, and Save and next goes back there. */
+  inbox?: InboxPick;
 }) {
   const router = useRouter();
   // Set once React has taken over the page, so the journeys never click a button that does nothing yet.
@@ -147,6 +151,7 @@ export function ProductForm({
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const next = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "next";
     setError(undefined);
     setSaved(undefined);
     if (!name.trim()) return setError("Enter the product name.");
@@ -176,7 +181,7 @@ export function ProductForm({
     try {
       const r = product ? await updateProductAction({ id: product.id, ...input }) : await createProductAction({ ...input, uploadIds: uploads.ids });
       if (!r.ok) return setError(r.error);
-      if (!product) return router.push(`/admin/products/${(r as unknown as { id: string }).id}`);
+      if (!product) return router.push(next ? "/admin/inbox?saved=product" : `/admin/products/${(r as unknown as { id: string }).id}`);
       setSaved(["Saved.", ...((r as unknown as { notes?: string[] }).notes ?? [])]);
       setDirty(false);
       router.refresh();
@@ -200,6 +205,7 @@ export function ProductForm({
       >
         <div aria-live="polite" className="space-y-3">
           {error && <Alert>{error}</Alert>}
+          {inbox && inbox.missing > 0 && <Alert tone="info">{missingNote(inbox.missing)}</Alert>}
           {saved && (
             <Alert tone="success" role="status">
               {saved.map((s) => (
@@ -267,7 +273,7 @@ export function ProductForm({
             </div>
           ) : (
             <div data-no-dirty>
-              <PhotoPicker max={8} onChange={onPhotos} />
+              <PhotoPicker max={8} onChange={onPhotos} initial={inbox?.photos} />
             </div>
           )}
         </Section>
@@ -332,11 +338,20 @@ export function ProductForm({
         </Section>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="lg" disabled={busy || switching || uploads.busy}>
+          {inbox && !product && (
+            <Button type="submit" value="next" size="lg" disabled={busy || switching || uploads.busy}>
+              Save and next
+            </Button>
+          )}
+          <Button type="submit" variant={inbox && !product ? "outline" : "primary"} size="lg" disabled={busy || switching || uploads.busy}>
             {busy ? "Saving…" : product ? "Save changes" : "Create product"}
           </Button>
           {uploads.busy && <p className="text-[13px] text-fg-2">Waiting for photos to finish uploading…</p>}
-          {!product && <p className="text-[13px] text-fg-2">It starts as a draft. Publish it from its page.</p>}
+          {!product && (
+            <p className="text-[13px] text-fg-2">
+              It starts as a draft. Publish it from its page.{inbox ? " Save and next goes back to the photo inbox." : ""}
+            </p>
+          )}
         </div>
       </form>
 

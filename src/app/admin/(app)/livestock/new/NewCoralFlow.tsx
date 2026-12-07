@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { ChevronLeft, Plus } from "lucide-react";
 import { PhotoPicker } from "@/components/admin/PhotoPicker";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { parseDollars } from "@/lib/money";
 import { createCoralAction } from "@/modules/livestock/actions";
+import { missingNote, type InboxPick } from "@/modules/media/inbox-rules";
 import type { CategoryOption } from "../../species/unique-category-options";
 import { SpeciesForm } from "../../species/SpeciesForm";
 import { ACTION_FAILED } from "@/lib/action-failed";
@@ -25,6 +27,7 @@ export function NewCoralFlow({
   canPublish,
   outlets,
   defaultOutletId,
+  inbox,
 }: {
   species: SpeciesOption[];
   categories: CategoryOption[];
@@ -33,6 +36,8 @@ export function NewCoralFlow({
   outlets: { id: string; name: string }[];
   /** The outlet this person last used, else the first open one. */
   defaultOutletId: string;
+  /** Opened from the Photo inbox: its photos start in place, and Save and next goes back there. */
+  inbox?: InboxPick;
 }) {
   const router = useRouter();
   const [species, setSpecies] = useState(initial);
@@ -50,7 +55,7 @@ export function NewCoralFlow({
     return (q ? species.filter((s) => `${s.name} ${s.scientificName ?? ""}`.toLowerCase().includes(q)) : species).slice(0, 8);
   }, [query, species]);
 
-  async function save(e: React.FormEvent<HTMLFormElement>, publish: boolean) {
+  async function save(e: React.FormEvent<HTMLFormElement>, publish: boolean, next: boolean) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const priceCents = parseDollars(String(f.get("price") ?? ""));
@@ -72,26 +77,41 @@ export function NewCoralFlow({
         setSaving(false);
         return setError(r.error);
       }
-      router.push(`/admin/livestock/${(r as unknown as { code: string }).code}`);
+      const savedCode = (r as unknown as { code: string }).code;
+      router.push(next ? `/admin/inbox?saved=${savedCode}` : `/admin/livestock/${savedCode}`);
     } catch {
       setSaving(false);
       setError(ACTION_FAILED);
     }
   }
 
-  const submitter = (e: React.FormEvent<HTMLFormElement>) => ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "publish";
+  const submitter = (e: React.FormEvent<HTMLFormElement>) => ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
 
   const marine = chosen ? categories.some((c) => c.top === "marine-life" && c.group === chosen.categoryPath.split(" › ")[0]) : false;
   return (
     <>
+      {inbox && (
+        <Link href="/admin/inbox" className="inline-flex min-h-11 items-center gap-1 text-fg-2 hover:text-fg">
+          <ChevronLeft className="size-4" aria-hidden />
+          Photo inbox
+        </Link>
+      )}
       <h1 className="font-heading text-[30px] leading-tight font-medium">{marine ? "New piece" : "New coral"}</h1>
       <p className="mt-1 text-fg-2">Photos, species and price. The ID is given when you save.</p>
-      <form onSubmit={(e) => save(e, submitter(e))} className="mt-6 space-y-6" noValidate>
+      <form
+        onSubmit={(e) => {
+          const v = submitter(e);
+          return save(e, v === "publish", v === "next");
+        }}
+        className="mt-6 space-y-6"
+        noValidate
+      >
         {error && <Alert>{error}</Alert>}
+        {inbox && inbox.missing > 0 && <Alert tone="info">{missingNote(inbox.missing)}</Alert>}
 
         <Card className="p-4 sm:p-5">
           <h2 className="mb-3 text-[16px] font-semibold">1. Photos</h2>
-          <PhotoPicker max={8} onChange={onPhotos} />
+          <PhotoPicker max={8} onChange={onPhotos} initial={inbox?.photos} />
         </Card>
 
         <Card className="p-4 sm:p-5">
@@ -190,15 +210,27 @@ export function NewCoralFlow({
         </Card>
 
         <div className="flex flex-wrap items-center gap-3">
+          {inbox && (
+            <Button type="submit" value="next" size="lg" disabled={saving || uploads.busy}>
+              Save and next
+            </Button>
+          )}
           <Button type="submit" value="draft" variant="outline" size="lg" disabled={saving || uploads.busy}>
             Save as draft
           </Button>
           {canPublish && (
-            <Button type="submit" value="publish" size="lg" disabled={saving || uploads.busy || uploads.ids.length === 0}>
+            <Button
+              type="submit"
+              value="publish"
+              variant={inbox ? "outline" : "primary"}
+              size="lg"
+              disabled={saving || uploads.busy || uploads.ids.length === 0}
+            >
               Publish now
             </Button>
           )}
           <p className="text-[13px] text-fg-2">
+            {inbox && !uploads.busy ? "Save and next saves a draft and goes back to the photo inbox. " : ""}
             {uploads.busy
               ? "Waiting for photos to finish uploading…"
               : !canPublish

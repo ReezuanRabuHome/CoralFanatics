@@ -8,3 +8,14 @@ export const INBOX_FULL = "The inbox is full (2,000 photos). Turn some into item
 export const INBOX_TAKEN = "Someone has just used or deleted one of these photos. Go back to the photo inbox and tick them again.";
 /** Photos per item, as in the forms (MAX_PHOTOS in attach.ts). */
 export const PHOTOS_PER_ITEM = 8;
+
+/** Photos ticked in the inbox, as a form receives them, and how many of those ticked are no longer there. */
+export type InboxPick = { photos: { uploadId: string; keyBase: string }[]; missing: number };
+
+/** Read from the address (?inbox=id1,id2): at most PHOTOS_PER_ITEM ids, in the order ticked. */
+export const inboxIdsFrom = (param: string | string[] | undefined): string[] =>
+  typeof param === "string" ? param.split(",").filter(Boolean).slice(0, PHOTOS_PER_ITEM) : [];
+
+/** The line shown when some ticked photos were used or deleted by someone else before the form opened. */
+export const missingNote = (n: number) =>
+  `${n === 1 ? "One photo you ticked is" : `${n} photos you ticked are`} no longer in the inbox. Someone else used or deleted ${n === 1 ? "it" : "them"}.`;

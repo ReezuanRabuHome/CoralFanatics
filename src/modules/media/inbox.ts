@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, requireCan, run, type Result } from "@/modules/shared/service";
-import { MAX_INBOX, PHOTOS_PER_ITEM } from "./inbox-rules";
+import { inboxIdsFrom, MAX_INBOX, PHOTOS_PER_ITEM, type InboxPick } from "./inbox-rules";
 import { deleteQuietly } from "./storage";
 
 /**
@@ -101,4 +101,12 @@ export function deleteInboxPhotos(actor: Actor, input: unknown): Promise<Result<
     for (const g of gone) if (g.keyBase) await deleteQuietly(g.keyBase);
     return { deleted: gone.length };
   });
+}
+
+/** For the New coral and New product pages: the photos ticked in the inbox (?inbox=…), or undefined when none were. */
+export async function inboxPick(actor: Actor, param: string | string[] | undefined): Promise<InboxPick | undefined> {
+  const ids = inboxIdsFrom(param);
+  if (!ids.length) return undefined;
+  const r = await inboxPhotosFor(actor, ids);
+  return r.ok ? { photos: r.photos.map((p) => ({ uploadId: p.id, keyBase: p.keyBase })), missing: r.missing } : undefined;
 }
