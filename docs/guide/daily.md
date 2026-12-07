@@ -43,6 +43,19 @@ Equipment, additives, food, and fish and invertebrates sold by quantity are prod
 
 Stock at the other outlet is added with **Receive stock** (see "Receiving a delivery").
 
+## Photo inbox
+
+Use the inbox to put many photos on the site first and turn them into corals and products later. Everyone who adds items sees the same inbox, so the Owner can upload on a phone and Staff can name the photos later on the shop computer. Inbox photos are never shown on the shop.
+
+1. Go to **Photo inbox** (under **Products** in the menu; on a phone it is under **More**).
+2. Press **Add photos** and pick several at once from the gallery or a folder. On a computer you can also drag a pile of photos, or a whole folder, onto the page.
+3. Each file shows how it is going. Two upload at a time. Keep the page open until they finish: leaving stops the ones that haven't started. A photo already in the inbox is skipped and says **Already in the inbox**.
+4. Tick the photos of one piece, in the order you want them. The first ticked is the main photo. Up to 8.
+5. Press **New coral or unique piece** or **New product**. The usual form opens with those photos in place. Fill it in as usual, then press **Save and next** to save it and go straight back to the inbox. For a coral, **Save and next** saves a draft.
+6. To remove photos you won't use, tick them, press **Delete** and confirm. They are gone for everyone.
+
+Photos stay in the inbox until they are used or deleted. It holds up to 2,000. If someone else uses a photo you ticked at the same moment, saving says so: go back to the inbox and tick again.
+
 ## Moving items between outlets
 
 The shop has two outlets, Changi Road (Hexacube) and Yishun. Every coral, and every unit of stock, is at one of them, and shoppers see where ("At Yishun", "In stock at Changi Road, Yishun"). When you carry something to the other outlet, record it so the shop stays right.

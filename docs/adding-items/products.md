@@ -34,6 +34,8 @@ For each product, note down:
 6. Fill in the description, highlights, specifications and care details if you have them.
 7. Press **Create product**. The product is saved as a draft, and you land on its page.
 
+Many photos at once: upload them all to the **Photo inbox** first, then tick the photos of one product and press **New product**. The form opens with them in place; **Save and next** saves it and takes you back to the inbox for the next one. See "Photo inbox" in the admin guide ([daily.md](../guide/daily.md)).
+
 ## Draft and published
 
 A draft is only seen in the admin. Shoppers can't see it yet, so you can save it half-finished and come back to it.

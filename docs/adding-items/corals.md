@@ -37,6 +37,8 @@ The ID, such as CF-SPS-0142, is given when the coral is saved. You don't choose 
 
 A piece can be saved as a draft and finished later. It goes on sale when it is published, and publishing needs at least one photo. For more pieces of the same species, open a coral and press **Duplicate as new coral**: it keeps the species and outlet, you add the new photos and price, and it is saved as a draft.
 
+Many photos at once: upload them all to the **Photo inbox** (in the admin menu under Products), from the phone's gallery or a folder on the computer. Then tick the photos of one piece and press **New coral or unique piece**: the form opens with them in place, and **Save and next** saves a draft and takes you back to the inbox for the next piece. See "Photo inbox" in the admin guide ([daily.md](../guide/daily.md)).
+
 Unique fish and invertebrates (one animal, one ID) are added the same way, with **New piece**. Everything sold by quantity (equipment, additives, and fish and invertebrates without their own ID) is a counted product: see [Adding products](products.md).
 
 ## 3. Photos
