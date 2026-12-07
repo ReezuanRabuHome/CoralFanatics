@@ -2,6 +2,8 @@
 
 The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vlqq6`**, frozen at the owner-approved Phase 1 design (`6220c0c`, release `Phase1-Approved`) until the Phase 7 staging server. All Phase 2 work is on **`claude/magical-mayer-s0l9n4`**. There is no `main` yet (created in Phase 7 for the deploy flow).
 
+**First setup of the droplet (7 Dec):** every step from the empty droplet to the pre-launch site at `staging.coralfanatics.com.sg`, on one page with full paths: `docs/runbooks/first-setup-one-page.md`.
+
 ## Done so far
 1. **Planning (Deliverables 1–10)**, approved by the developer: `docs/planning/README.md`.
 2. **Brand audit** from the real logo: gold `#EBC455`, clownfish orange `#E2762E`. Interim transparent logo and clownfish mark in `assets/brand/`; a vector redraw is recommended before print/launch.

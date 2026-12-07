@@ -1,5 +1,7 @@
 # Deploy: the first time and each new version
 
+> **First setup of the droplet as the pre-launch site, every step on one page with full paths:** [first-setup-one-page.md](first-setup-one-page.md).
+
 ## When to use this
 
 - **First deploy:** putting the shop on a new DigitalOcean droplet for the first time. On the shop's droplet (created 7 Dec 2026) this is the **pre-launch site** at `staging.coralfanatics.com.sg`: see "First deploy (the pre-launch site on the staging address)" below.
