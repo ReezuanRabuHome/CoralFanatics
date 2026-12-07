@@ -1,6 +1,6 @@
 # Photo inbox
 
-**Status:** approach agreed with the developer on 7 Dec 2026, waiting for approval of this design. Photos only: video was considered and left for later (see "Not now").
+**Status:** approved by the developer on 7 Dec 2026. Photos only: video was considered and left for later (see "Not now").
 
 ## Why
 
