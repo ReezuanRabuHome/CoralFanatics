@@ -10,7 +10,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { ACTION_FAILED } from "@/lib/action-failed";
 import { cn } from "@/lib/cn";
 import { deleteInboxPhotosAction } from "@/modules/media/actions";
-import { PHOTOS_PER_ITEM } from "@/modules/media/inbox-rules";
+import { MAX_DELETE, PHOTOS_PER_ITEM } from "@/modules/media/inbox-rules";
 import { InboxUploader } from "./InboxUploader";
 
 export type InboxTile = { id: string; keyBase: string; fileName: string; addedBy: string; added: string; warning: string | null };
@@ -129,6 +129,7 @@ export function InboxView({ photos, savedNote }: { photos: InboxTile[]; savedNot
             <p className="mr-auto font-semibold">
               {plural(ticked.length, "photo")} ticked
               {tooMany && <span className="block text-[13px] font-normal text-attention">Up to {PHOTOS_PER_ITEM} photos per item.</span>}
+              {ticked.length > MAX_DELETE && <span className="block text-[13px] font-normal text-attention">Delete up to {MAX_DELETE} photos at a time.</span>}
             </p>
             {tooMany ? (
               <>
@@ -147,7 +148,7 @@ export function InboxView({ photos, savedNote }: { photos: InboxTile[]; savedNot
                 </Button>
               </>
             )}
-            <Button variant="danger" onClick={() => (setError(undefined), setConfirm(true))}>
+            <Button variant="danger" disabled={ticked.length > MAX_DELETE} onClick={() => (setError(undefined), setConfirm(true))}>
               Delete
             </Button>
             <Button variant="ghost" onClick={() => setTicked([])}>

@@ -4,10 +4,14 @@
  */
 export const MAX_INBOX = 2000;
 /** The server's photo line is full (process.ts PHOTO_QUEUE_FULL): the inbox's uploads wait and try again by themselves. */
+/** An upload address used after its 10 minutes (uploads.ts). The inbox's uploads ask for a new one. */
+export const SLOT_EXPIRED = "This upload address has expired.";
 export const SERVER_BUSY = "Too many photos are uploading at once. Please wait a moment and try again.";
 export const ALREADY_IN_INBOX = "Already in the inbox.";
 export const INBOX_FULL = "The inbox is full (2,000 photos). Turn some into items or delete some first.";
 export const INBOX_TAKEN = "Someone has just used or deleted one of these photos. Go back to the photo inbox and tick them again.";
+/** Photos per delete: each is several files to remove, and the request has to finish in good time. */
+export const MAX_DELETE = 100;
 /** Photos per item, as in the forms (MAX_PHOTOS in attach.ts). */
 export const PHOTOS_PER_ITEM = 8;
 

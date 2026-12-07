@@ -49,10 +49,10 @@ Use the inbox to put many photos on the site first and turn them into corals and
 
 1. Go to **Photo inbox** (under **Products** in the menu; on a phone it is under **More**).
 2. Press **Add photos** and pick several at once from the gallery or a folder. On a computer you can also drag a pile of photos, or a whole folder, onto the page.
-3. Each file shows how it is going. Two upload at a time. Keep the page open until they finish: leaving stops the ones that haven't started. A photo already in the inbox is skipped and says **Already in the inbox**.
+3. Each file shows how it is going. Two upload at a time. Keep the page open until they finish: leaving stops the ones that haven't started. A photo already in the inbox is skipped and says **Already in the inbox**, so adding the same photos or folder again is safe.
 4. Tick the photos of one piece, in the order you want them. The first ticked is the main photo. Up to 8.
 5. Press **New coral or unique piece** or **New product**. The usual form opens with those photos in place. Fill it in as usual, then press **Save and next** to save it and go straight back to the inbox. For a coral, **Save and next** saves a draft.
-6. To remove photos you won't use, tick them, press **Delete** and confirm. They are gone for everyone.
+6. To remove photos you won't use, tick them (up to 100 at a time), press **Delete** and confirm. They are gone for everyone.
 
 Photos stay in the inbox until they are used or deleted. It holds up to 2,000. If someone else uses a photo you ticked at the same moment, saving says so: go back to the inbox and tick again.
 

@@ -824,14 +824,39 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     expect(onCoral.length >= 2 && onCoral[0].includes(order[0]), `coral photos: ${onCoral.join(" | ")}`);
   });
 
+  await check("Photo inbox: leaving through a link while photos are uploading asks first, and staying keeps them going (review I2)", async () => {
+    await go(staff, BASE + "/admin/inbox");
+    await staff.getByText("Adding the same photos or folder again is safe: photos already in the inbox are skipped.").waitFor();
+    await inboxTiles(staff).nth(0).click();
+    const asked = [];
+    const answer = (d) => (asked.push(d.message()), d.dismiss());
+    staff.on("dialog", answer);
+    try {
+      await staff.getByLabel("Add photos").setInputFiles(["public/photos/acropora-frag-yellow-purple.jpg", "public/photos/ricordea-yuma-orange.jpg"]);
+      await staff.getByText(/^Uploading: /).waitFor();
+      await staff.getByRole("link", { name: "New coral or unique piece" }).click();
+      const until = Date.now() + 5000;
+      while (!asked.length && Date.now() < until) await staff.waitForTimeout(100);
+      expect(
+        asked.some((m) => /Photos are still uploading/.test(m)),
+        `no question before leaving (asked: ${asked.join(" | ") || "nothing"})`,
+      );
+      expect(/\/admin\/inbox$/.test(staff.url()), `left the inbox anyway: ${staff.url()}`);
+      await staff.getByText("Done: 2 of 2 in the inbox.").waitFor({ timeout: 60_000 });
+      await tilesAre(staff, 3);
+    } finally {
+      staff.off("dialog", answer);
+    }
+  });
+
   await check("Photo inbox on a phone: three across, a bar above the menu, New product opens with the photo, Delete asks first", async () => {
     const p = await fresh(phone);
     await signIn(p, "staff@e2e.test");
     await go(p, BASE + "/admin/inbox");
     await p.getByLabel("Add photos").setInputFiles(["public/photos/acropora-lime.jpg", "public/photos/nyos-quantum-skimmer.jpg"]);
     await p.getByText("Done: 2 of 2 in the inbox.").waitFor({ timeout: 60_000 });
-    await tilesAre(p, 3);
-    const tops = await inboxTiles(p).evaluateAll((b) => b.map((x) => Math.round(x.getBoundingClientRect().top)));
+    await tilesAre(p, 5);
+    const tops = await inboxTiles(p).evaluateAll((b) => b.slice(0, 3).map((x) => Math.round(x.getBoundingClientRect().top)));
     expect(new Set(tops).size === 1, `not three across: tops ${tops.join(", ")}`);
     await inboxTiles(p).nth(1).click();
     const bar = await p.getByRole("region", { name: "Ticked photos" }).boundingBox();
@@ -848,7 +873,7 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await p.getByRole("dialog", { name: "Delete 1 photo?" }).waitFor();
     await p.getByRole("button", { name: "Delete photos" }).click();
     await p.getByText("Deleted 1 photo.").waitFor();
-    await tilesAre(p, 2);
+    await tilesAre(p, 4);
     await p.close();
   });
 

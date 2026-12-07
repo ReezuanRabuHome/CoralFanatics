@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ImagePlus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { filesFromDataTransfer, isPhotoFile, sha256Hex, typeOf, UPLOADS_AT_ONCE, uploadOne } from "@/components/admin/inbox/upload-queue";
+import { filesFromDataTransfer, isPhotoFile, sha256Hex, typeOf, UPLOADS_AT_ONCE, uploadOne, warnBeforeLeaving } from "@/components/admin/inbox/upload-queue";
 import { limitConcurrency } from "@/lib/queue";
 import { ACTION_FAILED } from "@/lib/action-failed";
 import { startInboxBatchAction } from "@/modules/media/actions";
@@ -12,7 +12,10 @@ import { cn } from "@/lib/cn";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 type State = "waiting" | "uploading" | "ready" | "duplicate" | "error";
-type Up = { key: string; file: File; state: State; batchId?: string; error?: string; warning?: string; retry?: boolean };
+type Up = { key: string; file: File; order: number; state: State; batchId?: string; error?: string; warning?: string; retry?: boolean };
+
+/** Asked before an in-app link is followed while files are still to send (the browser asks on reload or close). */
+export const LEAVE_WARNING = "Photos are still uploading. Leaving this page stops the ones that haven't started. Leave anyway?";
 
 const STATE_TEXT: Record<Exclude<State, "error">, string> = {
   waiting: "Waiting",
@@ -32,22 +35,36 @@ export function InboxUploader() {
   const [dragging, setDragging] = useState(false);
   const seq = useRef(0);
   const run = useRef(limitConcurrency(UPLOADS_AT_ONCE));
-  const left = useRef(false);
+  // The page: aborted when it is left, which stops every file still to send.
+  const page = useRef(new AbortController());
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const pending = ups.some((u) => u.state === "waiting" || u.state === "uploading");
   useEffect(() => {
-    left.current = false;
+    page.current = new AbortController();
+    const current = page.current;
     return () => {
-      left.current = true;
+      current.abort();
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
   }, []);
   useEffect(() => {
     if (!pending) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    // Links inside the admin change pages without unloading, so the browser wouldn't ask: ask here.
+    const guard = (e: MouseEvent) => {
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (!a || a.getAttribute("target") === "_blank" || e.defaultPrevented) return;
+      if (!window.confirm(LEAVE_WARNING)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("click", guard, true);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeLeaving);
+      document.removeEventListener("click", guard, true);
+    };
   }, [pending]);
 
   const patch = (key: string, p: Partial<Up>) => setUps((l) => l.map((u) => (u.key === key ? { ...u, ...p } : u)));
@@ -61,16 +78,17 @@ export function InboxUploader() {
 
   function send(u: Up) {
     patch(u.key, { state: "waiting", error: undefined });
+    const signal = page.current.signal;
     run.current(async () => {
-      if (left.current) return;
+      if (signal.aborted) return;
       patch(u.key, { state: "uploading" });
       const sha256 = await sha256Hex(u.file).catch(() => undefined);
       const r = await uploadOne(
         { name: u.file.name, type: typeOf(u.file.name, u.file.type), size: u.file.size, body: u.file },
-        { batchId: u.batchId!, ...(sha256 ? { sha256 } : {}) },
+        { batchId: u.batchId!, seq: u.order, signal, ...(sha256 ? { sha256 } : {}) },
         { fetch: (...a) => fetch(...a), wait: (ms) => new Promise((ok) => setTimeout(ok, ms)) },
       );
-      if (left.current) return;
+      if (r.state === "stopped" || signal.aborted) return;
       if (r.state === "error") patch(u.key, { state: "error", error: r.error, retry: true });
       else patch(u.key, { state: r.state, warning: r.state === "ready" ? r.warning : undefined });
       if (r.state === "ready") refreshSoon();
@@ -79,12 +97,12 @@ export function InboxUploader() {
 
   async function add(files: File[]) {
     const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    const made: Up[] = sorted.map((file) => {
+    const made: Up[] = sorted.map((file, order) => {
       const key = `u${++seq.current}`;
-      if (!isPhotoFile(file.name, file.type)) return { key, file, state: "error", error: "Use a JPEG, PNG or WebP photo." };
-      if (file.size > MAX_BYTES) return { key, file, state: "error", error: "Photos can be up to 25 MB." };
-      if (file.size === 0) return { key, file, state: "error", error: "The file is empty." };
-      return { key, file, state: "waiting" };
+      if (!isPhotoFile(file.name, file.type)) return { key, file, order, state: "error", error: "Use a JPEG, PNG or WebP photo." };
+      if (file.size > MAX_BYTES) return { key, file, order, state: "error", error: "Photos can be up to 25 MB." };
+      if (file.size === 0) return { key, file, order, state: "error", error: "The file is empty." };
+      return { key, file, order, state: "waiting" };
     });
     setUps((l) => [...l, ...made]);
     const good = made.filter((u) => u.state === "waiting");
@@ -136,7 +154,10 @@ export function InboxUploader() {
           </label>
           <p className="hidden text-fg-2 sm:block">or drag photos or a whole folder here.</p>
         </div>
-        <p className="mt-2 text-[13px] text-fg-2">JPEG, PNG or WebP, up to 25 MB each. The inbox holds up to 2,000 photos.</p>
+        <p className="mt-2 text-[13px] text-fg-2">
+          JPEG, PNG or WebP, up to 25 MB each. The inbox holds up to 2,000 photos. Adding the same photos or folder again is safe: photos already in the inbox
+          are skipped.
+        </p>
       </div>
 
       {ups.length > 0 && (
