@@ -1,4 +1,4 @@
-import { ALREADY_IN_INBOX } from "@/modules/media/inbox-rules";
+import { ALREADY_IN_INBOX, SERVER_BUSY } from "@/modules/media/inbox-rules";
 
 /**
  * The Photo inbox's uploads, in the browser. Each file asks for a one-time address (with its batch, name and, when
@@ -23,30 +23,38 @@ const read = async (res: Response) => (await res.json().catch(() => ({}))) as { 
 
 export async function uploadOne(file: UploadFile, opts: { batchId: string; sha256?: string }, deps: Deps): Promise<UploadResult> {
   try {
-    const s = await read(
-      await deps.fetch("/api/uploads", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          contentType: file.type,
-          size: file.size,
-          inbox: { batchId: opts.batchId, fileName: file.name, ...(opts.sha256 ? { sha256: opts.sha256 } : {}) },
+    for (let tries = 1; ; tries++) {
+      const s = await read(
+        await deps.fetch("/api/uploads", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            contentType: file.type,
+            size: file.size,
+            inbox: { batchId: opts.batchId, fileName: file.name, ...(opts.sha256 ? { sha256: opts.sha256 } : {}) },
+          }),
         }),
-      }),
-    );
-    if (s.error === ALREADY_IN_INBOX) return { state: "duplicate" };
-    if (!s.ok || !s.uploadUrl) return { state: "error", error: s.error ?? "Couldn't start the upload." };
-    for (let attempt = 1; ; attempt++) {
-      const put = await deps.fetch(s.uploadUrl, { method: "PUT", headers: { "content-type": file.type }, body: file.body });
-      if (put.status === 503 && attempt < BUSY_TRIES) {
-        const after = Number(put.headers.get("retry-after"));
-        await deps.wait(after > 0 ? after * 1000 : BUSY_WAIT_MS);
-        continue;
+      );
+      if (s.error === ALREADY_IN_INBOX) return { state: "duplicate" };
+      if (!s.ok || !s.uploadUrl) return { state: "error", error: s.error ?? "Couldn't start the upload." };
+      for (; ; tries++) {
+        const put = await deps.fetch(s.uploadUrl, { method: "PUT", headers: { "content-type": file.type }, body: file.body });
+        if (put.status === 503 && tries < BUSY_TRIES) {
+          // Refused before the bytes were read: the address is still good.
+          const after = Number(put.headers.get("retry-after"));
+          await deps.wait(after > 0 ? after * 1000 : BUSY_WAIT_MS);
+          continue;
+        }
+        const r = await read(put);
+        if (r.error === ALREADY_IN_INBOX) return { state: "duplicate" };
+        if (r.error === SERVER_BUSY && tries < BUSY_TRIES) {
+          // Several arrived together and the line filled while the bytes were read: that address is used up, so ask again.
+          await deps.wait(BUSY_WAIT_MS);
+          break;
+        }
+        if (!r.ok) return { state: "error", error: r.error ?? DROPPED };
+        return { state: "ready", ...(r.warning ? { warning: r.warning } : {}) };
       }
-      const r = await read(put);
-      if (r.error === ALREADY_IN_INBOX) return { state: "duplicate" };
-      if (!r.ok) return { state: "error", error: r.error ?? DROPPED };
-      return { state: "ready", ...(r.warning ? { warning: r.warning } : {}) };
     }
   } catch {
     return { state: "error", error: DROPPED };

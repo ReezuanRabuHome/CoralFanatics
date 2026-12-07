@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { filesFromDataTransfer, isPhotoFile, sha256Hex, uploadOne } from "@/components/admin/inbox/upload-queue";
-import { ALREADY_IN_INBOX } from "@/modules/media/inbox-rules";
+import { ALREADY_IN_INBOX, SERVER_BUSY } from "@/modules/media/inbox-rules";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -34,6 +34,14 @@ describe("uploadOne", () => {
     expect(waits).toEqual([5000, 5000]);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/uploads", "PUT /api/uploads/tok", "PUT /api/uploads/tok", "PUT /api/uploads/tok"]);
     expect(calls[0]!.body).toEqual({ contentType: "image/jpeg", size: 3, inbox: { batchId: "b1", fileName: "IMG_0001.jpg", sha256: "f".repeat(64) } });
+  });
+
+  test("a busy refusal after the bytes were read (the address is then gone) starts again with a new address, by itself", async () => {
+    const { f, calls } = fakeFetch([slot, () => json({ ok: false, error: SERVER_BUSY }, 400), slot, () => json({ ok: true, uploadId: "u1" })]);
+    const waits: number[] = [];
+    expect(await uploadOne(file, { batchId: "b1" }, { fetch: f, wait: async (ms) => void waits.push(ms) })).toEqual({ state: "ready" });
+    expect(waits).toEqual([5000]);
+    expect(calls.map((c) => c.method)).toEqual(["POST", "PUT", "POST", "PUT"]);
   });
 
   test("a file already in the inbox is skipped without sending it", async () => {

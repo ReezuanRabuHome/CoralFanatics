@@ -3,6 +3,8 @@
  * Design: docs/superpowers/specs/2026-12-07-photo-inbox-design.md.
  */
 export const MAX_INBOX = 2000;
+/** The server's photo line is full (process.ts PHOTO_QUEUE_FULL): the inbox's uploads wait and try again by themselves. */
+export const SERVER_BUSY = "Too many photos are uploading at once. Please wait a moment and try again.";
 export const ALREADY_IN_INBOX = "Already in the inbox.";
 export const INBOX_FULL = "The inbox is full (2,000 photos). Turn some into items or delete some first.";
 export const INBOX_TAKEN = "Someone has just used or deleted one of these photos. Go back to the photo inbox and tick them again.";

@@ -1,6 +1,7 @@
 import "server-only";
 import sharp, { type Metadata, type Sharp } from "sharp";
 import { limitConcurrency, QueueFullError } from "@/lib/queue";
+import { SERVER_BUSY } from "./inbox-rules";
 import { deleteQuietly, mediaStorage, type MediaStorage } from "./storage";
 import { WIDTHS } from "./widths";
 
@@ -28,7 +29,7 @@ const MAX_PIXELS = 50_000_000;
  * reads the body, and processPhoto refuses again in case several arrive together).
  */
 export const MAX_WAITING_PHOTOS = 4;
-export const PHOTO_QUEUE_FULL = "Too many photos are uploading at once. Please wait a moment and try again.";
+export const PHOTO_QUEUE_FULL = SERVER_BUSY;
 const oneAtATime = limitConcurrency(1, { maxWaiting: MAX_WAITING_PHOTOS });
 
 /** True when a photo sent now would be refused: one is being processed and MAX_WAITING_PHOTOS are waiting. */
