@@ -7,7 +7,7 @@ import { ENV_KEYS } from "@/env";
  * - .env.production: the app and the worker, every setting src/env.ts reads, nothing else;
  * - db.env: the database container, its password only;
  * - backup.env: deploy/backup.sh on the host only, never a container;
- * - .env: what docker compose fills into the compose file (the image tag).
+ * - .env: what docker compose fills into the compose file (the image tag and the site's address).
  * A line is `KEY=value` or, for an optional setting left at its default, `# KEY=`.
  */
 const setting = /^(# )?([A-Z][A-Z0-9_]*)=(.*)$/;
@@ -36,7 +36,6 @@ const BACKUP_READS = [...readFileSync("deploy/backup.sh", "utf8").matchAll(/\bse
 /** The only settings that carry a value in the templates: none of them is a secret. */
 const FILLED: Record<string, string> = {
   NODE_ENV: "production",
-  BETTER_AUTH_URL: "https://coralfanatics.com.sg",
   MEDIA_DRIVER: "r2",
   SITE_INDEXABLE: "false",
   HITPAY_API_BASE: "https://api.hit-pay.com",
@@ -102,9 +101,9 @@ describe("deploy/backup.env.example (backup.sh on the host)", () => {
 });
 
 describe("deploy/.env.example (compose's own variables)", () => {
-  test("holds the image tag only, with no default", () => {
-    expect(COMPOSE_VARS.keys).toEqual(["CF_IMAGE_TAG"]);
-    expect(COMPOSE_VARS.entries[0]!.value).toBe("");
+  test("holds the image tag and the site's address only, with no defaults", () => {
+    expect(COMPOSE_VARS.keys).toEqual(["CF_IMAGE_TAG", "CF_SITE_HOST", "CF_REDIRECT_HOSTS"]);
+    for (const e of COMPOSE_VARS.entries) expect(e.value, e.key).toBe("");
   });
 });
 
@@ -124,6 +123,25 @@ describe("deploy/docker-compose.prod.yml", () => {
       .split("\n")
       .filter((l) => !/^\s*#/.test(l));
     expect(config.join("\n")).not.toContain("backup.env");
+  });
+
+  test("one address for the whole site: Caddy, and the app's and worker's BETTER_AUTH_URL, come from CF_SITE_HOST (launch switch)", () => {
+    const text = readFileSync("deploy/docker-compose.prod.yml", "utf8");
+    // Set by compose, so the template leaves it commented out (a value there would be overridden anyway).
+    expect(APP.entries.find((e) => e.key === "BETTER_AUTH_URL")).toEqual({ key: "BETTER_AUTH_URL", commented: true, value: "" });
+    expect(text.match(/^ {6}BETTER_AUTH_URL: https:\/\/\$\{CF_SITE_HOST:\?[^}]+\}$/gm)?.length).toBe(2);
+    expect(text).toMatch(/^ {6}CF_SITE_HOST: \$\{CF_SITE_HOST:\?[^}]+\}$/m);
+    expect(text).toMatch(/^ {6}CF_REDIRECT_HOSTS: \$\{CF_REDIRECT_HOSTS:-\}$/m);
+    const caddy = readFileSync("deploy/Caddyfile", "utf8");
+    expect(caddy).toMatch(/^\{\$CF_SITE_HOST\} \{\$CF_REDIRECT_HOSTS\} \{$/m);
+    expect(caddy).toContain("redir @otherHost https://{$CF_SITE_HOST}{uri} permanent");
+    // No site address written into the file: the same file serves staging, then the live shop.
+    expect(
+      caddy
+        .split("\n")
+        .filter((l) => !/^\s*#/.test(l))
+        .join("\n"),
+    ).not.toContain("coralfanatics.com.sg");
   });
 
   test("never builds on the server, and refuses to start without an image tag", () => {

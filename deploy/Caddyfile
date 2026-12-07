@@ -1,4 +1,9 @@
 # Caddy in front of the shop (deploy/docker-compose.prod.yml): HTTPS for the domain, then everything to the app.
+# One server, two stages (7 Dec 2026): the same files serve the pre-launch site, then the live shop. The site's address
+# comes from deploy/.env, which compose passes in (Caddy reads {$NAME} from its environment before parsing this file):
+#   CF_SITE_HOST       staging.coralfanatics.com.sg before launch, coralfanatics.com.sg from launch day
+#   CF_REDIRECT_HOSTS  empty before launch, www.coralfanatics.com.sg from launch day (sent on to CF_SITE_HOST)
+# Compose refuses to start Caddy while CF_SITE_HOST is empty. docs/runbooks/launch-switch.md has the switch.
 # The app sends its own security headers (security-headers.mjs); Caddy passes them through unchanged.
 # Check after any change, then recreate Caddy (it reads this file only when its container is created):
 #   docker compose -f deploy/docker-compose.prod.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
@@ -26,8 +31,13 @@
 # it to HTTPS and browsers loop ("too many redirects"). Keep Cloudflare's "Always Use HTTPS" off (Caddy redirects
 # itself): it stops the certificate check, so renewals fail silently. To turn it on, first switch to a Cloudflare Origin
 # CA certificate: put the two files next to this one, mount them in the compose file and uncomment the tls line.
-coralfanatics.com.sg {
+{$CF_SITE_HOST} {$CF_REDIRECT_HOSTS} {
 	# tls /etc/caddy/origin.pem /etc/caddy/origin-key.pem
+
+	# Any other address this block answers for (www from launch day) goes to the shop's one address. With
+	# CF_REDIRECT_HOSTS empty (before launch) the block has one address and this never matches.
+	@otherHost not host {$CF_SITE_HOST}
+	redir @otherHost https://{$CF_SITE_HOST}{uri} permanent
 
 	encode zstd gzip
 
@@ -35,7 +45,7 @@ coralfanatics.com.sg {
 	header /media/* ?Cache-Control "public, max-age=31536000, immutable"
 
 	# ── Cloudflare Access on the admin: documented, not enforced ──
-	# With a Cloudflare Access application on coralfanatics.com.sg/admin*, Cloudflare adds Cf-Access-Jwt-Assertion to every
+	# With a Cloudflare Access application on <the site>/admin*, Cloudflare adds Cf-Access-Jwt-Assertion to every
 	# request it lets through. This only checks that the header is there; it doesn't verify the token, so it helps only
 	# when the Cloud Firewall accepts Cloudflare alone (see above). The admin's own sign-in and two-factor stay the real lock.
 	# @adminWithoutAccess {
@@ -51,9 +61,4 @@ coralfanatics.com.sg {
 		# The host the request came to, never one the visitor sent in X-Forwarded-Host (Next reads it).
 		header_up X-Forwarded-Host {host}
 	}
-}
-
-# www goes to the shop's one address.
-www.coralfanatics.com.sg {
-	redir https://coralfanatics.com.sg{uri} permanent
 }
