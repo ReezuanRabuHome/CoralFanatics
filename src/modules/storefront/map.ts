@@ -20,6 +20,9 @@ const imageSelect = {
 } satisfies Prisma.ProductImageSelect;
 const imageOrder = [{ sortOrder: "asc" }, { createdAt: "asc" }] satisfies Prisma.ProductImageOrderByWithRelationInput[];
 
+/** How many photos a list loads per item: the main one, and a second one cards crossfade to (livelier look, part D). */
+export const LIST_PHOTOS = 2;
+
 /** A coral with its species and its first `photos` photos. */
 export const specimenInclude = (photos: number) =>
   ({

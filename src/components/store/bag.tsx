@@ -471,3 +471,31 @@ export function AddToBagButton({
     </button>
   );
 }
+
+/**
+ * Quick add on a shop card (livelier look, part D): a small square button beside the card's link, never inside it.
+ * It adds the same line the item's own page would (a coral, or one of a one-size product) through the bag's `add`,
+ * so the drawer opens as from the page; the server prices it, as always. `name` says what it adds, for screen readers.
+ */
+export function QuickAdd({ line, name, className = "" }: { line: BagLine; name: string; className?: string }) {
+  const { add, has } = useBag();
+  const [justAdded, setJustAdded] = useState(false);
+  const inBag = line.kind === "specimen" && has(lineKey(line));
+  const done = justAdded || inBag;
+  return (
+    <button
+      type="button"
+      className={`quick-add ${className}`}
+      disabled={inBag}
+      aria-label={inBag ? `${name} is in your bag` : `Add ${name} to bag`}
+      data-quick-add=""
+      onClick={() => {
+        add(line);
+        setJustAdded(true);
+        setTimeout(() => setJustAdded(false), 1600);
+      }}
+    >
+      {done ? <Check aria-hidden className="size-4" /> : <Plus aria-hidden className="size-[18px]" strokeWidth={2.2} />}
+    </button>
+  );
+}

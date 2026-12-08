@@ -20,7 +20,7 @@ npm run db:migrate       # apply/create migrations (dev DB); db:deploy applies o
 npm run dev              # local dev, http://localhost:3000
 npm run build && npm start   # next start prints a harmless "does not work with output: standalone" warning; production runs the Docker image (deploy/README.md)
 npm run typecheck
-BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 65 shopper checks incl. axe, JSON-LD, sitemap, live status, the living hero and today strip; needs Playwright, e2e:setup first and the server started with the checkout settings below (it starts the fake HitPay itself)
+BASE_URL=http://localhost:3000 node tests/e2e/consumer-journeys.cjs   # 69 shopper checks incl. axe, JSON-LD, sitemap, live status, the living hero and today strip, card quick add, centred card and rise-in; needs Playwright, e2e:setup first and the server started with the checkout settings below (it starts the fake HitPay itself)
 # Checkout settings for the journeys (test values only): start the server with
 #   DATABASE_URL=$DATABASE_URL_TEST HITPAY_API_BASE=http://localhost:4010 HITPAY_API_KEY=e2e-hitpay-key HITPAY_WEBHOOK_SALT=e2e-hitpay-salt HOLD_MINUTES=1 EMAIL_TRANSPORT=log npm start
 DATABASE_URL=$DATABASE_URL_TEST BASE_URL=http://localhost:3000 node tests/e2e/checkout-journeys.cjs   # 17 checkout checks (pay, fail + Try again, hold expiry, late payment, lookup, cookie, phone, collection at Yishun); starts the fake HitPay (port 4010) and a worker itself (BROWSER=webkit for Safari's engine)

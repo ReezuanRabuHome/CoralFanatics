@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { coralCopyFor } from "@/config/coral-copy";
 import { MAX_PHOTOS } from "@/modules/media/attach";
-import { specimenInclude, toSpecimenView, type CategoryTree } from "./map";
+import { LIST_PHOTOS, specimenInclude, toSpecimenView, type CategoryTree } from "./map";
 import type { CoralTypeView, SpecimenView } from "./types";
 import { listedCategoryIds, loadCategoryTree, visibleSpecimenWhere } from "./visibility";
 
@@ -17,10 +17,15 @@ const newestFirst: Prisma.SpecimenOrderByWithRelationInput[] = [{ publishedAt: {
 const SHELF = 8;
 const SIBLINGS = 12;
 
-/** Visible corals matching `where`, mapped for the shop. Lists load the main photo only. */
+/** Visible corals matching `where`, mapped for the shop. Lists load the main photo and the next one (LIST_PHOTOS). */
 async function corals(tree: CategoryTree, where: Prisma.SpecimenWhereInput, take?: number): Promise<SpecimenView[]> {
   const now = new Date();
-  const rows = await prisma.specimen.findMany({ where: { AND: [visibleSpecimenWhere, where] }, include: specimenInclude(1), orderBy: newestFirst, take });
+  const rows = await prisma.specimen.findMany({
+    where: { AND: [visibleSpecimenWhere, where] },
+    include: specimenInclude(LIST_PHOTOS),
+    orderBy: newestFirst,
+    take,
+  });
   return rows.map((r) => toSpecimenView(r, tree, now));
 }
 

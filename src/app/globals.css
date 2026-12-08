@@ -593,11 +593,6 @@ html {
       opacity: 0;
     }
   }
-  /* Product grids cascade in, card by card */
-  .card-in {
-    animation: rise 700ms var(--ease-reef-slow) both;
-    animation-delay: calc(min(var(--i, 0), 11) * 60ms + 80ms);
-  }
   /* Logo floats gently in the closing section */
   .float-slow {
     animation: float 5s ease-in-out infinite alternate;
@@ -649,15 +644,43 @@ html {
   transform: scale(0.85);
   pointer-events: none;
 }
-.fluoro:is(:hover, :focus-visible) .fluoro-glow {
+/*
+ * Card focus (livelier look, part D; cards.tsx, CardGrid.tsx). The card's box ([data-card]) holds the link and the
+ * quick add button side by side. It is "on" while hovered (screens that can hover only, so a tap doesn't leave it
+ * stuck), while the link or the button has keyboard focus, and on touch screens while it is the card nearest the
+ * middle of the screen ([data-centred]). On: the glow blooms, the edge lights, the box lifts, the photo eases in,
+ * and a second photo, once loaded, fades in over the first (opacity only; neither photo is ever tinted).
+ */
+:is(.surface-actinic, .surface-reading) a.card.fluoro:hover {
+  transform: none;
+}
+[data-card]:is(:has(:focus-visible), [data-centred]) .fluoro-glow {
   opacity: 1;
   transform: none;
 }
-.fluoro:is(:hover, :focus-visible) .fluoro-body::after {
+[data-card]:is(:has(:focus-visible), [data-centred]) .fluoro-body::after {
   opacity: 0.55;
 }
-:is(.surface-actinic, .surface-reading) a.card.fluoro:hover {
-  transform: none;
+[data-card]:is(:has(:focus-visible), [data-centred]) .card-photo-b:has(img[data-loaded="true"]) {
+  opacity: 1;
+}
+@media (hover: hover) {
+  [data-card]:hover .fluoro-glow {
+    opacity: 1;
+    transform: none;
+  }
+  [data-card]:hover .fluoro-body::after {
+    opacity: 0.55;
+  }
+  [data-card]:hover .card-photo-b:has(img[data-loaded="true"]) {
+    opacity: 1;
+  }
+}
+.card-photo-b {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .fluoro-glow {
@@ -668,14 +691,67 @@ html {
   .fluoro-body::after {
     transition: opacity 400ms var(--ease-reef);
   }
-  :is(.surface-actinic, .surface-reading) a.card.fluoro {
+  .card-photo-b {
+    transition: opacity 600ms var(--ease-reef);
+  }
+  [data-card] {
     transition: transform 500ms var(--ease-reef-slow);
   }
-  :is(.surface-actinic, .surface-reading) a.card.fluoro:is(:hover, :focus-visible) {
+  [data-card]:is(:has(:focus-visible), [data-centred]) {
     transform: translateY(-4px);
   }
-  .fluoro:is(:hover, :focus-visible) .fluoro-photo {
+  [data-card]:is(:has(:focus-visible), [data-centred]) .fluoro-photo {
     transform: scale(1.045);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  [data-card]:hover {
+    transform: translateY(-4px);
+  }
+  [data-card]:hover .fluoro-photo {
+    transform: scale(1.045);
+  }
+}
+
+/*
+ * Quick add (part D; QuickAdd in bag.tsx): a small square gold button at the card's bottom right, beside the link. With
+ * a mouse it shows while the card is on; on touch screens, which can't hover, it is always there. Keyboard focus on
+ * the link or on the button itself shows it.
+ */
+.quick-add {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 6px;
+  background-color: var(--color-accent);
+  color: var(--color-accent-fg);
+  cursor: pointer;
+}
+.quick-add:hover {
+  background-color: color-mix(in oklab, var(--color-accent) 88%, var(--color-fg));
+}
+.quick-add:disabled {
+  cursor: default;
+}
+@media (hover: hover) {
+  .quick-add {
+    opacity: 0;
+  }
+  [data-card]:is(:hover, :has(:focus-visible)) .quick-add {
+    opacity: 1;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .quick-add {
+    transform: scale(0.85);
+    transition:
+      opacity 250ms var(--ease-reef),
+      transform 350ms var(--ease-reef-slow),
+      background-color 200ms var(--ease-reef);
+  }
+  [data-card]:is(:hover, :has(:focus-visible)) .quick-add {
+    transform: none;
   }
 }
 

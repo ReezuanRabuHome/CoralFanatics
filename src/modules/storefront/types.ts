@@ -55,7 +55,7 @@ export type SpecimenView = CareFacts & {
   listedDaysAgo: number;
   /** The main photo. */
   photo?: PhotoRef;
-  /** The photos loaded, main one first: every photo on the coral page, the main one only in lists. */
+  /** The photos loaded, main one first: every photo on the coral page, the first two in lists (cards crossfade to the second). */
   photos: PhotoRef[];
   /** The species description, when the shop has written one. */
   description?: DescriptionBlock[];
@@ -102,7 +102,7 @@ export type ProductView = {
   /** Specifications as [label, value] rows: "At a glance" for livestock, "Tech specs" for dry goods. */
   specs: [string, string][];
   photo?: PhotoRef;
-  /** The photos loaded, main one first: every photo on the product page, the main one only in lists. */
+  /** The photos loaded, main one first: every photo on the product page, the first two in lists (cards crossfade to the second). */
   photos: PhotoRef[];
   /** The main photo shows the kind of animal, not the exact one. */
   representativePhoto: boolean;

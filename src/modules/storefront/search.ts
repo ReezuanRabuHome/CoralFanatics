@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { coralCopyFor } from "@/config/coral-copy";
-import { productInclude, specimenInclude, toProductView, toSpecimenView, type CategoryTree } from "./map";
+import { LIST_PHOTOS, productInclude, specimenInclude, toProductView, toSpecimenView, type CategoryTree } from "./map";
 import { listedCoralIds } from "./corals";
 import { escapeLike, searchTerms } from "./search-terms";
 import type { ProductView, SpecimenView } from "./types";
@@ -79,13 +79,13 @@ export async function search(q: string): Promise<{ corals: SpecimenView[]; produ
   const [coralRows, productRows] = await Promise.all([
     prisma.specimen.findMany({
       where: { AND: [visibleSpecimenWhere, { id: { in: coralIds } }, { product: { categoryId: { in: listedCoralIds(tree) } } }] },
-      include: specimenInclude(1),
+      include: specimenInclude(LIST_PHOTOS),
       orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { code: "asc" }],
       take: SEARCH_LIMIT,
     }),
     prisma.product.findMany({
       where: { AND: [visibleProductWhere, { id: { in: productIds } }, { categoryId: { in: productRoots } }] },
-      include: productInclude(1),
+      include: productInclude(LIST_PHOTOS),
       orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { name: "asc" }],
       take: SEARCH_LIMIT,
     }),

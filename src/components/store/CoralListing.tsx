@@ -8,6 +8,7 @@
 import { useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { SpecimenCard } from "@/components/store/cards";
+import { CardGrid } from "@/components/motion/CardGrid";
 import { useModalFocus } from "@/components/store/useModalFocus";
 import type { SpecimenView as Specimen } from "@/modules/storefront/types";
 
@@ -155,13 +156,13 @@ export function CoralListing({
           </button>
         </div>
       ) : (
-        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-          {results.map((s, i) => (
-            <li key={s.code} className="card-in" style={{ "--i": i } as React.CSSProperties}>
+        <CardGrid>
+          {results.map((s) => (
+            <li key={s.code}>
               <SpecimenCard s={s} className="h-full" />
             </li>
           ))}
-        </ul>
+        </CardGrid>
       )}
 
       {/* Filter panel: side sheet on desktop, bottom sheet on mobile */}

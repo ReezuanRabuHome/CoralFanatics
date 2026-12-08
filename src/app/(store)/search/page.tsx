@@ -6,6 +6,7 @@
 import type { Metadata } from "next";
 import { absoluteUrl } from "@/modules/storefront/seo";
 import { ProductCard, SpecimenCard } from "@/components/store/cards";
+import { CardGrid } from "@/components/motion/CardGrid";
 import { search } from "@/modules/storefront/search";
 import { chosenOutlet, OutletChips } from "@/components/store/OutletChips";
 import { activeOutlets } from "@/modules/outlets/read";
@@ -58,25 +59,25 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
               {results.corals.length > 0 && (
                 <section className="mb-14">
                   <h2 className="t-h3 mb-5">Corals</h2>
-                  <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+                  <CardGrid>
                     {results.corals.map((s) => (
                       <li key={s.code}>
                         <SpecimenCard s={s} className="h-full" />
                       </li>
                     ))}
-                  </ul>
+                  </CardGrid>
                 </section>
               )}
               {results.products.length > 0 && (
                 <section>
                   <h2 className="t-h3 mb-5">Marine life and equipment</h2>
-                  <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+                  <CardGrid>
                     {results.products.map((p) => (
                       <li key={p.slug}>
                         <ProductCard p={p} className="h-full" />
                       </li>
                     ))}
-                  </ul>
+                  </CardGrid>
                 </section>
               )}
             </div>

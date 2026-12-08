@@ -7,7 +7,8 @@ const DURATION_MS = 520;
 
 /**
  * A specimen ID that "decodes" into place when its card is pointed at or focused
- * (part of motion 3). Mono type keeps the width fixed, so nothing shifts.
+ * (part of motion 3), and once when its card is the one centred on a phone (livelier look, part D: the
+ * "cardcentre" event from CardGrid). Mono type keeps the width fixed, so nothing shifts.
  * Only the visible copy scrambles; screen readers always get the real code.
  * Under reduced motion it never scrambles.
  */
@@ -40,11 +41,14 @@ export function IdDecode({ code, className = "" }: { code: string; className?: s
       frame = requestAnimationFrame(tick);
     };
 
+    const card = el.closest("[data-card]");
     trigger.addEventListener("mouseenter", run);
     trigger.addEventListener("focus", run);
+    card?.addEventListener("cardcentre", run, { once: true });
     return () => {
       trigger.removeEventListener("mouseenter", run);
       trigger.removeEventListener("focus", run);
+      card?.removeEventListener("cardcentre", run);
       cancelAnimationFrame(frame);
       text.textContent = code;
       delete el.dataset.decoding;

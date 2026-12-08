@@ -634,6 +634,80 @@ async function payAtHitPay(page) {
     expect(snap.includes(code), `accessible text of the ID changed during decode: ${snap}`);
   });
 
+  await check("Quick add on a coral card (phone) adds it to the bag and opens the drawer; the button sits beside the card's link, not inside it", async () => {
+    const q = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(q);
+    await q.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    const btn = q.locator("main [data-card] [data-quick-add]").first();
+    await btn.waitFor();
+    expect(await btn.evaluate((b) => !b.closest("a") && !!b.closest("[data-card]")?.querySelector("a.card")), "the quick add button is inside the card's link");
+    const name = await btn.getAttribute("aria-label");
+    expect(/^Add .+ CF-SPS-\d{4} to bag$/.test(name || ""), `the button's name reads "${name}"`);
+    await btn.click();
+    await q.getByRole("dialog", { name: "Your bag" }).waitFor();
+    await q.getByRole("button", { name: "Bag, 1 items" }).waitFor();
+    await q.close();
+  });
+
+  await check("Keyboard: Tab goes from a card's link to its quick add button, which shows while focused (desktop)", async () => {
+    await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    // A coral already in this shopper's bag has its button disabled ("in your bag"), which Tab skips.
+    const card = d
+      .locator("main [data-card]")
+      .filter({ has: d.locator("[data-quick-add]:not([disabled])") })
+      .first();
+    await card.locator("a.card").focus();
+    await d.keyboard.press("Tab");
+    const active = await d.evaluate(() => document.activeElement?.getAttribute("aria-label") || document.activeElement?.outerHTML.slice(0, 120));
+    expect(/^Add .+ to bag$/.test(active), `Tab after the card's link reached "${active}"`);
+    await d.waitForTimeout(500);
+    const shown = await card.locator("[data-quick-add]").evaluate((b) => getComputedStyle(b).opacity);
+    expect(shown === "1", `the focused quick add button has opacity ${shown}`);
+  });
+
+  await check("On a phone, the card nearest the middle of the screen lights up, one card at a time", async () => {
+    const c = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(c);
+    await c.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    for (const y of [700, 1400]) {
+      await c.evaluate((y) => window.scrollTo(0, y), y);
+      await c.waitForTimeout(900);
+      const r = await c.evaluate(() => {
+        const on = [...document.querySelectorAll("[data-centred]")];
+        const box = on[0]?.getBoundingClientRect();
+        const glow = on[0]?.querySelector(".fluoro-glow");
+        return {
+          n: on.length,
+          off: box ? Math.abs(box.top + box.height / 2 - innerHeight / 2) / box.height : 9,
+          glow: glow ? getComputedStyle(glow).opacity : "",
+        };
+      });
+      expect(r.n === 1, `${r.n} cards are lit at y=${y}`);
+      expect(r.off <= 1, `the lit card is not near the middle (y=${y})`);
+      expect(r.glow === "1", `the lit card's glow has opacity ${r.glow}`);
+    }
+    await c.close();
+  });
+
+  await check("Cards below the screen rise in as they come into view; under reduced motion none is ever hidden", async () => {
+    await d.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    await d.waitForTimeout(300);
+    const pending = () => d.locator("main [data-card-grid] > [data-reveal=pending]").count();
+    expect((await pending()) > 0, "no card waits below the screen");
+    const h = await d.evaluate(() => document.documentElement.scrollHeight);
+    for (let y = 0; y < h; y += 400) {
+      await d.evaluate((y) => window.scrollTo(0, y), y);
+      await d.waitForTimeout(80);
+    }
+    await d.waitForTimeout(300);
+    expect((await pending()) === 0, `${await pending()} cards are still hidden after scrolling past them`);
+    const r = await (await newVisitor({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })).newPage();
+    await r.goto(BASE + "/new-arrivals", { waitUntil: "load" });
+    await r.waitForTimeout(300);
+    expect((await r.locator("[data-reveal=pending]").count()) === 0, "a card is hidden under reduced motion");
+    await r.close();
+  });
+
   await check("Our Story torch follows the pointer", async () => {
     await d.goto(BASE + "/our-story", { waitUntil: "load" });
     const t = d.locator("[data-torch]");

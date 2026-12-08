@@ -8,6 +8,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ProductCard } from "@/components/store/cards";
+import { CARD_GRID, CardGrid } from "@/components/motion/CardGrid";
 import { chosenOutlet, OutletChips, type OutletChip } from "@/components/store/OutletChips";
 import { EquipmentTile } from "@/components/store/EquipmentTiles";
 import type { ProductView } from "@/modules/storefront/types";
@@ -79,13 +80,13 @@ export function ProductGrid({
           </Link>
         </p>
       ) : (
-        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-          {items.map((p, i) => (
-            <li key={p.slug} className="card-in" style={{ "--i": i } as React.CSSProperties}>
+        <CardGrid>
+          {items.map((p) => (
+            <li key={p.slug}>
               <ProductCard p={p} className="h-full" />
             </li>
           ))}
-        </ul>
+        </CardGrid>
       )}
     </>
   );
@@ -94,7 +95,7 @@ export function ProductGrid({
 /** Shown before the browser has read ?sub= (and to search engines): everything. */
 export function ProductGridFallback({ all }: { all: ProductView[] }) {
   return (
-    <ul className="mt-[68px] grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+    <ul className={`mt-[68px] ${CARD_GRID}`}>
       {all.map((p) => (
         <li key={p.slug}>
           <ProductCard p={p} className="h-full" />

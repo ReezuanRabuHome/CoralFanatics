@@ -36,7 +36,7 @@ export function CurrentRail({ items }: { items: SpecimenView[] }) {
   const cards = (hidden: boolean) =>
     items.map((s) => (
       <div key={s.code} className="w-[200px] shrink-0 md:w-[240px]">
-        <SpecimenCard s={s} className="h-full" tabIndex={hidden ? -1 : undefined} />
+        <SpecimenCard s={s} className="h-full" tabIndex={hidden ? -1 : undefined} quickAdd={false} />
       </div>
     ));
 

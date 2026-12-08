@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { SpecimenCard, ProductCard } from "@/components/store/cards";
+import { CardGrid } from "@/components/motion/CardGrid";
 import { listCoralTypes, newCorals } from "@/modules/storefront/corals";
 import { coralNavLabel } from "@/modules/storefront/map";
 import { newLivestock } from "@/modules/storefront/products";
@@ -65,25 +66,25 @@ export default async function NewArrivalsPage({ searchParams }: { searchParams: 
             <h2 className="t-h3 mb-6 md:text-[24px]">
               {g.title} <span className="tabular font-normal text-fg-2">{g.items.length} pieces</span>
             </h2>
-            <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
-              {g.items.map((s, i) => (
-                <li key={s.code} className="card-in" style={{ "--i": i } as React.CSSProperties}>
+            <CardGrid>
+              {g.items.map((s) => (
+                <li key={s.code}>
                   <SpecimenCard s={s} className="h-full" />
                 </li>
               ))}
-            </ul>
+            </CardGrid>
           </section>
         ))}
         {livestock.length > 0 && (
           <section>
             <h2 className="t-h3 mb-6 md:text-[24px]">Fish and invertebrates</h2>
-            <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+            <CardGrid>
               {livestock.map((p) => (
                 <li key={p.slug}>
                   <ProductCard p={p} className="h-full" />
                 </li>
               ))}
-            </ul>
+            </CardGrid>
           </section>
         )}
       </div>

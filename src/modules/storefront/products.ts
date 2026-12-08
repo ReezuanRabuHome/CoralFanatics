@@ -3,7 +3,7 @@ import { cache } from "react";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { MAX_PHOTOS } from "@/modules/media/attach";
-import { productInclude, toProductView, type CategoryTree } from "./map";
+import { LIST_PHOTOS, productInclude, toProductView, type CategoryTree } from "./map";
 import type { ProductView, Section } from "./types";
 import { listedCategoryIds, loadCategoryTree, visibleProductWhere } from "./visibility";
 
@@ -20,12 +20,12 @@ function sectionIds(tree: CategoryTree, section: Section): string[] {
   return root ? listedCategoryIds(tree, root.id) : [];
 }
 
-/** Every product shoppers can see in one section, main photo only. */
+/** Every product shoppers can see in one section, with the main photo and the next one (LIST_PHOTOS). */
 export async function listProducts(section: Section): Promise<ProductView[]> {
   const tree = await loadCategoryTree();
   const rows = await prisma.product.findMany({
     where: { AND: [visibleProductWhere, { categoryId: { in: sectionIds(tree, section) } }] },
-    include: productInclude(1),
+    include: productInclude(LIST_PHOTOS),
     orderBy: newestFirst,
   });
   return rows.map((r) => toProductView(r, section, tree));
@@ -36,7 +36,7 @@ export async function newLivestock(take: number): Promise<ProductView[]> {
   const tree = await loadCategoryTree();
   const rows = await prisma.product.findMany({
     where: { AND: [visibleProductWhere, { isLivestock: true }, { categoryId: { in: [...sectionIds(tree, "fish"), ...sectionIds(tree, "invertebrates")] } }] },
-    include: productInclude(1),
+    include: productInclude(LIST_PHOTOS),
     orderBy: newestFirst,
     take,
   });
