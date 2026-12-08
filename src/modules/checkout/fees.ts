@@ -1,6 +1,7 @@
 /**
  * The delivery fee rule (decision 6 of the outlets design, confirmed by the owner on 2 Dec 2026): S$15, or free when
- * the items total S$200.00 or more. The total is the item subtotal before the fee. No Node imports, so the checkout
+ * the items total S$200.00 or more. The total is the item subtotal before the fee, and before any member discount
+ * (memberships design: a member never loses free delivery because of their discount). No Node imports, so the checkout
  * page shows exactly what the server charges.
  */
 import { fulfilment } from "@/config/placeholders";

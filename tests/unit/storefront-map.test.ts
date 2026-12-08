@@ -239,3 +239,18 @@ describe("where things are (outlets design, decision 4)", () => {
     expect(stockAtText([])).toBeNull();
   });
 });
+
+describe("the top-level section of a category (memberships design)", () => {
+  test("root finds the top-level category", () => {
+    const t = categoryTree([
+      cat("ml", null, "Marine life", "marine-life"),
+      cat("fish", "ml", "Fish", "fish"),
+      cat("clown", "fish", "Clownfish", "clownfish"),
+      cat("eq", null, "Equipment", "equipment"),
+    ]);
+    expect(t.root("clown")?.id).toBe("ml");
+    expect(t.root("fish")?.name).toBe("Marine life");
+    expect(t.root("eq")?.id).toBe("eq");
+    expect(t.root("nope")).toBeNull();
+  });
+});

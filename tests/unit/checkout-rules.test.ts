@@ -187,3 +187,12 @@ describe("the order cookie's Secure flag", () => {
     expect(orderCookieSecure("not a url", "production")).toBe(true);
   });
 });
+
+describe("totals with a member discount (memberships design)", () => {
+  test("free delivery is judged before the member discount", () => {
+    expect(computeTotals([{ unitCents: 20_000, qty: 1 }], "DELIVERY", 2_000)).toMatchObject({ deliveryFeeCents: 0, totalCents: 18_000 });
+    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", 1_900)).toMatchObject({ deliveryFeeCents: 1_500, totalCents: 18_600 });
+    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", 1_900).subtotalCents).toBe(19_000);
+    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY")).toEqual(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", 0));
+  });
+});

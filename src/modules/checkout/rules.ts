@@ -126,14 +126,19 @@ export function windowsFor(method: Method, date: string, now: Date, hours: Openi
   return checkoutDates(now, "DELIVERY").some((d) => d.value === date) ? [...fulfilment.deliverySlots] : [];
 }
 
-/** Integer cents. Collection is free; delivery adds the fee unless the items reach the free-delivery amount (./fees). No GST: the shop isn't GST-registered. */
+/**
+ * Integer cents. Collection is free; delivery adds the fee unless the items reach the free-delivery amount (./fees).
+ * A member discount comes off the items; free delivery is judged on the items before it, so a member never loses free
+ * delivery because of their discount (memberships design). No GST: the shop isn't GST-registered.
+ */
 export function computeTotals(
   lines: { unitCents: number; qty: number }[],
   method: Method,
+  discountCents = 0,
 ): { subtotalCents: number; deliveryFeeCents: number; gstCents: number; totalCents: number } {
   const subtotalCents = lines.reduce((sum, l) => sum + l.unitCents * l.qty, 0);
   const deliveryFeeCents = deliveryFeeFor(method, subtotalCents);
-  return { subtotalCents, deliveryFeeCents, gstCents: 0, totalCents: subtotalCents + deliveryFeeCents };
+  return { subtotalCents, deliveryFeeCents, gstCents: 0, totalCents: subtotalCents - discountCents + deliveryFeeCents };
 }
 
 /** A short fingerprint of the livestock terms text, recorded on the order: the first 12 hex characters of its SHA-256. */

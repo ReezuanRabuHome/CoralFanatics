@@ -512,6 +512,51 @@ model InventoryMovement {
   @@index([specimenId, createdAt(sort: Desc)])
 }
 
+// ───────────── Memberships ─────────────
+
+/// A member's discount (memberships design): the owner gives them a code, typed at checkout. Separate from online
+/// customers. The details are personal data, kept in the admin only; Remove details clears them from an ended one.
+model Membership {
+  id               String           @id @default(cuid(2))
+  /// The current code, in capitals. Every code ever issued is also in MembershipCode, so none is issued twice.
+  code             String           @unique
+  name             String?
+  /// Lower-cased.
+  email            String?
+  phone            String?
+  note             String?
+  /// A whole percentage, 1 to 50.
+  ratePercent      Int
+  /// Everything, or only the top-level categories in coverSectionIds (Owner's choice). One or the other.
+  coversAll        Boolean          @default(true)
+  coverSectionIds  String[]         @default([])
+  /// Singapore days, both inclusive.
+  startsOn         DateTime         @db.Date
+  endsOn           DateTime         @db.Date
+  /// End now: set with a reason; Renew clears both.
+  endedAt          DateTime?
+  endReason        String?
+  detailsRemovedAt DateTime?
+  codes            MembershipCode[]
+  orders           Order[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([endsOn])
+  @@index([email])
+}
+
+/// Every code ever issued to a membership. The primary key keeps a retired code from being issued again.
+model MembershipCode {
+  code         String     @id
+  membershipId String
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  issuedAt     DateTime   @default(now())
+  retiredAt    DateTime?
+
+  @@index([membershipId])
+}
+
 // ───────────── Customers and carts ─────────────
 
 model Customer {
@@ -686,6 +731,14 @@ model Order {
   history               OrderStatusHistory[]
   notes                 OrderNote[]
   movesDone             OrderMoveDone[]
+  /// The membership whose code the order used (memberships design). With the next three: all null, or all set.
+  membershipId          String?
+  membership            Membership?          @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  /// The code as typed (in capitals) when the order was placed; a later Change code never alters it.
+  memberCode            String?
+  memberRatePercent     Int?
+  /// What the membership covered then: { all: true } or { all: false, sections: [{ id, name }] }.
+  memberCovers          Json?
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 
@@ -694,6 +747,7 @@ model Order {
   @@index([createdAt(sort: Desc)])
   @@index([status, reservationExpiresAt])
   @@index([collectionOutletId, scheduledDate])
+  @@index([membershipId])
 }
 
 /// Immutable snapshot taken at checkout.

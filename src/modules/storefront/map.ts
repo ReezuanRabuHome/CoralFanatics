@@ -110,6 +110,11 @@ export function categoryTree(rows: CategoryNode[]) {
       const group = c.at(-1);
       return group && group.slug === "corals" && group.parentId === null && c.length >= 2 ? c.at(-2)! : null;
     },
+    /** The top-level category (`parentId` null) a category sits under, or itself when it is one; null for an unknown id. */
+    root(id: string): CategoryNode | null {
+      const top = chain(id).at(-1);
+      return top && top.parentId === null ? top : null;
+    },
     /** The shop section a category belongs to, if any. */
     section(id: string): Section | null {
       const c = chain(id);

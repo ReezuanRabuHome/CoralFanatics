@@ -73,6 +73,11 @@ export const KEPT_ORDER_FIELDS = [
   "needsReview",
   "reviewReason",
   "idempotencyKey",
+  // The member snapshot (memberships design): the shop's record of the discount it gave, not the customer's details.
+  "membershipId",
+  "memberCode",
+  "memberRatePercent",
+  "memberCovers",
   "createdAt",
   "updatedAt",
 ] as const;
