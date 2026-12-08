@@ -107,6 +107,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
         <div className="grid gap-10 lg:grid-cols-12 lg:gap-16">
           <div className="lg:col-span-7">
             <Gallery
+              href={specimenHref(s)}
               tone="specimen"
               note="Actual specimen"
               photos={s.photos}

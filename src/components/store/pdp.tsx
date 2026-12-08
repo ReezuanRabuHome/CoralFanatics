@@ -5,19 +5,24 @@ import { Check, Copy } from "lucide-react";
 import { MediaPhoto } from "@/components/MediaPhoto";
 import { useMediaQuery, useReducedMotion } from "@/lib/motion";
 import type { PhotoRef } from "@/modules/storefront/types";
+import { PagePhotoTransition } from "@/components/store/PhotoTransition";
 
 /**
  * The item page's photos. On tablets and desktops: one large photo with quiet dots under it that switch it. On phones
  * (below md, livelier look part F): the same photos as a row that swipes sideways with the phone's own scrolling and
  * snaps to each photo, with the dots following the scroll position. One row serves both: wider screens clip it and the
  * dots jump it. Photos are shown as made (never filtered); the first loads with the page, the rest lazily.
+ * `href` is the item's own address: the photo frame carries its transition name (part H, PhotoTransition.tsx), so a
+ * clicked card's photo grows into it. On a phone the first slide is what shows on arrival.
  */
 export function Gallery({
   labels: slotLabels,
   tone,
   note,
   photos = [],
+  href,
 }: {
+  href: string;
   labels: string[];
   tone: "specimen" | "light" | "white";
   note?: string;
@@ -60,30 +65,32 @@ export function Gallery({
 
   return (
     <div className="lg:sticky lg:top-20">
-      <div className="relative overflow-hidden rounded-[28px]">
-        <div
-          ref={track}
-          className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain md:overflow-x-hidden"
-          data-gallery=""
-          // On a phone the row scrolls, so it takes keyboard focus (arrow keys scroll it) and has a name.
-          {...(phone && count > 1 ? { tabIndex: 0, role: "region", "aria-label": `Photos, ${count} in all` } : {})}
-        >
-          {labels.map((l, n) => (
-            // data-fly-source: the photo showing is the one that flies to the bag on Add to bag (fly-to-bag.ts).
-            <div key={`${n}-${l}`} className="w-full shrink-0 snap-start snap-always" data-fly-source={n === i ? "" : undefined}>
-              <MediaPhoto
-                photo={photos[n]}
-                alt={photos[n]?.alt || l || ""}
-                tone={tone}
-                className={tone === "white" ? "!bg-white" : ""}
-                sizes="(min-width: 1024px) 55vw, 100vw"
-                priority={n === 0}
-              />
-            </div>
-          ))}
+      <PagePhotoTransition href={href}>
+        <div className="relative overflow-hidden rounded-[28px]">
+          <div
+            ref={track}
+            className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain md:overflow-x-hidden"
+            data-gallery=""
+            // On a phone the row scrolls, so it takes keyboard focus (arrow keys scroll it) and has a name.
+            {...(phone && count > 1 ? { tabIndex: 0, role: "region", "aria-label": `Photos, ${count} in all` } : {})}
+          >
+            {labels.map((l, n) => (
+              // data-fly-source: the photo showing is the one that flies to the bag on Add to bag (fly-to-bag.ts).
+              <div key={`${n}-${l}`} className="w-full shrink-0 snap-start snap-always" data-fly-source={n === i ? "" : undefined}>
+                <MediaPhoto
+                  photo={photos[n]}
+                  alt={photos[n]?.alt || l || ""}
+                  tone={tone}
+                  className={tone === "white" ? "!bg-white" : ""}
+                  sizes="(min-width: 1024px) 55vw, 100vw"
+                  priority={n === 0}
+                />
+              </div>
+            ))}
+          </div>
+          {note && <p className="absolute top-4 right-4 rounded-full bg-black/45 px-3 py-1 text-[12px] font-medium text-white/90 backdrop-blur-md">{note}</p>}
         </div>
-        {note && <p className="absolute top-4 right-4 rounded-full bg-black/45 px-3 py-1 text-[12px] font-medium text-white/90 backdrop-blur-md">{note}</p>}
-      </div>
+      </PagePhotoTransition>
       {count > 1 && (
         <div className="mt-[15px] flex justify-center" role="group" aria-label="Photos" data-gallery-dots="">
           {labels.map((l, n) => (

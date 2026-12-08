@@ -5,6 +5,7 @@ import { fromPrice, productHref, specimenHref, stockAtText, totalStock } from "@
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { CardSecondPhoto } from "@/components/store/CardSecondPhoto";
 import { QuickAdd } from "@/components/store/bag";
+import { CardPhotoTransition } from "@/components/store/PhotoTransition";
 import type { ProductView, SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
 
@@ -61,15 +62,17 @@ export function SpecimenCard({ s, className = "", tabIndex, quickAdd = true }: {
   const note = s.status === "RESERVED" ? "Reserved in checkout" : sold ? "Sold" : null;
   const quick = quickAdd && tabIndex === undefined && s.status === "AVAILABLE";
   const second = s.photos[1];
+  const href = specimenHref(s);
   return (
     <div data-card="" className={`relative ${className}`}>
-      <Link href={specimenHref(s)} tabIndex={tabIndex} className="card fluoro group block h-full">
+      <Link href={href} tabIndex={tabIndex} className="card fluoro group block h-full">
         <span aria-hidden className="fluoro-glow" />
         <div className="fluoro-body">
-          <div className={`relative overflow-hidden ${sold ? "opacity-50" : ""}`}>
+          {/* Part H: this frame grows into the item page's photo when the card is clicked (PhotoTransition.tsx). */}
+          <CardPhotoTransition href={href} className={`relative overflow-hidden ${sold ? "opacity-50" : ""}`}>
             <MediaPhoto photo={s.photo} alt={`${s.species}, specimen ${s.code}`} sizes={CARD_SIZES} imgClassName="fluoro-photo" />
             {second && <CardSecondPhoto photo={second} sizes={CARD_SIZES} imgClassName="fluoro-photo" />}
-          </div>
+          </CardPhotoTransition>
           <div className="px-4 pt-4 pb-5">
             {s.listedDaysAgo <= 1 && !sold && <NewLabel />}
             <h3 className={titleClass}>{s.species}</h3>
@@ -108,6 +111,7 @@ export function ProductCard({ p, className = "", quickAdd = true }: { p: CardPro
   const only = p.variants.length === 1 && p.variants[0]!.stock > 0 ? p.variants[0]! : null;
   const quick = quickAdd && only !== null;
   const second = p.photos[1];
+  const href = productHref(p);
   const photo = {
     tone: p.isLivestock ? ("specimen" as const) : ("white" as const),
     sizes: CARD_SIZES,
@@ -116,16 +120,16 @@ export function ProductCard({ p, className = "", quickAdd = true }: { p: CardPro
   };
   return (
     <div data-card="" className={`relative ${className}`}>
-      <Link href={productHref(p)} className="card fluoro group block h-full">
+      <Link href={href} className="card fluoro group block h-full">
         <span aria-hidden className="fluoro-glow" />
         <div className="fluoro-body">
           {/* Dry-goods photos are white-background product shots: they sit on a white panel, untouched. */}
-          <div className={`overflow-hidden ${p.isLivestock ? "" : "bg-white p-4"}`}>
+          <CardPhotoTransition href={href} className={`overflow-hidden ${p.isLivestock ? "" : "bg-white p-4"}`}>
             <div className="relative">
               <StorePhoto photo={p.photo} alt={p.isLivestock ? `${p.name}, representative photo` : `${p.brand ? p.brand + " " : ""}${p.name}`} {...photo} />
               {second && <CardSecondPhoto photo={second} {...photo} />}
             </div>
-          </div>
+          </CardPhotoTransition>
           <div className="px-4 pt-4 pb-5">
             {p.brand && <p className="eyebrow mb-1">{p.brand}</p>}
             <h3 className={titleClass}>{p.name}</h3>

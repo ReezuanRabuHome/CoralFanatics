@@ -179,6 +179,7 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
         <div className="grid gap-10 lg:grid-cols-12 lg:gap-16">
           <div className="lg:col-span-7">
             <Gallery
+              href={productHref(p)}
               tone={p.isLivestock ? "specimen" : "white"}
               note={p.representativePhoto ? "Representative photo" : undefined}
               photos={p.photos}

@@ -1486,6 +1486,56 @@ async function payAtHitPay(page) {
     await e.close();
   });
 
+  await check(
+    "Photo grow: a card opens its own item page, its photo growing into the page's (no named photo left behind, back works); under reduced motion and with Ctrl+click nothing animates",
+    async () => {
+      for (const reducedMotion of ["no-preference", "reduce"]) {
+        const ctx = await newVisitor({ viewport: { width: 1440, height: 900 }, reducedMotion });
+        const q = await ctx.newPage();
+        watch(q);
+        await q.addInitScript(() => {
+          window.__vt = { started: 0, failed: [] };
+          const start = document.startViewTransition?.bind(document);
+          if (start)
+            document.startViewTransition = (arg) => {
+              window.__vt.started++;
+              const t = start(arg);
+              t.ready.catch((e) => window.__vt.failed.push(String(e)));
+              return t;
+            };
+        });
+        const named = () =>
+          q.evaluate(() => [...document.querySelectorAll("main *")].map((el) => getComputedStyle(el).viewTransitionName).filter((n) => n !== "none"));
+        await q.goto(BASE + "/corals/sps", { waitUntil: "load" });
+        const supported = await q.evaluate(() => typeof document.startViewTransition === "function");
+        const link = q.locator("main [data-card] > a").first();
+        const href = await link.getAttribute("href");
+        const title = (await link.locator("h3").textContent()).trim();
+        // Ctrl+click opens a new tab and leaves this page (and its card's photo) as it was.
+        const [tab] = await Promise.all([ctx.waitForEvent("page"), link.click({ modifiers: ["Control"] })]);
+        await tab.close();
+        expect(q.url() === BASE + "/corals/sps", `Ctrl+click moved this tab to ${q.url()}`);
+        expect((await named()).length === 0, `Ctrl+click left a named photo: ${await named()}`);
+        await link.click();
+        await q.waitForURL(BASE + href);
+        await q.getByRole("heading", { level: 1, name: title }).waitFor();
+        await q.waitForTimeout(800); // the transition has finished
+        const vt = await q.evaluate(() => window.__vt);
+        const want = reducedMotion === "reduce" || !supported ? 0 : 1;
+        expect(vt.started === want, `${vt.started} view transitions started, expected ${want} (${reducedMotion})`);
+        expect(vt.failed.length === 0, `the view transition failed: ${vt.failed.join("; ")}`);
+        expect((await named()).length === 0, `named elements left on the item page: ${await named()}`);
+        await q.goBack();
+        await q.waitForURL(BASE + "/corals/sps");
+        await q.locator("main [data-card]").first().waitFor();
+        await q.waitForTimeout(600);
+        expect((await named()).length === 0, `named elements left after going back: ${await named()}`);
+        expect((await q.evaluate(() => window.__vt.failed)).length === 0, "a view transition failed on the way back");
+        await ctx.close();
+      }
+    },
+  );
+
   await check("No JavaScript errors during the journeys", async () => {
     const real = errors.filter((e) => !/404 \(Not Found\)/.test(e));
     expect(real.length === 0, real.slice(0, 3).join(" | "));

@@ -1679,6 +1679,42 @@ html {
   }
 }
 
+/*
+ * Photo grow (livelier look, part H, PhotoTransition.tsx): a clicked card's photo grows into the item page's main
+ * photo. The browser animates the pair's frame (its position and size); the card's photo stays fully shown underneath
+ * and the page's photo fades in over it (opacity only, no blend mode, so neither photo's colours change). The rest of
+ * the page swaps at once and keeps its usual entrance (.page-enter), as on any other navigation, so the two never
+ * play over each other. Only cards and item pages use view transitions; reduced motion has none (and no animation).
+ */
+::view-transition-old(root) {
+  animation: none;
+  opacity: 0;
+}
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-group(*.photo-grow) {
+  animation-duration: 420ms;
+  animation-timing-function: var(--ease-reef);
+}
+::view-transition-old(*.photo-grow) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(*.photo-grow) {
+  mix-blend-mode: normal;
+  animation-duration: 260ms;
+  animation-delay: 120ms;
+  animation-fill-mode: both;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
 /* Image fade-in once loaded (Photo.tsx), so photos never pop in. */
 .img-fade {
   opacity: 0;
