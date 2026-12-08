@@ -14,6 +14,9 @@ import {
   STATE_LABEL,
   suggestCode,
   uncoveredText,
+  coverageNote,
+  COVERS_NOTHING,
+  recheckAnswer,
   UNKNOWN_CODE,
   yearLessADay,
 } from "@/modules/memberships/rules";
@@ -96,6 +99,13 @@ describe("checkout words", () => {
     expect(uncoveredText(["CF-SPS-0142"])).toBe("The member discount doesn't cover: CF-SPS-0142.");
     expect(uncoveredText(["CF-SPS-0142", "250 ml"])).toBe("The member discount doesn't cover: CF-SPS-0142, 250 ml.");
   });
+
+  test("a code that takes nothing off says so plainly, instead of listing every item", () => {
+    expect(COVERS_NOTHING).toBe("This membership doesn't cover the items in your bag.");
+    expect(coverageNote(0, ["CF-SPS-0142"])).toBe(COVERS_NOTHING);
+    expect(coverageNote(360, ["CF-SPS-0142"])).toBe("The member discount doesn't cover: CF-SPS-0142.");
+    expect(coverageNote(360, [])).toBeNull();
+  });
 });
 
 describe("the member discount", () => {
@@ -126,5 +136,14 @@ describe("the member discount", () => {
       coveredCents: 0,
       uncovered: ["Odd"],
     });
+  });
+});
+
+describe("re-checking an applied code when the bag changes", () => {
+  test("a new answer is applied; only a real refusal removes the code; too many checks or a lost answer keep it", () => {
+    expect(recheckAnswer({ ok: true })).toBe("apply");
+    expect(recheckAnswer({ ok: false, code: "MEMBER_CODE" })).toBe("remove");
+    expect(recheckAnswer({ ok: false, code: "TOO_MANY" })).toBe("keep");
+    expect(recheckAnswer(null)).toBe("keep");
   });
 });

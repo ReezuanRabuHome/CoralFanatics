@@ -33,6 +33,7 @@ export function HoldPanel({
   number,
   items,
   totalCents,
+  memberDiscount = null,
   endsAt,
   serverNow,
   holdSeconds,
@@ -48,6 +49,8 @@ export function HoldPanel({
   number: string;
   items: HoldItem[];
   totalCents: number;
+  /** The member discount the order took (the server's rate and amount, never the code), shown above the total. */
+  memberDiscount?: { ratePercent: number; cents: number } | null;
   endsAt: string;
   serverNow: string;
   holdSeconds: number;
@@ -234,7 +237,13 @@ export function HoldPanel({
         ))}
       </ul>
 
-      <p className="mt-4 flex justify-between text-[17px] font-semibold">
+      {memberDiscount && memberDiscount.cents > 0 && (
+        <p className="t-small mt-4 flex justify-between" data-testid="hold-member-discount">
+          <span className="text-fg-2">Member discount ({memberDiscount.ratePercent}%)</span>
+          <span className="tabular">−{formatPrice(memberDiscount.cents)}</span>
+        </p>
+      )}
+      <p className={`${memberDiscount && memberDiscount.cents > 0 ? "mt-2" : "mt-4"} flex justify-between text-[17px] font-semibold`}>
         <span>Total</span>
         <span className="tabular">{formatPrice(totalCents)}</span>
       </p>

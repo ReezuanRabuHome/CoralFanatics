@@ -192,11 +192,30 @@ function requestHash(d: z.output<typeof inputSchema>): string {
 // ── Results ──
 
 export type GoneItems = { codes: string[]; variants: { variantId: string; available: number }[] };
-/** `totalCents` is the server's total (what HitPay is asked for), so the hold panel shows the amount the shopper will pay. */
-export type PlacedOrder = { number: string; checkoutUrl: string; holdEndsAt: Date; totalCents: number; accessToken: string | null };
+/** The member discount an order took, as the shopper sees it: the rate and amount, never the code. */
+export type MemberDiscountView = { ratePercent: number; cents: number };
+
+/** The member discount as the shopper sees it (hold panel, confirmation and lookup), null without a member snapshot. */
+export const memberDiscountOf = (o: { memberRatePercent: number | null; discountCents: number }): MemberDiscountView | null =>
+  o.memberRatePercent !== null ? { ratePercent: o.memberRatePercent, cents: o.discountCents } : null;
+
+/**
+ * `totalCents` is the server's total (what HitPay is asked for), so the hold panel shows the amount the shopper will
+ * pay, and `memberDiscount` the member discount row above it (null without one).
+ */
+export type PlacedOrder = {
+  number: string;
+  checkoutUrl: string;
+  holdEndsAt: Date;
+  totalCents: number;
+  memberDiscount: MemberDiscountView | null;
+  accessToken: string | null;
+};
 /** `code: "BAG_CHANGED"`: the idempotency key was reused for a different request; the page makes a new key and tries again. */
 export type PlaceOrderResult = ({ ok: true } & PlacedOrder) | { ok: false; error: string; gone?: GoneItems; code?: CheckoutCode };
 export const BAG_CHANGED = "Your bag changed. Please try again.";
+/** The member-code limit's words (10 checks in 15 minutes per visitor, through Apply or Pay). */
+export const MEMBER_CODE_TOO_MANY = "Too many attempts. Please wait 15 minutes and try again.";
 
 type GoneLine = { key: string; message: string } & ({ code: string } | { variantId: string; available: number });
 
@@ -425,7 +444,7 @@ const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex
 const isKeyClash = (e: unknown) =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002" && JSON.stringify(e.meta ?? {}).includes("idempotencyKey");
 
-type Reserved = { replay: true } | { replay: false; orderId: string; number: string; totalCents: number };
+type Reserved = { replay: true } | { replay: false; orderId: string; number: string; totalCents: number; memberDiscount: MemberDiscountView | null };
 
 /**
  * Refuses a third open hold for this visitor or this email (security review M1). The counts run under advisory locks on
@@ -566,7 +585,9 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
         : {}),
       subtotalCents: priced.subtotalCents,
       discountCents: priced.discountCents,
-      ...(member && priced.memberCovers
+      // Only a code that takes something off is recorded: one that covers nothing in the bag leaves no snapshot, so
+      // the order never reads "Member discount −S$0.00" nor counts among the member's orders.
+      ...(member && priced.memberCovers && priced.discountCents > 0
         ? { membershipId: member.membershipId, memberCode: member.code, memberRatePercent: member.ratePercent, memberCovers: priced.memberCovers }
         : {}),
       deliveryFeeCents: priced.deliveryFeeCents,
@@ -655,11 +676,17 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       action: "order.placed",
       entityType: "order",
       entityId: order.id,
-      after: { number, totalCents: priced.totalCents, lines: priced.items.length, discountCents: priced.discountCents, memberCode: member?.code ?? null },
+      after: {
+        number,
+        totalCents: priced.totalCents,
+        lines: priced.items.length,
+        discountCents: priced.discountCents,
+        memberCode: member && priced.discountCents > 0 ? member.code : null,
+      },
       ip,
     },
   });
-  return { replay: false, orderId: order.id, number, totalCents: priced.totalCents };
+  return { replay: false, orderId: order.id, number, totalCents: priced.totalCents, memberDiscount: memberDiscountOf(order) };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -680,6 +707,8 @@ async function replay(key: string, hash: string): Promise<PlaceOrderResult | nul
         reservationExpiresAt: true,
         requestHash: true,
         totalCents: true,
+        discountCents: true,
+        memberRatePercent: true,
         payments: { where: { checkoutUrl: { not: null } }, orderBy: { createdAt: "desc" }, take: 1, select: { checkoutUrl: true } },
       },
     });
@@ -690,7 +719,15 @@ async function replay(key: string, hash: string): Promise<PlaceOrderResult | nul
     if (o.status !== "PENDING_PAYMENT") return { ok: false, error: CHECKOUT_ENDED, code: "CHECKOUT_ENDED" };
     const url = o.payments[0]?.checkoutUrl;
     if (url && o.reservationExpiresAt)
-      return { ok: true, number: o.number, checkoutUrl: url, holdEndsAt: o.reservationExpiresAt, totalCents: o.totalCents, accessToken: null };
+      return {
+        ok: true,
+        number: o.number,
+        checkoutUrl: url,
+        holdEndsAt: o.reservationExpiresAt,
+        totalCents: o.totalCents,
+        memberDiscount: memberDiscountOf(o),
+        accessToken: null,
+      };
     if (waited >= REPLAY_WAIT_MS) return { ok: false, error: STILL_STARTING, code: "STILL_STARTING" };
     await sleep(250);
   }
@@ -708,7 +745,7 @@ async function replay(key: string, hash: string): Promise<PlaceOrderResult | nul
  *   is told nothing was charged.
  * - The access token goes back once, for the cookie; only its SHA-256 is stored.
  */
-export async function placeOrder(input: unknown, ctx: { ip: string; origin: string }): Promise<PlaceOrderResult> {
+export async function placeOrder(input: unknown, ctx: { ip: string; origin: string; allowCodeCheck?: () => Promise<boolean> }): Promise<PlaceOrderResult> {
   try {
     const now = new Date();
     const parsed = parse(inputSchema, input);
@@ -717,6 +754,9 @@ export async function placeOrder(input: unknown, ctx: { ip: string; origin: stri
     const hash = requestHash(parsed);
     const repeated = await replay(parsed.idempotencyKey, hash);
     if (repeated) return repeated;
+    // Only a request that will really check a member code uses up a check (the action's member-code limit): a
+    // repeat answered above checks none, so Pay again after a lost answer is never refused for too many attempts.
+    if (memberCodeOf(parsed) && ctx.allowCodeCheck && !(await ctx.allowCodeCheck())) return { ok: false, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" };
     const d = checkDetails(parsed, now, await collectionOutlet(parsed));
 
     // Fail closed before holding anything: no order number used, nothing reserved, no cancelled order left behind.
@@ -768,13 +808,13 @@ async function releaseAfterFailure(number: string): Promise<void> {
  * refusal (nothing was charged: the shopper never reached HitPay's page), never in a raw error.
  */
 async function startPayment(
-  placed: { orderId: string; number: string; totalCents: number },
+  placed: { orderId: string; number: string; totalCents: number; memberDiscount: MemberDiscountView | null },
   d: Details,
   holdEndsAt: Date,
   token: string,
   origin: string,
 ): Promise<PlaceOrderResult> {
-  const { orderId, number, totalCents } = placed;
+  const { orderId, number, totalCents, memberDiscount } = placed;
   // HitPay's page closes a little before the hold ends, so a payment can't start in the hold's last moments.
   const pageEndsAt = paymentPageEndsAt(holdEndsAt, env.HOLD_MINUTES * 60);
   let payment: { id: string; url: string };
@@ -827,7 +867,7 @@ async function startPayment(
   }
   // The hold ended while HitPay was answering (only possible with a very short hold).
   if (!stillHeld) return { ok: false, error: CHECKOUT_ENDED, code: "CHECKOUT_ENDED" };
-  return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, totalCents, accessToken: token };
+  return { ok: true, number, checkoutUrl: payment.url, holdEndsAt, totalCents, memberDiscount, accessToken: token };
 }
 
 // ── Releasing ──

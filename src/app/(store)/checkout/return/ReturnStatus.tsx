@@ -160,6 +160,7 @@ export function ReturnStatus({
               unitCents: i.unitCents,
             }))}
             totalCents={view.totalCents}
+            memberDiscount={view.memberDiscount}
             endsAt={view.holdEndsAt}
             serverNow={view.now}
             holdSeconds={holdSeconds}

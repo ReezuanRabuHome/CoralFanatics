@@ -8,7 +8,17 @@ import { cancelPaymentRequest, createPaymentRequest, getPaymentRequest, PaymentS
 import { limitRequest } from "@/modules/auth/rate-limit";
 import type { PhotoRef } from "@/modules/storefront/types";
 import type { CheckoutCode } from "./contact";
-import { ALREADY_PAID, ascending, CHECKOUT_ENDED, orderFromAccessCookie, PAYMENT_FAILED, releaseOrder, STILL_STARTING } from "./service";
+import {
+  ALREADY_PAID,
+  ascending,
+  CHECKOUT_ENDED,
+  memberDiscountOf,
+  type MemberDiscountView,
+  orderFromAccessCookie,
+  PAYMENT_FAILED,
+  releaseOrder,
+  STILL_STARTING,
+} from "./service";
 
 /**
  * What the shopper who placed an order can see and do with it, on the device that placed it: the status the
@@ -211,6 +221,8 @@ export type HeldOrderView = {
   /** The server's clock when this was read, so the countdown doesn't depend on the device's clock. */
   now: string;
   totalCents: number;
+  /** The member discount row above the total (rate and amount, never the code); null without one. */
+  memberDiscount: MemberDiscountView | null;
   items: ShopperItem[];
 };
 
@@ -230,6 +242,8 @@ export async function orderPanelView(
       paymentStatus: true,
       reservationExpiresAt: true,
       totalCents: true,
+      discountCents: true,
+      memberRatePercent: true,
       payments: latestPayment,
       items: { select: itemSelect },
     },
@@ -246,6 +260,7 @@ export async function orderPanelView(
       holdEndsAt: (o.reservationExpiresAt ?? now).toISOString(),
       now: now.toISOString(),
       totalCents: o.totalCents,
+      memberDiscount: memberDiscountOf(o),
       items: await shopperItems(o.items),
     },
   };
@@ -437,9 +452,7 @@ export type ConfirmationView = {
   bagKeys: string[];
 };
 
-/** The member discount as the shopper sees it (confirmation and lookup): the rate and amount, null without a code. */
-export const memberDiscountOf = (o: { memberRatePercent: number | null; discountCents: number }) =>
-  o.memberRatePercent !== null ? { ratePercent: o.memberRatePercent, cents: o.discountCents } : null;
+export { memberDiscountOf };
 
 /** The order for the confirmation page, only with its cookie (and, given a number, only for that order). */
 export async function confirmationView(cookie: string | null | undefined, number?: string): Promise<ConfirmationView | null> {

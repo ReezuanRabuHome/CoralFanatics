@@ -270,13 +270,18 @@ describe("guards", () => {
       mustUse: [
         /const ip = clientIp\(await headers\(\)\);/,
         /if \(!\(await limitRequest\(`checkout:\$\{limiterKey\(ip\)\}`, 10, 60_000\)\)\.ok\)\s+return/,
-        /placeOrder\(input, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
+        // Memberships: guessing codes through Pay draws from the same bucket as Apply (placeOrder draws once it knows the
+        // request isn't a repeat of an order already placed, which checks no code).
+        /placeOrder\(input, \{ ip, origin: env\.BETTER_AUTH_URL, allowCodeCheck: memberCodeCheck\(ip\) \}\)/,
         /httpOnly: true/,
-        // Memberships: guessing codes through Pay draws from the same bucket as Apply.
-        /if \(sendsMemberCode\(input\) && !\(await limitRequest\(`member-code:\$\{limiterKey\(ip\)\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
       ],
       alsoCheck: {
+        "src/modules/checkout/actions.ts": [
+          /const memberCodeCheck = \(ip: string\) => async \(\) => \(await limitRequest\(`member-code:\$\{limiterKey\(ip\)\}`, 10, 15 \* 60_000\)\)\.ok;/,
+        ],
         "src/modules/checkout/service.ts": [
+          // Only a repeat skips the check: every request that will check a code draws from the bucket first.
+          /const repeated = await replay\(parsed\.idempotencyKey, hash\);\s+if \(repeated\) return repeated;(\s+\/\/[^\n]*)*\s+if \(memberCodeOf\(parsed\) && ctx\.allowCodeCheck && !\(await ctx\.allowCodeCheck\(\)\)\)\s+return \{ ok: false, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" \};/,
           /if \(s && s\.status === "AVAILABLE" && isVisibleSpecimen\(s\) && tree\.coralType\(s\.product\.categoryId\)\)/,
           /visibleProductWhere/,
           /"status" = 'AVAILABLE'/,
@@ -301,11 +306,7 @@ describe("guards", () => {
     // can't be guessed; the preview never returns a member's name, email or phone.
     "src/modules/checkout/actions.ts#checkMemberCodeAction": {
       reason: "Apply previews a member code's discount for a guest's bag; limited to 10 checks in 15 minutes per visitor, shared with Pay.",
-      mustUse: [
-        /const ip = clientIp\(await headers\(\)\);/,
-        /if \(!\(await limitRequest\(`member-code:\$\{limiterKey\(ip\)\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
-        /return previewMemberCode\(input\)/,
-      ],
+      mustUse: [/const ip = clientIp\(await headers\(\)\);/, /if \(!\(await memberCodeCheck\(ip\)\(\)\)\) return/, /return previewMemberCode\(input\)/],
       alsoCheck: {
         "src/modules/memberships/checkout.ts": [
           /select: \{ id: true, code: true, ratePercent: true, coversAll: true, coverSectionIds: true, startsOn: true, endsOn: true, endedAt: true \}/,

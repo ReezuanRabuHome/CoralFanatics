@@ -11,12 +11,17 @@
 import { env } from "@/env";
 import { prisma } from "@/lib/db";
 import { previewClear, runClear, type ClearPlan } from "@/modules/launch/clear-test-orders";
+import { DETAILS_REMOVED } from "@/modules/memberships/rules";
 import { isMain } from "./cli-args";
 
 const CONFIRM = "--confirm";
 const UNDERSTAND = "--i-understand-these-are-test-orders";
 const USAGE = `Usage: npm run launch:clear-test-orders                 (dry run, changes nothing)
        npm run launch:clear-test-orders -- ${CONFIRM} ${UNDERSTAND}`;
+
+/** A membership's Singapore day (stored as a date at UTC midnight): `1 Jan 2026`. */
+const day = (d: Date) => `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const list = (xs: string[], max = 20) => (xs.length > max ? `${xs.slice(0, max).join(", ")} and ${xs.length - max} more` : xs.join(", "));
 
@@ -54,6 +59,11 @@ function report(p: ClearPlan, log: (line: string) => void, done: boolean): void 
   log(
     `Kept: ${k.products} products and species, ${k.corals} corals, ${k.photos} photos, ${k.inboxPhotos} inbox photos, ${k.outlets} outlets, ${k.users} staff accounts, ${k.memberships} memberships with their codes, ${k.auditRows} audit log rows, the settings.`,
   );
+  if (p.memberships.length) {
+    log("Memberships kept (end any test membership in the admin before launch):");
+    for (const m of p.memberships)
+      log(`  ${m.code}, ${m.detailsRemoved ? DETAILS_REMOVED : (m.name ?? "no name")}, ${day(m.startsOn)} to ${day(m.endsOn)}${m.ended ? ", ended" : ""}`);
+  }
   if (p.nextOrderNumber) log(`The next order number stays CF-${p.nextOrderNumber}.`);
 }
 

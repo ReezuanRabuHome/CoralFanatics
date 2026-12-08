@@ -333,18 +333,51 @@ describe("launch:clear-test-orders", () => {
     expect(await db.order.count({ where: { membershipId: m.id } })).toBe(2);
     const before = {
       membership: await db.membership.findUniqueOrThrow({ where: { id: m.id } }),
-      codes: await db.membershipCode.findMany({ orderBy: { code: "asc" } }),
+      codes: await db.membershipCode.findMany({ where: { membershipId: m.id }, orderBy: { code: "asc" } }),
     };
 
+    // A membership made on the staging site to try the feature, already ended, and one whose details were removed.
+    await db.membership.create({
+      data: {
+        code: "TEST01",
+        name: "Trial Member",
+        ratePercent: 50,
+        startsOn: new Date("2026-12-01T00:00:00Z"),
+        endsOn: new Date("2027-11-30T00:00:00Z"),
+        codes: { create: { code: "TEST01" } },
+      },
+    });
+    await db.membership.create({
+      data: {
+        code: "GONE22",
+        ratePercent: 5,
+        startsOn: new Date("2025-01-01T00:00:00Z"),
+        endsOn: new Date("2025-12-31T00:00:00Z"),
+        endedAt: new Date("2025-06-01T00:00:00Z"),
+        endReason: "Moved away",
+        detailsRemovedAt: new Date("2025-06-02T00:00:00Z"),
+        codes: { create: { code: "GONE22" } },
+      },
+    });
+
     const dry = await run([]);
-    expect(dry.out).toContain("1 memberships with their codes");
+    expect(dry.out).toContain("3 memberships with their codes");
+    // Each membership is listed under Kept, so the developer can spot test ones and end them before launch.
+    expect(dry.out).toContain("Memberships kept (end any test membership in the admin before launch):");
+    expect(dry.out).toContain("  TAN88, Tan Wei Ming, 1 Jan 2026 to 31 Dec 2099");
+    expect(dry.out).toContain("  TEST01, Trial Member, 1 Dec 2026 to 30 Nov 2027");
+    expect(dry.out).toContain("  GONE22, Details removed, 1 Jan 2025 to 31 Dec 2025, ended");
+    // Never the email, phone or note.
+    expect(dry.out).not.toContain("wei.ming@example.com");
     const r = await run(CONFIRM);
     expect(r.code).toBe(0);
     expect(r.out).toContain("Test orders cleared.");
     expect(await db.order.count()).toBe(0);
+    // The script never deletes a membership: test ones are ended by hand (docs/runbooks/launch-switch.md).
+    expect(await db.membership.count()).toBe(3);
     expect({
       membership: await db.membership.findUniqueOrThrow({ where: { id: m.id } }),
-      codes: await db.membershipCode.findMany({ orderBy: { code: "asc" } }),
+      codes: await db.membershipCode.findMany({ where: { membershipId: m.id }, orderBy: { code: "asc" } }),
     }).toEqual(before);
   });
 

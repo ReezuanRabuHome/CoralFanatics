@@ -119,3 +119,21 @@ export const appliedText = (covers: string): string => `Member code applied: ${c
 
 /** The items a membership's coverage leaves out, by their labels (coral code, or the size). */
 export const uncoveredText = (labels: string[]): string => `The member discount doesn't cover: ${labels.join(", ")}.`;
+
+/**
+ * What the checkout does with the answer to re-checking an applied code for a changed bag: apply the new amounts, or
+ * remove the code only when the server refused the code itself (unknown, ended, not started). Too many checks, or a
+ * lost answer, say nothing about the code, so it stays applied (Pay checks it again on the server).
+ */
+export const recheckAnswer = (r: { ok: boolean; code?: string } | null): "apply" | "keep" | "remove" =>
+  !r ? "keep" : r.ok ? "apply" : r.code === "TOO_MANY" ? "keep" : "remove";
+
+/** Said under an applied code that couldn't be checked again for the changed bag (too many checks just now). */
+export const RECHECK_LATER = "We couldn't check your member code again just now. The discount is worked out again when you pay.";
+
+/** A valid code that takes nothing off this bag (its coverage leaves every item out). */
+export const COVERS_NOTHING = "This membership doesn't cover the items in your bag.";
+
+/** The line under an applied code: nothing covered, the items left out, or nothing to say. */
+export const coverageNote = (discountCents: number, uncovered: string[]): string | null =>
+  discountCents === 0 ? COVERS_NOTHING : uncovered.length ? uncoveredText(uncovered) : null;

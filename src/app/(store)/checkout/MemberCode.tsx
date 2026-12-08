@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { checkMemberCodeAction } from "@/modules/checkout/actions";
 import type { CheckoutLine } from "@/modules/checkout/service";
-import { uncoveredText } from "@/modules/memberships/rules";
+import { coverageNote, RECHECK_LATER, recheckAnswer } from "@/modules/memberships/rules";
 
 /** A code the server accepted for this bag: what the summary shows and Pay sends. `bag` is the bag it was checked for. */
 export type AppliedCode = { code: string; text: string; ratePercent: number; discountCents: number; uncovered: string[]; bag: string };
@@ -48,6 +48,8 @@ export function MemberCode({
 }) {
   const [value, setValue] = useState(applied?.code ?? "");
   const [busy, setBusy] = useState(false);
+  // The code stayed applied but couldn't be checked again for the changed bag (too many checks just now).
+  const [stale, setStale] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const errorId = useId();
 
@@ -56,6 +58,7 @@ export function MemberCode({
     const r = await checkMemberCodeAction({ code, lines }).catch(() => null);
     setBusy(false);
     if (!r) return onError(OFFLINE);
+    setStale(false);
     if (!r.ok) {
       onRemoved();
       return onError(r.error);
@@ -76,15 +79,21 @@ export function MemberCode({
   }
 
   // The bag changed while a code is applied (a line, a quantity or a price): check it again for the new bag. A refusal
-  // clears it; a lost answer keeps it (Pay checks the code again on the server anyway). An answer for an older bag is
-  // dropped.
+  // of the code clears it; too many checks, or a lost answer, keep it (Pay checks the code again on the server anyway),
+  // and too many checks says so. An answer for an older bag is dropped.
   useEffect(() => {
     if (!applied || applied.bag === bag) return;
     let current = true;
     checkMemberCodeAction({ code: applied.code, lines }).then(
       (r) => {
         if (!current) return;
-        if (r.ok) return onApplied(appliedFrom(applied.code, r, bag));
+        const next = recheckAnswer(r);
+        if (r.ok) {
+          setStale(false);
+          return onApplied(appliedFrom(applied.code, r, bag));
+        }
+        if (next === "keep") return setStale(true);
+        setStale(false);
         onRemoved();
         onError(r.error);
       },
@@ -139,6 +148,7 @@ export function MemberCode({
             type="button"
             className="link t-small shrink-0 underline"
             onClick={() => {
+              setStale(false);
               onRemoved();
               input.current?.focus();
             }}
@@ -147,7 +157,16 @@ export function MemberCode({
           </button>
         </div>
       )}
-      {applied && applied.uncovered.length > 0 && <p className="t-small mt-2 text-fg-2">{uncoveredText(applied.uncovered)}</p>}
+      {applied && coverageNote(applied.discountCents, applied.uncovered) && (
+        <p className="t-small mt-2 text-fg-2" data-testid="member-coverage-note">
+          {coverageNote(applied.discountCents, applied.uncovered)}
+        </p>
+      )}
+      {applied && stale && (
+        <p role="status" className="t-small mt-2 text-fg-2" data-testid="member-recheck-later">
+          {RECHECK_LATER}
+        </p>
+      )}
       {error && (
         <p id={errorId} role="alert" className="t-small mt-2 text-[#f5a090]">
           {error}

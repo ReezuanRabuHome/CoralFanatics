@@ -356,6 +356,11 @@ describe("the confirmation and the held order", () => {
     });
     const a = await placed([coralLine(), saltLine(2)], { memberCode: "tan88" });
     const b = await placed([saltLine(1)]);
+    // The Held-for-you panel (checkout page and return page) shows the discount row above the total too.
+    const held = await heldOrderView(a.cookie);
+    expect(held).toMatchObject({ memberDiscount: { ratePercent: 10, cents: 2_100 }, totalCents: 18_900 });
+    expect(JSON.stringify(held)).not.toMatch(/TAN88|Wei Ming|wei\.ming|91234567/);
+    expect(await heldOrderView(b.cookie)).toMatchObject({ memberDiscount: null });
     await db.order.updateMany({ where: { number: { in: [a.number, b.number] } }, data: { status: "CONFIRMED", paymentStatus: "PAID" } });
 
     const v = await confirmationView(a.cookie, a.number);

@@ -6,7 +6,7 @@ import { lookupOrder } from "./lookup";
 import { previewMemberCode } from "./member-code";
 import { orderCookieSecure } from "./rules";
 import { cancelOrder, retryPayment } from "./order-access";
-import { ORDER_COOKIE, ORDER_COOKIE_MAX_AGE, orderCookieValue, orderFromAccessCookie, placeOrder, reissueAccessToken } from "./service";
+import { MEMBER_CODE_TOO_MANY, ORDER_COOKIE, ORDER_COOKIE_MAX_AGE, orderCookieValue, orderFromAccessCookie, placeOrder, reissueAccessToken } from "./service";
 
 /**
  * The checkout's actions. All public on purpose: shoppers check out without an account (tests/unit/guards.test.ts
@@ -23,9 +23,8 @@ export async function placeOrderAction(input: unknown) {
   if (!(await limitRequest(`checkout:${limiterKey(ip)}`, 10, 60_000)).ok)
     return { ok: false as const, error: "Too many attempts. Please wait a minute and try again.", code: "TOO_MANY" as const };
   // Pay with a member code checks the code too: it draws from Apply's bucket, so codes can't be guessed through Pay.
-  if (sendsMemberCode(input) && !(await limitRequest(`member-code:${limiterKey(ip)}`, 10, 15 * 60_000)).ok)
-    return { ok: false as const, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" as const };
-  const r = await placeOrder(input, { ip, origin: env.BETTER_AUTH_URL });
+  // placeOrder draws only once it knows the request isn't a repeat of one already placed (a lost answer retried).
+  const r = await placeOrder(input, { ip, origin: env.BETTER_AUTH_URL, allowCodeCheck: memberCodeCheck(ip) });
   if (!r.ok) return r;
   const jar = await cookies();
   // A repeat of the same attempt (its first answer was lost) from a browser without a working cookie for the
@@ -47,17 +46,13 @@ export async function placeOrderAction(input: unknown) {
     checkoutUrl: r.checkoutUrl,
     holdEndsAt: r.holdEndsAt.toISOString(),
     totalCents: r.totalCents,
+    memberDiscount: r.memberDiscount,
     now: new Date().toISOString(),
   };
 }
 
-const MEMBER_CODE_TOO_MANY = "Too many attempts. Please wait 15 minutes and try again.";
-
-/** Whether a checkout request carries a member code (anything but blank). */
-const sendsMemberCode = (input: unknown): boolean => {
-  const code = (input as { memberCode?: unknown } | null)?.memberCode;
-  return typeof code === "string" && code.trim() !== "";
-};
+/** One check from the visitor's member-code bucket: 10 in 15 minutes, shared by Apply and Pay with a code. */
+const memberCodeCheck = (ip: string) => async () => (await limitRequest(`member-code:${limiterKey(ip)}`, 10, 15 * 60_000)).ok;
 
 /**
  * Apply on the checkout's Member code field: what the code would take off this bag (a preview; Pay checks it again).
@@ -66,8 +61,7 @@ const sendsMemberCode = (input: unknown): boolean => {
 export async function checkMemberCodeAction(input: unknown) {
   // Public: no signed-in check (see above).
   const ip = clientIp(await headers());
-  if (!(await limitRequest(`member-code:${limiterKey(ip)}`, 10, 15 * 60_000)).ok)
-    return { ok: false as const, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" as const };
+  if (!(await memberCodeCheck(ip)())) return { ok: false as const, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" as const };
   return previewMemberCode(input);
 }
 

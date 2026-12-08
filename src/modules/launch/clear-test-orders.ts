@@ -77,9 +77,16 @@ export type ClearPlan = {
   /** Payments whose checkout address isn't recognised as HitPay's sandbox or the local fake. */
   unrecognisedPayments: string[];
   kept: { products: number; corals: number; photos: number; inboxPhotos: number; outlets: number; users: number; memberships: number; auditRows: number };
+  /**
+   * Every membership, kept: its code, name and days (never the email, phone or note), so the developer can spot one
+   * made on the staging site to try the feature and end it in the admin before launch. The clear never deletes one.
+   */
+  memberships: KeptMembership[];
   refusals: string[];
   nextOrderNumber: number | null;
 };
+
+export type KeptMembership = { code: string; name: string | null; detailsRemoved: boolean; startsOn: Date; endsOn: Date; ended: boolean };
 
 const labelOf = (i: { variant: { name: string; product: { name: string } }; outlet: { name: string } }) =>
   `${i.variant.product.name} (${i.variant.name}) at ${i.outlet.name}`;
@@ -250,6 +257,19 @@ export async function planClear(tx: Tx, opts: { hitpayApiBase: string; lock: boo
       memberships: await tx.membership.count(),
       auditRows: await tx.auditLog.count(),
     },
+    memberships: (
+      await tx.membership.findMany({
+        select: { code: true, name: true, detailsRemovedAt: true, startsOn: true, endsOn: true, endedAt: true },
+        orderBy: [{ startsOn: "asc" }, { code: "asc" }],
+      })
+    ).map((m) => ({
+      code: m.code,
+      name: m.name,
+      detailsRemoved: m.detailsRemovedAt !== null,
+      startsOn: m.startsOn,
+      endsOn: m.endsOn,
+      ended: m.endedAt !== null,
+    })),
     refusals,
     nextOrderNumber: sequence?.nextValue ?? null,
   };

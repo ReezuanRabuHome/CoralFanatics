@@ -652,6 +652,10 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await p.getByRole("button", { name: "Pay S$69.00" }).waitFor();
     const { panel, number } = await placeOrder(p);
     expect((await panel.innerText()).includes(money(6900)), "the hold panel doesn't show the discounted total");
+    // The Held-for-you panel shows the discount row above the total too (the rate and amount, never the code).
+    const held = (await panel.getByTestId("hold-member-discount").innerText()).replace(/\s+/g, " ").trim();
+    expect(held === "Member discount (10%) −S$6.00", `the hold panel's discount row reads "${held}"`);
+    expect(!(await panel.innerText()).includes("TAN88"), "the hold panel shows the member code");
     const o = await memberOrder(number);
     expect(o.discount === 600 && o.code === "TAN88" && o.total === 6900, `the order is ${JSON.stringify(o)}`);
     // HitPay (the fake) was asked for the discounted total.
@@ -693,6 +697,19 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     expect((await p.getByTestId("member-discount").count()) === 0, "a discount line for an ended code");
   });
 
+  await check("Member code: covers nothing in the bag", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/corals/lps/duncan-coral/cf-lps-0086", { name: "Duncan Coral" });
+    await toCheckout(p);
+    await applyCode(p, "DRY15");
+    await p.getByRole("status").filter({ hasText: "Member code applied: 15% off equipment and additives" }).waitFor();
+    // Said plainly, with no "−S$0.00" row and no list of every item.
+    await p.getByText("This membership doesn't cover the items in your bag.").waitFor();
+    expect((await p.getByTestId("member-discount").count()) === 0, "a discount line for a code that covers nothing");
+    expect((await p.getByText(/doesn't cover: /).count()) === 0, "the items are listed as well");
+    await p.getByRole("button", { name: `Pay ${money(4500)}` }).waitFor();
+  });
+
   await check("Member code: covers some items", async () => {
     const p = await fresh(desktop);
     await addToBag(p, "/corals/lps/duncan-coral/cf-lps-0086", { name: "Duncan Coral" });
@@ -708,6 +725,7 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await p.getByRole("button", { name: `Pay ${money(4500 + 1200 - 180)}` }).waitFor();
     const { panel, number } = await placeOrder(p);
     expect((await panel.innerText()).includes(money(4500 + 1200 - 180)), "the hold panel doesn't show the discounted total");
+    expect((await panel.getByTestId("hold-member-discount").innerText()).includes("−S$1.80"), "the hold panel's discount row isn't 15% of the glue");
     await payAtHitPay(p, panel);
     await confirmationFor(p, number);
     const o = await memberOrder(number);

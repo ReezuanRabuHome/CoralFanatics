@@ -35,6 +35,7 @@ type Hold = {
   holdEndsAt: string;
   now: string;
   totalCents: number;
+  memberDiscount: HeldOrderView["memberDiscount"];
   items: HoldItem[];
 };
 
@@ -63,6 +64,7 @@ const fromHeld = (h: HeldOrderView): Hold => ({
   holdEndsAt: h.holdEndsAt,
   now: h.now,
   totalCents: h.totalCents,
+  memberDiscount: h.memberDiscount,
   items: h.items.map((i) => ({ title: i.title, subtitle: i.detail, code: i.code ?? undefined, photo: i.photo, qty: i.qty, unitCents: i.unitCents })),
 });
 
@@ -271,7 +273,16 @@ export function CheckoutForm({
       }
       return;
     }
-    setHold({ number: r.number, mode: "pay", checkoutUrl: r.checkoutUrl, holdEndsAt: r.holdEndsAt, now: r.now, totalCents: r.totalCents, items: placed });
+    setHold({
+      number: r.number,
+      mode: "pay",
+      checkoutUrl: r.checkoutUrl,
+      holdEndsAt: r.holdEndsAt,
+      now: r.now,
+      totalCents: r.totalCents,
+      memberDiscount: r.memberDiscount,
+      items: placed,
+    });
     // The modal panel covers the button; if it is closed with Escape, Pay shows it again.
     setPaying(false);
   }
@@ -282,6 +293,7 @@ export function CheckoutForm({
       number={hold.number}
       items={hold.items}
       totalCents={hold.totalCents}
+      memberDiscount={hold.memberDiscount}
       endsAt={hold.holdEndsAt}
       serverNow={hold.now}
       holdSeconds={holdSeconds}
@@ -574,7 +586,7 @@ export function CheckoutForm({
                   <dt className="text-fg-2">Subtotal</dt>
                   <dd className="tabular">{formatPrice(subtotalCents)}</dd>
                 </div>
-                {member && (
+                {member && member.discountCents > 0 && (
                   <div className="flex justify-between" data-testid="member-discount">
                     <dt className="text-fg-2">Member discount ({member.ratePercent}%)</dt>
                     <dd className="tabular">−{formatPrice(member.discountCents)}</dd>

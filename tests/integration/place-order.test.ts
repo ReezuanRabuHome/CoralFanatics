@@ -20,7 +20,10 @@ const FAKE = vi.hoisted(() => {
 const jar = vi.hoisted(() => ({ set: [] as { name: string; value: string; options: Record<string, unknown> }[], ip: "198.51.100.10" }));
 vi.mock("next/headers", () => ({
   headers: async () => new Headers({ "x-forwarded-for": jar.ip }),
-  cookies: async () => ({ set: (name: string, value: string, options: Record<string, unknown>) => jar.set.push({ name, value, options }) }),
+  cookies: async () => ({
+    get: () => undefined,
+    set: (name: string, value: string, options: Record<string, unknown>) => jar.set.push({ name, value, options }),
+  }),
 }));
 
 // The env is parsed once; this wrapper lets one test run checkout with no HitPay key configured.
@@ -348,6 +351,7 @@ describe("placeOrder", () => {
       checkoutUrl: first.checkoutUrl,
       holdEndsAt: first.holdEndsAt,
       totalCents: first.totalCents,
+      memberDiscount: null,
       accessToken: null,
     });
     expect(first.accessToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -572,6 +576,7 @@ describe("placeOrder", () => {
         checkoutUrl: first.checkoutUrl,
         holdEndsAt: first.holdEndsAt,
         totalCents: first.totalCents,
+        memberDiscount: null,
         accessToken: null,
       });
       expect(await db.order.count()).toBe(1);
@@ -809,11 +814,25 @@ describe("member codes", () => {
     expect(o).toMatchObject({ memberCode: "DRY15", memberRatePercent: 15, memberCovers: { all: false, sections: [{ id: additives, name: "Additives" }] } });
     expect(o.membershipId).toBe((await db.membership.findUniqueOrThrow({ where: { code: "DRY15" } })).id);
     expect(r.ok && r.totalCents).toBe(o.totalCents);
+    // The hold panel's discount row: the rate and amount, never the code.
+    expect(r).toMatchObject({ memberDiscount: { ratePercent: 15, cents: 360 } });
     const [req] = await paymentRequests();
     expect(req!.form).toMatchObject({ amount: (o.totalCents / 100).toFixed(2) });
     const audit = await db.auditLog.findFirstOrThrow({ where: { action: "order.placed" } });
     expect(audit.after).toMatchObject({ discountCents: 360, memberCode: "DRY15", totalCents: o.totalCents });
     expect(JSON.stringify(audit)).not.toContain("Tan Wei Ming");
+  });
+
+  test("a valid code that covers nothing in the bag stores no member snapshot and no discount", async () => {
+    await member("DRY15", 15, { coversAll: false, coverSectionIds: [additives] });
+    expect(await previewMemberCode({ code: "DRY15", lines: [coralLine()] })).toMatchObject({ ok: true, discountCents: 0, uncovered: ["CF-SPS-0142"] });
+    const r = await placeOrder(order([coralLine()], { memberCode: "DRY15" }), CTX);
+    expect(r).toMatchObject({ ok: true, totalCents: 12_000, memberDiscount: null });
+    const o = await db.order.findUniqueOrThrow({ where: { number: "CF-10001" } });
+    expect(o).toMatchObject({ subtotalCents: 12_000, discountCents: 0, totalCents: 12_000, membershipId: null, memberCode: null, memberRatePercent: null });
+    expect(o.memberCovers).toBeNull();
+    // So it never counts as an order with the member's code.
+    expect(await db.order.count({ where: { membershipId: { not: null } } })).toBe(0);
   });
 
   test("free delivery is judged before the discount", async () => {
@@ -970,5 +989,23 @@ describe("member codes", () => {
     // Another visitor has their own bucket.
     jar.ip = "198.51.100.151";
     expect(await checkMemberCodeAction({ code: "TAN88", lines: [glueLine()] })).toMatchObject({ ok: true });
+  });
+
+  test("Pay again after a lost answer gets the order even when the code checks are used up; only a new request is refused", async () => {
+    jar.ip = "198.51.100.152";
+    await member("TAN88", 10);
+    const TOO_MANY = { ok: false, error: "Too many attempts. Please wait 15 minutes and try again.", code: "TOO_MANY" };
+    for (let i = 0; i < 9; i++) expect(await checkMemberCodeAction({ code: "TAN88", lines: [glueLine()] })).toMatchObject({ ok: true });
+    // The 10th check: Pay places the order, and its answer is lost on the way back.
+    const input = order([glueLine()], { memberCode: "TAN88" });
+    const first = await placeOrderAction(input);
+    expect(first).toMatchObject({ ok: true, number: "CF-10001" });
+    // The same request again (same key, same bag and code) is a replay: it checks no code, so it uses no check.
+    for (let i = 0; i < 3; i++)
+      expect(await placeOrderAction(input)).toMatchObject({ ok: true, number: "CF-10001", totalCents: 2_158, memberDiscount: { ratePercent: 10, cents: 240 } });
+    // A new request with a code is still refused; the same key with another code is BAG_CHANGED, never a check.
+    expect(await placeOrderAction(order([glueLine()], { memberCode: "TAN88" }))).toEqual(TOO_MANY);
+    expect(await placeOrderAction({ ...input, memberCode: "LIM77" })).toMatchObject({ code: "BAG_CHANGED" });
+    expect(await db.order.count()).toBe(1);
   });
 });
