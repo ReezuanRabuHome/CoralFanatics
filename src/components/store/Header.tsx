@@ -79,6 +79,7 @@ export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] 
             <button
               onClick={() => setOpen(true)}
               aria-label={`Bag, ${count} items`}
+              data-bag-icon=""
               className="relative grid size-9 place-items-center opacity-90 hover:opacity-100"
             >
               <ShoppingBag className="size-[17px]" strokeWidth={1.6} />

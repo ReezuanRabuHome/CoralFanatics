@@ -649,6 +649,52 @@ async function payAtHitPay(page) {
     await q.close();
   });
 
+  await check(
+    "Add-to-bag moment: a card's photo flies to the bag (and is removed), bubbles rise, the drawer opens with the count; under reduced motion nothing flies",
+    async () => {
+      for (const reducedMotion of ["no-preference", "reduce"]) {
+        const q = await (await newVisitor({ ...devices["iPhone 13"], reducedMotion })).newPage();
+        watch(q);
+        await q.goto(BASE + "/corals/sps", { waitUntil: "load" });
+        const card = q
+          .locator("main [data-card]")
+          .filter({ has: q.locator("[data-quick-add]:not([disabled])") })
+          .first();
+        await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await card.locator("a.card img[data-loaded=true]").first().waitFor();
+        await q.waitForTimeout(700); // the card has risen in
+        await q.evaluate(() => {
+          window.__moment = { flights: 0, bubbles: 0 };
+          new MutationObserver((ms) =>
+            ms.forEach((m) =>
+              m.addedNodes.forEach((n) => {
+                if (n.dataset?.bagFlight !== undefined) window.__moment.flights++;
+                if (n.dataset?.bagBubble !== undefined) window.__moment.bubbles++;
+              }),
+            ),
+          ).observe(document.body, { childList: true });
+        });
+        await card.locator("[data-quick-add]").click();
+        if (reducedMotion === "no-preference") {
+          // The bag changes at once: the count already reads 1 while the photo is still in flight.
+          await q.waitForFunction(
+            () => !!document.querySelector("[data-bag-flight]") && document.querySelector("[data-bag-icon]")?.getAttribute("aria-label") === "Bag, 1 items",
+            null,
+            { timeout: 1000 },
+          );
+        }
+        await q.getByRole("dialog", { name: "Your bag" }).waitFor();
+        await q.getByRole("button", { name: "Bag, 1 items" }).waitFor();
+        await q.waitForTimeout(1500);
+        const m = await q.evaluate(() => ({ ...window.__moment, left: document.querySelectorAll("[data-bag-flight], [data-bag-bubble]").length }));
+        expect(m.left === 0, `${m.left} flight or bubble elements were not removed (${reducedMotion})`);
+        if (reducedMotion === "reduce") expect(m.flights === 0 && m.bubbles === 0, `under reduced motion ${m.flights} flights and ${m.bubbles} bubbles ran`);
+        else expect(m.flights === 1 && m.bubbles > 0, `${m.flights} flights and ${m.bubbles} bubbles ran`);
+        await q.close();
+      }
+    },
+  );
+
   await check("Keyboard: Tab goes from a card's link to its quick add button, which shows while focused (desktop)", async () => {
     await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
     // A coral already in this shopper's bag has its button disabled ("in your bag"), which Tab skips.

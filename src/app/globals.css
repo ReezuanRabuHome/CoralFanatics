@@ -533,8 +533,11 @@ html {
     animation: bump 420ms var(--ease-reef-slow);
   }
   @keyframes bump {
-    40% {
-      transform: scale(1.35);
+    35% {
+      transform: scale(1.45);
+    }
+    65% {
+      transform: scale(0.9);
     }
   }
 }

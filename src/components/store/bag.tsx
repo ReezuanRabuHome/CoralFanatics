@@ -15,6 +15,7 @@ import { X, Minus, Plus, Check } from "lucide-react";
 import { formatPrice } from "@/lib/money";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { useModalFocus } from "@/components/store/useModalFocus";
+import { bagLanded, flyToBag, LANDED_PAUSE_MS } from "@/components/store/fly-to-bag";
 import { lineKey, MAX_LINE_QTY, parseBagLines, type BagLine, type BagResolution, type ResolvedLine } from "@/modules/storefront/bag-lines";
 
 export type { BagLine, ResolvedLine };
@@ -29,14 +30,18 @@ interface BagCtx {
   containsLivestock: boolean;
   open: boolean;
   setOpen: (v: boolean) => void;
-  add: (line: BagLine) => void;
+  /**
+   * Adds a line. `from` is the element holding the item's photo (a card, the page's gallery): when given, the photo
+   * flies to the bag icon first (fly-to-bag.ts). The bag changes at once either way; only the drawer waits.
+   */
+  add: (line: BagLine, from?: Element | null) => void;
   setQty: (key: string, qty: number) => void;
   remove: (key: string) => void;
   clear: () => void;
   has: (key: string) => boolean;
   /** Short message shown in the drawer, e.g. when a quantity was capped at stock or an item was removed. */
   notice: string | null;
-  /** Increments on every add, so the bag icon can animate. */
+  /** Increments on every add, as the item reaches the bag (after the flight, if any), so the bag count can pop. */
   addedTick: number;
   /** False until the stored bag has been read and checked with the server once. */
   ready: boolean;
@@ -64,6 +69,8 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpenState] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [addedTick, setAddedTick] = useState(0);
+  /** The add-to-bag moment's timers (landing, then the drawer). A new add or unmount clears them. */
+  const moment = useRef<number[]>([]);
 
   // Latest bag contents, readable synchronously inside callbacks.
   const rawRef = useRef(raw);
@@ -178,13 +185,38 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
     if (open && rawRef.current.length > 0 && !inflight.current) void refresh();
   }, [open, refresh]);
 
+  useEffect(() => () => moment.current.forEach((t) => window.clearTimeout(t)), []);
+
+  /**
+   * The add-to-bag moment: the photo flies to the bag icon, bubbles rise there and the count pops, then the drawer
+   * opens (the drawer covers the icon on phones, so it waits for the landing). With nothing to fly (reduced motion,
+   * no photo on screen), the count changes and the drawer opens at once, as before.
+   */
+  const reachBag = useCallback(
+    (from?: Element | null) => {
+      moment.current.forEach((t) => window.clearTimeout(t));
+      moment.current = [];
+      const land = () => {
+        bagLanded();
+        setAddedTick((t) => t + 1);
+      };
+      const ms = flyToBag(from);
+      if (ms === 0) {
+        land();
+        setOpen(true);
+        return;
+      }
+      moment.current = [window.setTimeout(land, ms), window.setTimeout(() => setOpen(true), ms + LANDED_PAUSE_MS)];
+    },
+    [setOpen],
+  );
+
   const add = useCallback(
-    (line: BagLine) => {
+    (line: BagLine, from?: Element | null) => {
       const prev = rawRef.current;
       const k = lineKey(line);
       const existing = prev.find((p) => lineKey(p) === k);
-      setAddedTick((t) => t + 1);
-      setOpen(true);
+      reachBag(from);
       if (line.kind === "specimen") {
         // A unique coral can only be in the bag once.
         if (!existing) {
@@ -208,7 +240,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       commit([...prev, line]);
       void refresh(rawRef.current);
     },
-    [commit, refresh, setOpen],
+    [commit, refresh, reachBag],
   );
 
   const clear = useCallback(() => {
@@ -435,7 +467,7 @@ function BagDrawer() {
   );
 }
 
-/** Add-to-bag button with "Added" feedback. */
+/** Add-to-bag button with "Added" feedback. The page's main photo (the gallery's [data-fly-source]) flies to the bag. */
 export function AddToBagButton({
   line,
   disabled,
@@ -456,7 +488,7 @@ export function AddToBagButton({
       className={className}
       disabled={disabled || inBag}
       onClick={() => {
-        add(line);
+        add(line, document.querySelector("[data-fly-source]"));
         setJustAdded(true);
         setTimeout(() => setJustAdded(false), 1600);
       }}
@@ -476,6 +508,7 @@ export function AddToBagButton({
  * Quick add on a shop card (livelier look, part D): a small square button beside the card's link, never inside it.
  * It adds the same line the item's own page would (a coral, or one of a one-size product) through the bag's `add`,
  * so the drawer opens as from the page; the server prices it, as always. `name` says what it adds, for screen readers.
+ * The card's photo flies to the bag (part E).
  */
 export function QuickAdd({ line, name, className = "" }: { line: BagLine; name: string; className?: string }) {
   const { add, has } = useBag();
@@ -489,8 +522,8 @@ export function QuickAdd({ line, name, className = "" }: { line: BagLine; name: 
       disabled={inBag}
       aria-label={inBag ? `${name} is in your bag` : `Add ${name} to bag`}
       data-quick-add=""
-      onClick={() => {
-        add(line);
+      onClick={(e) => {
+        add(line, e.currentTarget.closest("[data-card]"));
         setJustAdded(true);
         setTimeout(() => setJustAdded(false), 1600);
       }}

@@ -22,7 +22,8 @@ export function Gallery({
   const labels = photos.length ? photos.map((_, n) => slotLabels[n] ?? `Photo ${n + 1}`) : slotLabels;
   return (
     <div className="lg:sticky lg:top-20">
-      <div className="relative overflow-hidden rounded-[28px]">
+      {/* data-fly-source: the photo that flies to the bag when Add to bag is pressed (fly-to-bag.ts). */}
+      <div className="relative overflow-hidden rounded-[28px]" data-fly-source="">
         <MediaPhoto
           photo={photos[i]}
           alt={photos[i]?.alt || labels[i] || ""}

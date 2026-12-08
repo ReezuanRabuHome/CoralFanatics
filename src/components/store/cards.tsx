@@ -9,7 +9,7 @@ import type { ProductView, SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
 
 /**
- * Store cards: photo first, three lines of text, nothing else.
+ * Store cards: photo first, three lines of text, nothing else. The price is the last line (beside the quick add button).
  * Availability is only mentioned when it changes what the customer can do.
  * The "fluoro" treatment (motion 3) adds a glow behind the card on hover/focus;
  * the glow is a sibling of the card body so it can sit outside the card's edges.
@@ -34,9 +34,15 @@ function NewLabel() {
 }
 
 const CARD_SIZES = "(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw";
-/** Room for the quick add button beside the card's last lines. */
+/**
+ * The price is the card's last line, so the quick add button sits beside it at the bottom right and only the price line
+ * keeps room for it: the lines above (the outlet, stock notes) use the card's full width (part E: on a phone,
+ * "At Changi Road" fits on one line). The button (2.5rem) is centred on the price line (25.5px tall, 20px above the
+ * card's bottom edge).
+ */
 const QUICK_ROOM = "pr-12";
-const quickClass = "absolute right-3 bottom-4 z-[2]";
+const quickClass = "absolute right-3 bottom-[13px] z-[2]";
+const priceClass = "tabular mt-3 text-[17px] leading-[1.5]";
 
 const titleClass = "font-heading text-[19px] leading-tight font-medium tracking-[-0.01em]";
 
@@ -70,15 +76,13 @@ export function SpecimenCard({ s, className = "", tabIndex, quickAdd = true }: {
             <p className="mt-1 text-fg-2">
               <IdDecode code={s.code} />
             </p>
-            <div className={quick ? QUICK_ROOM : ""}>
-              <p className="tabular mt-3 text-[17px]">{formatPriceShort(s.priceCents)}</p>
-              {!sold && (
-                <p className="t-small mt-1 text-fg-2" data-outlet="">
-                  At {s.outlet}
-                </p>
-              )}
-              <Availability text={note} />
-            </div>
+            {!sold && (
+              <p className="t-small mt-1 text-fg-2" data-outlet="">
+                At {s.outlet}
+              </p>
+            )}
+            <Availability text={note} />
+            <p className={`${priceClass} ${quick ? QUICK_ROOM : ""}`}>{formatPriceShort(s.priceCents)}</p>
           </div>
         </div>
       </Link>
@@ -126,14 +130,12 @@ export function ProductCard({ p, className = "", quickAdd = true }: { p: CardPro
             {p.brand && <p className="eyebrow mb-1">{p.brand}</p>}
             <h3 className={titleClass}>{p.name}</h3>
             {p.scientificName && <p className="latin t-small mt-0.5 text-fg-2">{p.scientificName}</p>}
-            <div className={quick ? QUICK_ROOM : ""}>
-              <p className="tabular mt-3 text-[17px]">
-                {multi ? "From " : ""}
-                {formatPriceShort(fromPrice(p))}
-              </p>
-              <Availability text={stock > 0 ? stockAtText(p.stockAt) : null} />
-              <Availability text={note} />
-            </div>
+            <Availability text={stock > 0 ? stockAtText(p.stockAt) : null} />
+            <Availability text={note} />
+            <p className={`${priceClass} ${quick ? QUICK_ROOM : ""}`}>
+              {multi ? "From " : ""}
+              {formatPriceShort(fromPrice(p))}
+            </p>
           </div>
         </div>
       </Link>
