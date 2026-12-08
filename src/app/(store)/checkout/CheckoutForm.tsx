@@ -22,6 +22,7 @@ import { cancelOrderAction, placeOrderAction, retryPaymentAction } from "@/modul
 import { isPostalCode, normalisePhone, PHONE_MESSAGE, POSTAL_MESSAGE } from "@/modules/checkout/contact";
 import { deliveryFeeFor, freeDeliveryShortfall } from "@/modules/checkout/fees";
 import type { HeldOrderView } from "@/modules/checkout/order-access";
+import { MemberCode, type AppliedCode } from "./MemberCode";
 
 type Method = "COLLECTION" | "DELIVERY";
 /** A day the shopper can choose, with its windows, as the server worked them out. */
@@ -38,6 +39,12 @@ type Hold = {
 };
 
 const OFFLINE = "We couldn't reach the shop. Check your connection and try again.";
+
+/** The bag as placeOrderAction and the member code check read it: coral codes, size ids and quantities. */
+const toCheckoutLines = (lines: ResolvedLine[]) =>
+  lines.map((l) =>
+    l.kind === "specimen" ? { kind: "specimen" as const, code: l.key.slice(2) } : { kind: "variant" as const, variantId: l.key.slice(2), qty: l.qty },
+  );
 const noop = () => () => {};
 
 const holdItem = (l: ResolvedLine): HoldItem => ({
@@ -112,6 +119,9 @@ export function CheckoutForm({
   const [holdBusy, setHoldBusy] = useState(false);
   const [holdError, setHoldError] = useState<string | null>(null);
   const payButton = useRef<HTMLButtonElement>(null);
+  // The member code: applied only once the server has accepted it for this bag; Pay sends it and checks it again.
+  const [member, setMember] = useState<AppliedCode | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
 
   // One key per attempt. Cleared after every answer and on any change, so the next press is a new attempt.
   const attemptKey = useRef<string | null>(null);
@@ -119,6 +129,13 @@ export function CheckoutForm({
   useEffect(() => {
     attemptKey.current = null;
   }, [bagShape]);
+  // Applying, changing or removing the code is a new attempt too.
+  const appliedCode = member?.code ?? "";
+  useEffect(() => {
+    attemptKey.current = null;
+  }, [appliedCode]);
+  // What the member code was checked for: the lines, quantities and prices (a price change re-checks it).
+  const memberBag = lines.map((l) => `${l.key}:${l.qty}:${l.unitCents}`).join("|");
 
   // Prices and stock are checked with the server whenever checkout opens.
   useEffect(() => refresh(), [refresh]);
@@ -131,7 +148,9 @@ export function CheckoutForm({
   const deliveryCents = deliveryFeeFor(method, subtotalCents);
   const shortfall = freeDeliveryShortfall(subtotalCents);
   const freeFrom = formatPrice(fulfilment.deliveryFee.freeFromCents).replace(/\.00$/, "");
-  const total = subtotalCents + deliveryCents;
+  const discountCents = member?.discountCents ?? 0;
+  // Free delivery is judged on the items before the member discount, as on the server (computeTotals).
+  const total = subtotalCents - discountCents + deliveryCents;
 
   // When the hold panel closes (Cancel, Start again or Escape), keyboard focus goes back to where the shopper was: the
   // Pay button. Done in an effect once the panel has gone, not straight away: until the panel's own clean-up has run,
@@ -204,9 +223,7 @@ export function CheckoutForm({
     const placed = lines.map(holdItem);
     attemptKey.current ??= crypto.randomUUID();
     const input = {
-      lines: lines.map((l) =>
-        l.kind === "specimen" ? { kind: "specimen" as const, code: l.key.slice(2) } : { kind: "variant" as const, variantId: l.key.slice(2), qty: l.qty },
-      ),
+      lines: toCheckoutLines(lines),
       email: text("email"),
       name: text("name"),
       phone: text("phone"),
@@ -219,6 +236,7 @@ export function CheckoutForm({
         : {}),
       livestockTermsAccepted: containsLivestock && agreed,
       idempotencyKey: attemptKey.current,
+      ...(member ? { memberCode: member.code } : {}),
     };
     let r: Awaited<ReturnType<typeof placeOrderAction>>;
     try {
@@ -231,6 +249,14 @@ export function CheckoutForm({
     }
     // An answer settles the attempt, except "too many tries" and "still starting": pressing again repeats it.
     if (r.ok || (r.code !== "TOO_MANY" && r.code !== "STILL_STARTING")) attemptKey.current = null;
+    if (!r.ok && r.code === "MEMBER_CODE") {
+      // The code stopped working since Apply (ended, changed): it is cleared and the words go under its field.
+      setPaying(false);
+      setMember(null);
+      setMemberError(r.error);
+      document.getElementById("member-code")?.focus();
+      return;
+    }
     if (!r.ok) {
       setPaying(false);
       setError(r.error);
@@ -534,11 +560,26 @@ export function CheckoutForm({
                   </li>
                 ))}
               </ul>
+              <MemberCode
+                lines={toCheckoutLines(lines)}
+                bag={memberBag}
+                applied={member}
+                error={memberError}
+                onApplied={setMember}
+                onRemoved={() => setMember(null)}
+                onError={setMemberError}
+              />
               <dl className="mt-4 space-y-2 text-[15px]">
                 <div className="flex justify-between">
                   <dt className="text-fg-2">Subtotal</dt>
                   <dd className="tabular">{formatPrice(subtotalCents)}</dd>
                 </div>
+                {member && (
+                  <div className="flex justify-between" data-testid="member-discount">
+                    <dt className="text-fg-2">Member discount ({member.ratePercent}%)</dt>
+                    <dd className="tabular">−{formatPrice(member.discountCents)}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <dt className="text-fg-2">{method === "COLLECTION" ? "Collection" : "Delivery"}</dt>
                   <dd className="tabular">{deliveryCents ? formatPrice(deliveryCents) : "Free"}</dd>

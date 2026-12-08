@@ -65,6 +65,24 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
   const db = new Client({ connectionString: testDatabaseUrl() });
   await db.connect();
   const q = async (sql, params = []) => (await db.query(sql, params)).rows;
+
+  // Memberships for the Member code checks (memberships design): TAN88 10% on everything, active today; OLD12 ended
+  // yesterday; DRY15 15% on Equipment and Additives (the top-level categories, by id). Days are Singapore days.
+  const sections = (await q(`SELECT id FROM "Category" WHERE "parentId" IS NULL AND slug IN ('equipment', 'additives') ORDER BY slug`)).map((r) => r.id);
+  for (const [code, rate, covers, from, to] of [
+    ["TAN88", 10, [], -30, 300],
+    ["OLD12", 10, [], -400, -1],
+    ["DRY15", 15, sections, -30, 300],
+  ]) {
+    await q(
+      `INSERT INTO "Membership" (id, code, name, phone, "ratePercent", "coversAll", "coverSectionIds", "startsOn", "endsOn", "updatedAt")
+       VALUES ($1, $2, 'E2E Member', '+6591230000', $3, $4, $5::text[],
+         (now() AT TIME ZONE 'Asia/Singapore')::date + $6::int, (now() AT TIME ZONE 'Asia/Singapore')::date + $7::int, now())
+       ON CONFLICT DO NOTHING`,
+      [`e2e-member-${code.toLowerCase()}`, code, rate, covers.length === 0, covers, from, to],
+    );
+    await q(`INSERT INTO "MembershipCode" (code, "membershipId") VALUES ($1, $2) ON CONFLICT DO NOTHING`, [code, `e2e-member-${code.toLowerCase()}`]);
+  }
   const fake = await startFakeHitPay(BASE);
   const worker = await startWorker();
   const browser = await playwright[BROWSER].launch();
@@ -167,6 +185,16 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
         [slug, size],
       )
     )[0];
+
+  // Member codes (memberships design).
+  const memberField = (p) => p.locator("#member-code");
+  /** Types a code and presses Apply. */
+  async function applyCode(p, code) {
+    await memberField(p).fill(code);
+    await p.getByRole("button", { name: "Apply", exact: true }).click();
+  }
+  const memberOrder = async (number) =>
+    (await q(`SELECT "discountCents" AS discount, "memberCode" AS code, "totalCents" AS total FROM "Order" WHERE number = $1`, [number]))[0];
 
   /* ───────── Real time: waits out a one-minute hold (started near the end, below) ───────── */
   const startExpiry = () =>
@@ -567,6 +595,10 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       await p.getByText("Deliver to me").click();
       await noSidewaysScroll(p, "checkout, delivery");
       await p.getByText("Collect in store").click();
+      // A member code applied on a phone: the field, the words and the discount line fit the screen.
+      await applyCode(p, "TAN88");
+      await p.getByRole("status").filter({ hasText: "Member code applied: 10% off items" }).waitFor();
+      await noSidewaysScroll(p, "checkout, member code applied");
       await fillContact(p, { email: "phone@example.com", name: "Tan Mei Ling", phone: "8123 456" });
       await p.getByRole("checkbox").check();
       // A short phone number is caught here, with the server's own words.
@@ -586,6 +618,93 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
       await noSidewaysScroll(p, "return page");
       await p.close();
     }
+  });
+
+  /* ───────── Member codes (memberships design) ───────── */
+  await check("Member code: valid, applied with Enter, removed and applied again; HitPay is asked for the discounted total", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/additives/coral-frag-glue", { qty: 2, name: "Coral Frag Glue" });
+    await addToBag(p, "/equipment/alkalinity-test-kit", { name: "Alkalinity Test Kit" });
+    await toCheckout(p);
+    await p.getByText("Deliver to me").click();
+    await fillContact(p, { email: "member@example.com", name: "Tan Wei Ming" });
+    await p.fill("#postal", "018956");
+    await p.fill("#street", "10 Bayfront Avenue");
+    // Items 60.00, delivery 15.00: Pay 75.00 before the code.
+    await p.getByRole("button", { name: "Pay S$75.00" }).waitFor();
+    // Enter in the field applies the code; it never submits the (complete, valid) payment form.
+    await memberField(p).fill("tan88");
+    await memberField(p).press("Enter");
+    await p.getByRole("status").filter({ hasText: "Member code applied: 10% off items" }).waitFor();
+    await sleep(500);
+    expect((await p.getByRole("dialog", { name: "Held for you while you pay" }).count()) === 0, "Enter in the member code field submitted the form");
+    expect((await q(`SELECT 1 FROM "Order" WHERE "contactEmail" = 'member@example.com'`)).length === 0, "Enter placed an order");
+    const line = p.getByTestId("member-discount");
+    expect((await line.innerText()).replace(/\s+/g, " ").trim() === "Member discount (10%) −S$6.00", `discount line reads "${await line.innerText()}"`);
+    await p.getByRole("button", { name: "Pay S$69.00" }).waitFor();
+    // Remove: the line goes, the total goes back.
+    await p.getByRole("button", { name: /^Remove/ }).click();
+    await line.waitFor({ state: "detached" });
+    await p.getByRole("button", { name: "Pay S$75.00" }).waitFor();
+    expect((await memberField(p).inputValue()) === "tan88", "Remove cleared the typed code");
+    // Applied again with the button.
+    await p.getByRole("button", { name: "Apply", exact: true }).click();
+    await p.getByRole("button", { name: "Pay S$69.00" }).waitFor();
+    const { panel, number } = await placeOrder(p);
+    expect((await panel.innerText()).includes(money(6900)), "the hold panel doesn't show the discounted total");
+    const o = await memberOrder(number);
+    expect(o.discount === 600 && o.code === "TAN88" && o.total === 6900, `the order is ${JSON.stringify(o)}`);
+    // HitPay (the fake) was asked for the discounted total.
+    const asked = (await fake.paymentRequests()).filter((r) => r.form?.reference_number === number).map((r) => r.form.amount);
+    expect(asked.length === 1 && asked[0] === "69.00", `HitPay was asked for ${asked.join(", ") || "nothing"}`);
+    await payAtHitPay(p, panel);
+    await confirmationFor(p, number);
+    expect((await p.locator("main").innerText()).includes(money(6900)), "the confirmation doesn't show the discounted total");
+    expect((await orderRow(number)).paid === "PAID", "the order isn't paid");
+    // The confirmation's "Member discount (10%)" row and the email payload's memberDiscount arrive with the order
+    // views and emails (memberships plan, Task 6).
+  });
+
+  await check("Member code: unknown", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/additives/coral-frag-glue", { name: "Coral Frag Glue" });
+    await toCheckout(p);
+    await applyCode(p, "NOPE99");
+    const alert = p.getByRole("alert").filter({ hasText: "We don't recognise this code. Check it, or ask us in the shop." });
+    await alert.waitFor();
+    expect((await memberField(p).getAttribute("aria-describedby")) === (await alert.getAttribute("id")), "the field isn't described by its error");
+    expect((await p.getByTestId("member-discount").count()) === 0, "a discount line for an unknown code");
+    await p.getByRole("button", { name: "Pay S$12.00" }).waitFor();
+  });
+
+  await check("Member code: ended", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/additives/coral-frag-glue", { name: "Coral Frag Glue" });
+    await toCheckout(p);
+    await applyCode(p, "OLD12");
+    await p.getByRole("alert").filter({ hasText: "This membership has ended. Ask us in the shop to renew it." }).waitFor();
+    expect((await p.getByTestId("member-discount").count()) === 0, "a discount line for an ended code");
+  });
+
+  await check("Member code: covers some items", async () => {
+    const p = await fresh(desktop);
+    await addToBag(p, "/corals/lps/duncan-coral/cf-lps-0086", { name: "Duncan Coral" });
+    await addToBag(p, "/additives/coral-frag-glue", { name: "Coral Frag Glue" });
+    await toCheckout(p);
+    await fillContact(p, { email: "dry15@example.com", name: "Lim Hui Min" });
+    await p.getByRole("checkbox").check();
+    await applyCode(p, "dry15");
+    await p.getByRole("status").filter({ hasText: "Member code applied: 15% off equipment and additives" }).waitFor();
+    await p.getByText("The member discount doesn't cover: CF-LPS-0086.").waitFor();
+    expect((await p.getByTestId("member-discount").innerText()).includes("−S$1.80"), "the discount isn't 15% of the glue");
+    // Coral 45.00 + glue 12.00 − 1.80, collected.
+    await p.getByRole("button", { name: `Pay ${money(4500 + 1200 - 180)}` }).waitFor();
+    const { panel, number } = await placeOrder(p);
+    expect((await panel.innerText()).includes(money(4500 + 1200 - 180)), "the hold panel doesn't show the discounted total");
+    await payAtHitPay(p, panel);
+    await confirmationFor(p, number);
+    const o = await memberOrder(number);
+    expect(o.discount === 180 && o.code === "DRY15", `the order is ${JSON.stringify(o)}`);
   });
 
   /* ───────── A changed bag, and a lost answer ───────── */
@@ -830,6 +949,13 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await addToBag(p, "/marine-life/fish/yellow-watchman-goby", { name: "Yellow Watchman Goby" });
     await toCheckout(p);
     await scan(p, "checkout");
+    // Once more with a member code applied, and once with its error showing.
+    await applyCode(p, "NOPE99");
+    await p.getByRole("alert").filter({ hasText: "We don't recognise this code." }).waitFor();
+    await scan(p, "checkout, member code refused");
+    await applyCode(p, "TAN88");
+    await p.getByRole("status").filter({ hasText: "Member code applied" }).waitFor();
+    await scan(p, "checkout, member code applied");
     await fillContact(p, { email: "axe@example.com" });
     await p.getByRole("checkbox").check();
     const { panel } = await placeOrder(p);
