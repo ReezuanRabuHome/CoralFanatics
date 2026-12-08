@@ -43,7 +43,10 @@ const CARD_SIZES = "(min-width: 1024px) 24vw, (min-width: 640px) 40vw, 72vw";
  */
 const QUICK_ROOM = "pr-12";
 const quickClass = "absolute right-3 bottom-[13px] z-[2]";
-const priceClass = "tabular mt-3 text-[17px] leading-[1.5]";
+/** mt-auto: in a row of cards stretched to one height, the price sits on the bottom line, beside the button. */
+const priceClass = "tabular mt-auto pt-3 text-[17px] leading-[1.5]";
+/** The text under the photo fills the rest of the card, as a column, so the price line can sit at its bottom. */
+const textClass = "flex flex-1 flex-col px-4 pt-4 pb-5";
 
 const titleClass = "font-heading text-[19px] leading-tight font-medium tracking-[-0.01em]";
 
@@ -67,13 +70,13 @@ export function SpecimenCard({ s, className = "", tabIndex, quickAdd = true }: {
     <div data-card="" className={`relative ${className}`}>
       <Link href={href} tabIndex={tabIndex} className="card fluoro group block h-full">
         <span aria-hidden className="fluoro-glow" />
-        <div className="fluoro-body">
+        <div className="fluoro-body flex flex-col">
           {/* Part H: this frame grows into the item page's photo when the card is clicked (PhotoTransition.tsx). */}
           <CardPhotoTransition href={href} className={`relative overflow-hidden ${sold ? "opacity-50" : ""}`}>
             <MediaPhoto photo={s.photo} alt={`${s.species}, specimen ${s.code}`} sizes={CARD_SIZES} imgClassName="fluoro-photo" />
             {second && <CardSecondPhoto photo={second} sizes={CARD_SIZES} imgClassName="fluoro-photo" />}
           </CardPhotoTransition>
-          <div className="px-4 pt-4 pb-5">
+          <div className={textClass}>
             {s.listedDaysAgo <= 1 && !sold && <NewLabel />}
             <h3 className={titleClass}>{s.species}</h3>
             <p className="mt-1 text-fg-2">
@@ -122,7 +125,7 @@ export function ProductCard({ p, className = "", quickAdd = true }: { p: CardPro
     <div data-card="" className={`relative ${className}`}>
       <Link href={href} className="card fluoro group block h-full">
         <span aria-hidden className="fluoro-glow" />
-        <div className="fluoro-body">
+        <div className="fluoro-body flex flex-col">
           {/* Dry-goods photos are white-background product shots: they sit on a white panel, untouched. */}
           <CardPhotoTransition href={href} className={`overflow-hidden ${p.isLivestock ? "" : "bg-white p-4"}`}>
             <div className="relative">
@@ -130,7 +133,7 @@ export function ProductCard({ p, className = "", quickAdd = true }: { p: CardPro
               {second && <CardSecondPhoto photo={second} {...photo} />}
             </div>
           </CardPhotoTransition>
-          <div className="px-4 pt-4 pb-5">
+          <div className={textClass}>
             {p.brand && <p className="eyebrow mb-1">{p.brand}</p>}
             <h3 className={titleClass}>{p.name}</h3>
             {p.scientificName && <p className="latin t-small mt-0.5 text-fg-2">{p.scientificName}</p>}

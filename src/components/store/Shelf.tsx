@@ -51,7 +51,7 @@ export function Shelf({ title, tagline, children, action }: { title: string; tag
       </div>
       <ul
         ref={track}
-        className="no-scrollbar container-wide flex snap-x snap-mandatory scroll-px-5 gap-5 overflow-x-auto scroll-smooth pb-8 md:scroll-px-8 lg:scroll-px-12 [&>li]:w-[72%] [&>li]:shrink-0 [&>li]:snap-start [&>li>a]:h-full sm:[&>li]:w-[40%] lg:[&>li]:w-[23.5%]"
+        className="no-scrollbar container-wide flex snap-x snap-mandatory scroll-px-5 gap-5 overflow-x-auto scroll-smooth pb-8 md:scroll-px-8 lg:scroll-px-12 [&>li]:w-[72%] [&>li]:shrink-0 [&>li]:snap-start [&>li>[data-card]]:h-full sm:[&>li]:w-[40%] lg:[&>li]:w-[23.5%]"
       >
         {children}
       </ul>

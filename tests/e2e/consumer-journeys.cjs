@@ -341,6 +341,12 @@ async function payAtHitPay(page) {
     await strip.waitFor();
     expect((await strip.getAttribute("data-moving")) === "true", "the today strip does not move");
     expect((await strip.locator(".today-set:not([aria-hidden=true])").count()) === 1, "the strip's copies are read out");
+    // The stop a keyboard lands on while it moves is named, not an unnamed group.
+    const stop = strip.locator("[tabindex='0']");
+    expect(
+      (await stop.count()) === 1 && (await stop.getAttribute("role")) === "region" && (await stop.getAttribute("aria-label")) === "Today at the shop",
+      "the moving strip's focus stop has no region role and name",
+    );
     const x = () => strip.locator("[data-today-track]").evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
     const a = await x();
     await d.waitForTimeout(1000);
@@ -865,8 +871,162 @@ async function payAtHitPay(page) {
     },
   );
 
-  await check("Keyboard: Tab goes from a card's link to its quick add button, which shows while focused (desktop)", async () => {
+  /** On a phone: the first product card on /equipment with a photo and a quick add (one size, in stock), scrolled to and with its photo loaded, so the photo flies. */
+  async function oneSizeCard(page) {
+    await page.goto(BASE + "/equipment", { waitUntil: "load" });
+    const href = await page
+      .locator("main [data-card]")
+      .filter({ has: page.locator("[data-quick-add]") })
+      .filter({ has: page.locator("a.card img") })
+      .first()
+      .locator("a.card")
+      .getAttribute("href");
+    const card = page.locator("main [data-card]").filter({ has: page.locator(`a.card[href="${href}"]`) });
+    await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await card.locator("a.card img[data-loaded=true]").first().waitFor();
+    await page.waitForTimeout(700); // the card has risen in
+    return card;
+  }
+  const drawerClosed = async (page) => (await page.locator("[aria-hidden=true] [role=dialog][aria-label='Your bag']").count()) === 1;
+
+  await check("A double tap on a one-size product's quick add, or on Add to bag, adds one, not two; a later tap still adds another (phone)", async () => {
+    const q = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(q);
+    const card = await oneSizeCard(q);
+    const href = await card.locator("a.card").getAttribute("href");
+    const btn = card.locator("[data-quick-add]");
+    await btn.click();
+    await q.waitForTimeout(120); // a second tap while the photo is still flying
+    await btn.click({ force: true });
+    await q.getByRole("dialog", { name: "Your bag" }).waitFor();
+    await q.waitForTimeout(600);
+    let label = await q.locator("[data-bag-icon]").getAttribute("aria-label");
+    expect(label === "Bag, 1 items", `two fast taps on quick add gave "${label}"`);
+    // Once the drawer has opened, adding again is a real second add.
+    await q.keyboard.press("Escape");
+    await q.waitForTimeout(400);
+    await btn.click();
+    await q.getByRole("dialog", { name: "Your bag" }).waitFor();
+    label = await q.locator("[data-bag-icon]").getAttribute("aria-label");
+    expect(label === "Bag, 2 items", `a tap after the drawer had opened gave "${label}"`);
+    await q.close();
+
+    // The same product's page, Add to bag (the phone's bottom bar): the page's photo flies, so the drawer also waits.
+    const p = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(p);
+    await p.goto(BASE + href, { waitUntil: "load" });
+    await p.locator("[data-fly-source] img").first().waitFor();
+    await p.waitForFunction(() => document.querySelector("[data-fly-source] img")?.complete);
+    await p.waitForTimeout(500);
+    // Held as an element: after the first tap the same button reads "Added".
+    const add = await p.getByRole("button", { name: "Add to bag" }).last().elementHandle();
+    await add.click();
+    await p.waitForTimeout(120);
+    await add.click({ force: true });
+    await p.getByRole("dialog", { name: "Your bag" }).waitFor();
+    await p.waitForTimeout(600);
+    label = await p.locator("[data-bag-icon]").getAttribute("aria-label");
+    expect(label === "Bag, 1 items", `two fast taps on Add to bag gave "${label}"`);
+    await p.close();
+  });
+
+  await check("After a quick add, the bag doesn't open by itself once the shopper has opened and closed it, or gone to another page (phone)", async () => {
+    const q = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(q);
+    let card = await oneSizeCard(q);
+    await card.locator("[data-quick-add]").click();
+    // Before the flight lands: open the bag from the header and close it again.
+    await q.locator("[data-bag-icon]").click({ force: true });
+    await q.getByRole("dialog", { name: "Your bag" }).waitFor();
+    await q.keyboard.press("Escape");
+    await q.waitForTimeout(1200);
+    expect(await drawerClosed(q), "the bag opened again by itself after the shopper closed it");
+    await q.close();
+
+    const r = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(r);
+    card = await oneSizeCard(r);
+    const href = await card.locator("a.card").getAttribute("href");
+    await card.locator("[data-quick-add]").click();
+    await card.locator("a.card").click({ force: true });
+    await r.waitForURL((u) => u.pathname === href);
+    await r.waitForTimeout(1200);
+    expect(await drawerClosed(r), "the bag slid over the item page the shopper went to");
+    expect((await r.locator("[data-bag-icon]").getAttribute("aria-label")) === "Bag, 1 items", "the quick add was lost on the way");
+    await r.close();
+  });
+
+  await check(
+    "Safari-style clicks (the button takes no focus): closing the filter sheet or the bag gives focus back to the button that opened it (phone)",
+    async () => {
+      const q = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+      watch(q);
+      // A script click, like a mouse click in Safari, leaves focus on the page body.
+      const pressWithoutFocus = (loc) => loc.evaluate((b) => (document.activeElement?.blur(), b.click()));
+      const focused = (loc) => loc.evaluate((b) => b === document.activeElement);
+      const where = () => q.evaluate(() => document.activeElement?.outerHTML.slice(0, 80));
+      await q.goto(BASE + "/corals/sps", { waitUntil: "load" });
+      const filter = q.getByRole("button", { name: /^Filter/ });
+      await pressWithoutFocus(filter);
+      await q.getByRole("dialog", { name: "Filter corals" }).waitFor();
+      await q.waitForTimeout(300);
+      await q.keyboard.press("Escape");
+      await q.waitForTimeout(400);
+      expect(await focused(filter), `closing the filter sheet sent focus to ${await where()}`);
+
+      const card = await oneSizeCard(q);
+      const btn = card.locator("[data-quick-add]");
+      await pressWithoutFocus(btn);
+      await q.getByRole("dialog", { name: "Your bag" }).waitFor();
+      await q.waitForTimeout(300);
+      await q.keyboard.press("Escape");
+      await q.waitForTimeout(400);
+      expect(await focused(btn), `closing the bag sent focus to ${await where()}`);
+      await q.close();
+    },
+  );
+
+  await check("Cards line up: shelf cards share one height, and in a phone grid the price sits beside the quick add button", async () => {
+    // A coral page's shelves ("More …"): every card as tall as its row.
     await d.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    await d.locator("main [data-card] a.card").first().click();
+    await d.waitForURL(/\/corals\/sps\/.+\/CF-/i);
+    const shelf = d.locator("section ul:has(> li > [data-card])").first();
+    await shelf.scrollIntoViewIfNeeded();
+    const heights = await shelf.evaluate((ul) =>
+      [...ul.querySelectorAll(":scope > li")].map((li) => [li.getBoundingClientRect().height, li.querySelector(".fluoro-body").getBoundingClientRect().height]),
+    );
+    expect(heights.length > 1, `the shelf has ${heights.length} cards`);
+    expect(
+      heights.every(([li, body]) => Math.abs(li - body) < 2),
+      `shelf cards don't fill their row: ${JSON.stringify(heights)}`,
+    );
+
+    const q = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+    watch(q);
+    for (const path of ["/corals/sps", "/equipment"]) {
+      await q.goto(BASE + path, { waitUntil: "load" });
+      const off = await q.evaluate(() =>
+        [...document.querySelectorAll("main [data-card]")]
+          .filter((c) => c.querySelector("[data-quick-add]"))
+          .map((c) => {
+            const b = c.querySelector("[data-quick-add]").getBoundingClientRect();
+            const ps = c.querySelectorAll("a.card p");
+            const price = ps[ps.length - 1];
+            const p = price.getBoundingClientRect();
+            // The price line itself, below the space kept above it (its top padding).
+            const top = p.top + parseFloat(getComputedStyle(price).paddingTop);
+            return Math.round(Math.abs(b.top + b.height / 2 - (top + (p.bottom - top) / 2)));
+          }),
+      );
+      expect(off.length > 1 && off.every((o) => o <= 2), `${path}: the quick add sits off its price line by ${JSON.stringify(off)} px`);
+    }
+    await q.close();
+  });
+
+  await check("Keyboard: Tab goes from a card's link to its quick add button, which shows while focused (desktop)", async () => {
+    // networkidle: the bag has been read and checked, so a coral this shopper already holds shows as disabled before a card is picked.
+    await d.goto(BASE + "/corals/sps", { waitUntil: "networkidle" });
     // A coral already in this shopper's bag has its button disabled ("in your bag"), which Tab skips.
     const card = d
       .locator("main [data-card]")

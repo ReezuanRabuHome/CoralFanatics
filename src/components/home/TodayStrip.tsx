@@ -45,15 +45,12 @@ export function TodayStrip({ facts }: { facts: string[] }) {
   ));
 
   return (
-    <section
-      ref={ref}
-      data-today
-      data-moving={loop ? "true" : "false"}
-      data-paused={inView ? "false" : "true"}
-      aria-label="Today at the shop"
-      className="today-strip"
-    >
+    <section ref={ref} data-today data-moving={loop ? "true" : "false"} data-paused={inView ? "false" : "true"} className="today-strip">
+      {/* The named region is the element that takes focus while the strip moves, so a keyboard or screen-reader user
+          lands on "Today at the shop, region", not on an unnamed stop. */}
       <div
+        role="region"
+        aria-label="Today at the shop"
         className={loop ? "today-viewport" : "today-viewport container-wide"}
         // Focusable while it moves, so a keyboard can stop it (WCAG 2.2.2) and scroll the row.
         tabIndex={loop ? 0 : undefined}

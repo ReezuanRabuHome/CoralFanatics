@@ -5,6 +5,7 @@
 import { formatPriceShort } from "@/lib/money";
 import { clockTime, type OpeningHours } from "@/lib/stores";
 import { singaporeClock } from "@/modules/checkout/rules";
+import { deliveryFeeAt, type DeliveryFee } from "@/modules/checkout/fees";
 
 /** The strip counts the corals listed on this many Singapore days, today included. */
 export const NEW_CORAL_DAYS = 7;
@@ -34,12 +35,14 @@ export function outletToday(shortName: string, hours: OpeningHours, now: Date): 
   return next ? `${shortName} open tomorrow from ${clockTime(next.opens)}` : `${shortName} closed now`;
 }
 
-/** "Delivery S$15, free from S$200"; "Free delivery" with no fee; just the fee with no free amount. */
-export function deliveryRule(fee: { feeCents: number; freeFromCents: number }): string {
-  if (fee.feeCents <= 0) return "Free delivery";
-  return fee.freeFromCents > 0
-    ? `Delivery ${formatPriceShort(fee.feeCents)}, free from ${formatPriceShort(fee.freeFromCents)}`
-    : `Delivery ${formatPriceShort(fee.feeCents)}`;
+/**
+ * "Delivery S$15, free from S$200", or "Free delivery" when checkout would charge nothing for any order (no fee, or
+ * free from S$0). Worded from checkout's own rule (deliveryFeeAt in src/modules/checkout/fees.ts), so the strip never
+ * names a fee checkout doesn't charge.
+ */
+export function deliveryRule(fee: DeliveryFee): string {
+  if (deliveryFeeAt(fee, 0) === 0) return "Free delivery";
+  return `Delivery ${formatPriceShort(fee.feeCents)}, free from ${formatPriceShort(fee.freeFromCents)}`;
 }
 
 /**
@@ -50,7 +53,7 @@ export function todayFacts(input: {
   now: Date;
   newCoralCount: number;
   outlets: readonly { shortName: string; hours: OpeningHours }[];
-  deliveryFee: { feeCents: number; freeFromCents: number };
+  deliveryFee: DeliveryFee;
 }): string[] {
   const facts: string[] = [];
   const n = input.newCoralCount;

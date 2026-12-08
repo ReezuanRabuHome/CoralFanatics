@@ -10,6 +10,7 @@
  * last resolved and offers a retry. It never empties or rewrites what is stored because of that.
  */
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { X, Minus, Plus, Check } from "lucide-react";
 import { formatPrice } from "@/lib/money";
@@ -69,8 +70,16 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpenState] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [addedTick, setAddedTick] = useState(0);
-  /** The add-to-bag moment's timers (landing, then the drawer). A new add or unmount clears them. */
+  /** The add-to-bag moment's timers (landing, then the drawer). A new add, a page change or unmount clears them. */
   const moment = useRef<number[]>([]);
+  /**
+   * The line whose moment is under way (its key), until the drawer opens. While it is set, another add of the same line
+   * is a repeat tap (the drawer that used to block it is not open yet) and is ignored.
+   */
+  const pending = useRef<string | null>(null);
+  /** Counts the drawer's closings, so a moment can tell that the shopper opened and closed the bag while it ran. */
+  const closings = useRef(0);
+  const pathname = usePathname();
 
   // Latest bag contents, readable synchronously inside callbacks.
   const rawRef = useRef(raw);
@@ -94,7 +103,17 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
   /** Closing the drawer clears its note. */
   const setOpen = useCallback((v: boolean) => {
     setOpenState(v);
-    if (!v) setNotice(null);
+    if (!v) {
+      closings.current++;
+      setNotice(null);
+    }
+  }, []);
+
+  /** Ends a moment under way without opening the drawer. */
+  const endMoment = useCallback(() => {
+    moment.current.forEach((t) => window.clearTimeout(t));
+    moment.current = [];
+    pending.current = null;
   }, []);
 
   const refresh = useCallback(
@@ -185,17 +204,18 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
     if (open && rawRef.current.length > 0 && !inflight.current) void refresh();
   }, [open, refresh]);
 
-  useEffect(() => () => moment.current.forEach((t) => window.clearTimeout(t)), []);
+  // On another page, a moment from the last one doesn't open the drawer over it (and none outlives the provider).
+  useEffect(() => endMoment, [pathname, endMoment]);
 
   /**
    * The add-to-bag moment: the photo flies to the bag icon, bubbles rise there and the count pops, then the drawer
    * opens (the drawer covers the icon on phones, so it waits for the landing). With nothing to fly (reduced motion,
-   * no photo on screen), the count changes and the drawer opens at once, as before.
+   * no photo on screen), the count changes and the drawer opens at once, as before. If the shopper opens and closes
+   * the bag while the photo flies, the drawer stays closed.
    */
   const reachBag = useCallback(
-    (from?: Element | null) => {
-      moment.current.forEach((t) => window.clearTimeout(t));
-      moment.current = [];
+    (key: string, from?: Element | null) => {
+      endMoment();
       const land = () => {
         bagLanded();
         setAddedTick((t) => t + 1);
@@ -206,17 +226,27 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
         setOpen(true);
         return;
       }
-      moment.current = [window.setTimeout(land, ms), window.setTimeout(() => setOpen(true), ms + LANDED_PAUSE_MS)];
+      pending.current = key;
+      const closed = closings.current;
+      moment.current = [
+        window.setTimeout(land, ms),
+        window.setTimeout(() => {
+          pending.current = null;
+          if (closings.current === closed) setOpen(true);
+        }, ms + LANDED_PAUSE_MS),
+      ];
     },
-    [setOpen],
+    [setOpen, endMoment],
   );
 
   const add = useCallback(
     (line: BagLine, from?: Element | null) => {
       const prev = rawRef.current;
       const k = lineKey(line);
+      // A second tap on the same button before the drawer opens (a double tap): the first tap's add stands.
+      if (pending.current === k) return;
       const existing = prev.find((p) => lineKey(p) === k);
-      reachBag(from);
+      reachBag(k, from);
       if (line.kind === "specimen") {
         // A unique coral can only be in the bag once.
         if (!existing) {
