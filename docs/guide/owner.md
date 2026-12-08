@@ -30,11 +30,12 @@ There must always be one active Owner, and nobody can change their own role or d
 
 ## What Staff may do
 
-**Settings > Staff permissions** has three switches:
+**Settings > Staff permissions** has four switches:
 
 - **View revenue:** sales figures on the Overview, and each customer's total spent.
 - **Publish** (on by default): put corals and products on the shop, new ones included, and take them off. Staff set a new item's price while it is a draft and publish it themselves. When it's off, Staff save drafts and you publish.
 - **Change prices** (off by default): change the price of a coral or product that has been on sale, and record an in-store sale at another price than the list price. Without it, Staff can still price a new item before its first publish.
+- **Manage members** (on by default): add, edit, renew and end memberships, and change their codes. Only you choose what a membership covers. When it's off, Staff can still look members up.
 
 Press **Save Staff permissions**. Staff see the change on their next page.
 
@@ -55,6 +56,22 @@ Also on Settings:
 - **Close outlet:** shoppers stop seeing it and can't collect there; its history stays. It can only be closed once it holds no corals and no stock and has no collections waiting: the message says what is still there, so Staff can move it first. **Reopen** brings it back.
 
 Every change is in the audit log. The delivery fee is set in the code (S$15, free from S$200 of items), not here.
+
+## Memberships
+
+Members and how Staff add, renew and end them are in the daily guide ("Members"). Three things are yours only.
+
+**What a membership covers.** A new membership covers everything. When you add a member, the **Covers** field (Staff don't see it), or later **Change what it covers** on the member's page, lets you choose **Everything** or **Chosen sections**: the shop's top-level sections, such as Corals, Marine life, Equipment and Additives. The discount then comes off only the items in those sections; at checkout the customer sees, for example, "Member code applied: 15% off equipment and additives" and which items it doesn't cover. Delivery is never discounted. An order keeps what the membership covered when it was placed.
+
+**The Manage members switch** (Settings > Staff permissions, previous section) decides whether Staff add and change memberships.
+
+**Remove details**, for a PDPA request from a member. The membership must have ended first (**End now**). **Remove details** clears the name, email, phone and staff note for good; the code stays retired (never given out again), and the rate, dates and orders with their discounts are kept. To confirm, type the membership's code. It can't be undone, and the membership can't be renewed afterwards: add a new member if they come back. A customer's **Export data** (next sections) includes any membership with the same email.
+
+**Export to Excel** on the Members list (yours only) downloads the list as filtered, with names, emails and phones. Staff do see members' emails and phones on screen, so they can find a member who comes into the shop; for online customers they see only the name and phone.
+
+Every change to a membership is in the audit log, with which details changed but not the details themselves.
+
+The Sales by section report shows member discounts in its **Discounts** row and counts the **Orders with a member code**. The Orders export has each order's **Discount** and **Member code**.
 
 ## Refunds and cancellations
 

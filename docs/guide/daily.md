@@ -163,6 +163,39 @@ There is a screen recording on an iPad in the docs folder: [receiving a delivery
 
 ![Stock history with in-store sales](../design/phase3-part2/history-sales-desktop.jpg)
 
+## Members
+
+A member pays the shop for a membership in person and gets a code. They type the code at checkout on the website, and their discount comes off the items. Members are kept apart from online customers: a member may never have ordered online.
+
+**Customers > Members** lists every membership: name, email, phone, code, rate, what it covers, start and end, status, the paid orders that used the code and how much they saved. The search finds a name, email, phone or code. The status is one of:
+
+- **Active:** the code works.
+- **Ending soon:** the code works, and the membership ends within 14 days. The Overview shows how many, so you can offer a renewal when they come in. The member isn't emailed.
+- **Starts later:** the start date hasn't come yet. The code doesn't work until then.
+- **Ended:** past its end date, or ended with **End now**. The code doesn't work.
+
+To add a member:
+
+1. **Customers > Members > Add member.**
+2. **Full name**, and an **Email** or a **Phone** (at least one).
+3. **Code:** one is suggested from the first name, for example `TAN88`. Change it if you like: 4 to 20 letters and numbers, no spaces. Capitals don't matter; the customer can type `tan88`. A code that was ever used, even by an ended membership, can't be given again.
+4. **Rate (%):** a whole number from 1 to 50.
+5. **Starts** is today and **Ends** a year less a day later; change them if needed. Add a **Staff note** if useful (customers never see it).
+6. Press **Add member**, and give the customer their code.
+
+A new membership covers everything. Only the Owner can limit it to some sections.
+
+On a member's page:
+
+- **Edit details:** name, email, phone, rate and note. The dates change only through **Renew** and **End now**.
+- **Change code:** for example if the code was passed around. The old code stops working at once and is never given out again; it stays under **Past codes**.
+- **Renew:** the dialog names the new end date before you confirm. A year is added to the current end, or counted from today if the membership has ended.
+- **End now:** ends it today, with a reason. The code stops working at once. **Renew** brings it back.
+
+The page also lists every order that used the code. An order keeps the discount it was given, even if the membership changes later. The order page shows "Member discount, code TAN88 (10%)" with the amount, and the packing slip shows "Member discount (10%)".
+
+If the Owner has turned off **Manage members** for Staff, Staff can still look members up, but not add or change them.
+
 ## If something looks wrong
 
 - **A message says "Something went wrong":** reload the page and check whether the change was made (the history shows it) before trying again. Don't press the button over and over.
