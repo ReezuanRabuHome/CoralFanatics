@@ -73,7 +73,12 @@ export async function ProductListingPage({ section }: { section: Section }) {
           <SubNav current={sectionHref[section]} items={siblings[section].map((s) => ({ label: sectionMeta[s].crumb, href: sectionHref[s] }))} />
         </div>
         <Suspense fallback={<ProductGridFallback all={all} />}>
-          <ProductGrid all={all} base={sectionHref[section]} outlets={(await activeOutlets()).map((o) => ({ slug: o.slug, name: o.shortName }))} />
+          <ProductGrid
+            all={all}
+            base={sectionHref[section]}
+            outlets={(await activeOutlets()).map((o) => ({ slug: o.slug, name: o.shortName }))}
+            typeTiles={section === "equipment"}
+          />
         </Suspense>
       </div>
     </div>

@@ -398,6 +398,69 @@ async function payAtHitPay(page) {
     await n.close();
   });
 
+  await check("Equipment tiles: a link per type plus Additives, icons hidden from screen readers, the icon moves on hover", async () => {
+    await d.goto(BASE + "/", { waitUntil: "load" });
+    const tiles = d.locator("#equipment-tiles [data-equipment-tile]");
+    const hrefs = await tiles.evaluateAll((els) => els.map((a) => a.getAttribute("href")));
+    expect(hrefs.length >= 2 && hrefs.at(-1) === "/additives", `equipment tiles: ${hrefs.join(", ")}`);
+    expect(
+      hrefs.slice(0, -1).every((h) => /^\/equipment\?sub=/.test(h)),
+      `a type tile does not filter the equipment listing: ${hrefs.join(", ")}`,
+    );
+    expect(
+      (await tiles.evaluateAll((els) => els.every((a) => a.innerText.trim() && a.querySelector("svg")?.getAttribute("aria-hidden") === "true"))) === true,
+      "a tile has no name or its icon is read out",
+    );
+    // The featured product keeps its own photo on its white panel.
+    expect((await d.locator("section.deep-1 a.bg-white img").count()) === 1, "the featured product's photo panel is missing");
+    const tile = tiles.first();
+    await tile.scrollIntoViewIfNeeded();
+    const moving = tile.locator(".eq-spin, .eq-beam, .eq-bubble, .eq-drop, .eq-lid").first();
+    expect((await moving.evaluate((el) => getComputedStyle(el).animationName)) === "none", "the icon moves before hover on a desktop");
+    await tile.hover();
+    await d.waitForTimeout(200);
+    expect((await moving.evaluate((el) => getComputedStyle(el).animationName)) !== "none", "the icon does not move on hover");
+    // The Equipment page shows the same tiles until a type is chosen; a tile filters the listing.
+    await d.goto(BASE + "/equipment", { waitUntil: "load" });
+    const types = d.getByRole("navigation", { name: "Equipment types" });
+    await types.getByRole("link", { name: "Filtration" }).click();
+    await d.waitForURL(/\/equipment\?sub=Filtration/);
+    await d.locator("a[aria-current=page]", { hasText: "Filtration" }).waitFor({ timeout: 5000 });
+    expect((await types.count()) === 0, "the type tiles stay after a type is chosen");
+  });
+
+  await check("Equipment tiles on a phone: two columns, no sideways scroll, icons move in view; still under reduced motion", async () => {
+    for (const reducedMotion of ["no-preference", "reduce"]) {
+      const p = await (await newVisitor({ ...devices["iPhone 13"], reducedMotion })).newPage();
+      watch(p);
+      await p.goto(BASE + "/", { waitUntil: "load" });
+      const grid = p.locator("#equipment-tiles");
+      await grid.scrollIntoViewIfNeeded();
+      const cols = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+      expect(cols === 2, `${cols} tile columns on a phone`);
+      expect(!(await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)), "the homepage scrolls sideways");
+      const first = grid.locator("[data-equipment-tile]").first();
+      const anim = () =>
+        first
+          .locator(".eq-spin, .eq-beam, .eq-bubble, .eq-drop, .eq-lid")
+          .first()
+          .evaluate((el) => getComputedStyle(el).animationName);
+      if (reducedMotion === "reduce") {
+        await p.waitForTimeout(500);
+        expect((await anim()) === "none" && (await first.getAttribute("data-live")) === null, "an icon moves under reduced motion");
+      } else {
+        await p.waitForFunction(() => document.querySelector("#equipment-tiles [data-equipment-tile]")?.dataset.live === "true", null, { timeout: 4000 });
+        expect((await anim()) !== "none", "the icon does not move in view on a phone");
+        // Off screen it stops.
+        await p.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await p.waitForFunction(() => !document.querySelector("#equipment-tiles [data-equipment-tile]")?.dataset.live, null, { timeout: 4000 });
+      }
+      await p.goto(BASE + "/equipment", { waitUntil: "load" });
+      expect(!(await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)), "the equipment page scrolls sideways");
+      await p.close();
+    }
+  });
+
   await check("Depth dive: no gauge, and the background darkens as you scroll", async () => {
     await d.goto(BASE + "/", { waitUntil: "load" });
     expect((await d.locator("[data-depth-dive] .depth-gauge, [data-depth-readout]").count()) === 0, "depth gauge is still shown");

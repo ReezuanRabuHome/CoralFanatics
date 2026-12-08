@@ -1269,6 +1269,175 @@ html {
 }
 
 /*
+ * Equipment tiles and their moving icons (livelier look, parts C and G; EquipmentTiles.tsx). A tile is a plain
+ * square-cornered link with a drawn icon and the type's name. The icon moves while the tile is hovered (on screens
+ * that can hover) or has keyboard focus, and on touch screens while it is on screen (data-live, set by the script
+ * only then): the pump turns, the light shines, bubbles rise, a drop falls, the box lifts its lid. Transform and
+ * opacity only; under reduced motion everything stays still and fully drawn.
+ */
+.eq-tile {
+  display: flex;
+  min-height: 132px;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface-2);
+  color: var(--color-fg);
+  text-align: left;
+  transition:
+    border-color 300ms var(--ease-reef),
+    transform 400ms var(--ease-reef-slow);
+}
+.eq-tile-label {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.eq-icon {
+  display: block;
+  width: 48px;
+  height: 48px;
+  color: var(--color-fg-2);
+  transition: color 300ms var(--ease-reef);
+}
+.eq-icon .eq-hi {
+  stroke: var(--color-link);
+}
+.eq-icon .eq-drop {
+  fill: var(--color-link);
+  stroke: none;
+}
+.eq-icon .eq-spin {
+  transform-box: view-box;
+  transform-origin: 28px 28px;
+}
+.eq-icon .eq-beam {
+  opacity: 0.45;
+}
+.eq-tile:focus-visible,
+.eq-tile[data-live="true"] {
+  border-color: var(--color-field);
+}
+.eq-tile:focus-visible .eq-icon,
+.eq-tile[data-live="true"] .eq-icon {
+  color: var(--color-fg);
+}
+@media (hover: hover) {
+  .eq-tile:hover {
+    border-color: var(--color-field);
+  }
+  .eq-tile:hover .eq-icon {
+    color: var(--color-fg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .eq-tile:focus-visible {
+    transform: translateY(-3px);
+  }
+  .eq-tile:focus-visible .eq-spin,
+  .eq-tile[data-live="true"] .eq-spin {
+    animation: eq-spin 1.4s linear infinite;
+  }
+  .eq-tile:focus-visible .eq-beam,
+  .eq-tile[data-live="true"] .eq-beam {
+    animation: eq-beam 1.8s ease-in-out infinite;
+  }
+  .eq-tile:focus-visible .eq-bubble,
+  .eq-tile[data-live="true"] .eq-bubble {
+    animation: eq-bubble 1.5s ease-in infinite;
+  }
+  .eq-tile:focus-visible .eq-drop,
+  .eq-tile[data-live="true"] .eq-drop {
+    animation: eq-drop 1.4s cubic-bezier(0.5, 0, 0.8, 0.5) infinite;
+  }
+  .eq-tile:focus-visible .eq-lid,
+  .eq-tile[data-live="true"] .eq-lid {
+    animation: eq-lid 1.8s ease-in-out infinite;
+  }
+  @media (hover: hover) {
+    .eq-tile:hover {
+      transform: translateY(-3px);
+    }
+    .eq-tile:hover .eq-spin {
+      animation: eq-spin 1.4s linear infinite;
+    }
+    .eq-tile:hover .eq-beam {
+      animation: eq-beam 1.8s ease-in-out infinite;
+    }
+    .eq-tile:hover .eq-bubble {
+      animation: eq-bubble 1.5s ease-in infinite;
+    }
+    .eq-tile:hover .eq-drop {
+      animation: eq-drop 1.4s cubic-bezier(0.5, 0, 0.8, 0.5) infinite;
+    }
+    .eq-tile:hover .eq-lid {
+      animation: eq-lid 1.8s ease-in-out infinite;
+    }
+  }
+  .eq-icon .eq-bubble:nth-of-type(2) {
+    animation-delay: 0.5s;
+  }
+  .eq-icon .eq-bubble:nth-of-type(3) {
+    animation-delay: 1s;
+  }
+  @keyframes eq-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes eq-beam {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @keyframes eq-bubble {
+    0% {
+      opacity: 0;
+      transform: translateY(0);
+    }
+    20% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-24px);
+    }
+  }
+  @keyframes eq-drop {
+    0% {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    25% {
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+      transform: translateY(16px);
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+  }
+  @keyframes eq-lid {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-4px);
+    }
+  }
+}
+
+/*
  * Dive torch (motion 6, DiveTorch.tsx). The clip only applies once the script is
  * live, so without JavaScript or under reduced motion the whole photo shows.
  * touch-action pan-y keeps vertical page scrolling working on phones.

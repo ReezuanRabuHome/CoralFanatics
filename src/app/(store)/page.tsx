@@ -7,6 +7,7 @@ import { TodayStrip } from "@/components/home/TodayStrip";
 import { WaveEdge } from "@/components/home/WaveEdge";
 import { Reveal } from "@/components/motion/Reveal";
 import { MediaPhoto } from "@/components/MediaPhoto";
+import { EquipmentTile } from "@/components/store/EquipmentTiles";
 import { countCoralsListedSince, listCoralTypes, newCorals } from "@/modules/storefront/corals";
 import { listedSince, todayFacts } from "@/modules/storefront/today";
 import { featuredProduct, listProducts } from "@/modules/storefront/products";
@@ -99,7 +100,8 @@ export default async function HomePage() {
 
       <DepthDive stops={stops} />
 
-      {/* Equipment: one featured product on a white panel, plus plain category links. A shade deeper than the dive's end. */}
+      {/* Equipment: the featured product as the large tile (its own photo on its white panel), then a tile with a drawn
+          icon for each equipment type and Additives. A shade deeper than the dive's end. */}
       <section className="deep-1 relative py-20 lg:py-28">
         <WaveEdge />
         <div className="container-wide grid items-center gap-10 lg:grid-cols-2 lg:gap-20">
@@ -109,31 +111,13 @@ export default async function HomePage() {
               <h2 className="t-section mt-3">Everything else your reef needs</h2>
               <p className="t-sub mt-4 max-w-[34ch] text-fg-2">Skimmers, lighting, pumps, salt, testing and additives.</p>
             </Reveal>
-            <Reveal as="ul" stagger={70} delay={120} className="mt-10 border-t border-line">
+            <Reveal as="ul" stagger={70} delay={120} className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3" id="equipment-tiles">
               {equipmentLinks.map(([label, href]) => (
-                <li key={label} className="border-b border-line">
-                  <Link
-                    href={href}
-                    className="group flex items-center justify-between py-4 text-[19px] font-medium transition-[padding] duration-300 hover:pl-2"
-                  >
-                    {label}
-                    <ChevronRight
-                      className="size-5 text-fg-3 transition-transform duration-300 group-hover:translate-x-1 group-hover:text-fg"
-                      strokeWidth={1.75}
-                    />
-                  </Link>
+                <li key={label}>
+                  <EquipmentTile label={label} href={href} className="h-full" />
                 </li>
               ))}
             </Reveal>
-            {skimmer && (
-              <p className="mt-8 text-[15px] text-fg-2">
-                Featured:{" "}
-                <Link href={productHref(skimmer)} className="link">
-                  {skimmer.brand ? `${skimmer.brand} ` : ""}
-                  {skimmer.name}, {formatPriceShort(fromPrice(skimmer))}
-                </Link>
-              </p>
-            )}
           </div>
           {skimmer && (
             <Reveal className="lg:order-1">
@@ -147,6 +131,13 @@ export default async function HomePage() {
                   imgClassName="!object-contain transition-transform duration-700 group-hover:scale-[1.03]"
                 />
               </Link>
+              <p className="mt-4 text-[15px] text-fg-2">
+                Featured:{" "}
+                <Link href={productHref(skimmer)} className="link">
+                  {skimmer.brand ? `${skimmer.brand} ` : ""}
+                  {skimmer.name}, {formatPriceShort(fromPrice(skimmer))}
+                </Link>
+              </p>
             </Reveal>
           )}
         </div>

@@ -9,12 +9,24 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ProductCard } from "@/components/store/cards";
 import { chosenOutlet, OutletChips, type OutletChip } from "@/components/store/OutletChips";
+import { EquipmentTile } from "@/components/store/EquipmentTiles";
 import type { ProductView } from "@/modules/storefront/types";
 
 const chip = (on: boolean) =>
   `inline-flex h-9 items-center rounded-md px-4 text-[14px] whitespace-nowrap transition-colors ${on ? "bg-fg text-surface" : "bg-surface-3 text-fg hover:bg-line"}`;
 
-export function ProductGrid({ all, base, outlets = [] }: { all: ProductView[]; base: string; outlets?: OutletChip[] }) {
+export function ProductGrid({
+  all,
+  base,
+  outlets = [],
+  typeTiles = false,
+}: {
+  all: ProductView[];
+  base: string;
+  outlets?: OutletChip[];
+  /** Equipment (livelier look, part G): before a type is chosen, a row of icon tiles for the types above the chips. */
+  typeTiles?: boolean;
+}) {
   const params = useSearchParams();
   const subs = [...new Set(all.map((p) => p.subCategory))].sort();
   const sub = params.get("sub");
@@ -29,6 +41,17 @@ export function ProductGrid({ all, base, outlets = [] }: { all: ProductView[]; b
 
   return (
     <>
+      {typeTiles && !active && subs.length > 1 && (
+        <nav aria-label="Equipment types" className="no-scrollbar -mx-5 mb-6 overflow-x-auto px-5 py-1 md:mx-0 md:px-0">
+          <ul className="flex gap-3 md:grid md:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
+            {subs.map((s) => (
+              <li key={s} className="w-[150px] shrink-0 md:w-auto">
+                <EquipmentTile label={s} href={link(s, outlet)} scroll={false} className="h-full" />
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
       {subs.length > 1 && (
         <nav aria-label="Filter by type" className={`no-scrollbar -mx-5 overflow-x-auto px-5 md:mx-0 md:px-0 ${outlets.length > 1 ? "mb-4" : "mb-8"}`}>
           <ul className="flex gap-2">
