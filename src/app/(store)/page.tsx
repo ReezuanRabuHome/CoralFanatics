@@ -3,13 +3,17 @@ import { ChevronRight } from "lucide-react";
 import { LightsOnHero } from "@/components/home/LightsOnHero";
 import { CurrentRail } from "@/components/home/CurrentRail";
 import { DepthDive, type DepthStop } from "@/components/home/DepthDive";
+import { TodayStrip } from "@/components/home/TodayStrip";
+import { WaveEdge } from "@/components/home/WaveEdge";
+import { Reveal } from "@/components/motion/Reveal";
 import { MediaPhoto } from "@/components/MediaPhoto";
-import { listCoralTypes, newCorals } from "@/modules/storefront/corals";
+import { countCoralsListedSince, listCoralTypes, newCorals } from "@/modules/storefront/corals";
+import { listedSince, todayFacts } from "@/modules/storefront/today";
 import { featuredProduct, listProducts } from "@/modules/storefront/products";
 import { loadCategoryTree } from "@/modules/storefront/visibility";
 import { fromPrice, listedChildren, productHref } from "@/modules/storefront/map";
 import { formatPriceShort } from "@/lib/money";
-import { store } from "@/config/placeholders";
+import { fulfilment, store } from "@/config/placeholders";
 import { activeOutlets } from "@/modules/outlets/read";
 import { storeAddressLines, storeHoursLines } from "@/lib/stores";
 import { JsonLd } from "@/components/store/JsonLd";
@@ -34,7 +38,8 @@ const depthCopy: Record<string, { line: string; photo: string }> = {
 
 export default async function HomePage() {
   // Homepage only features pieces with real photographs: the newest on sale, newest first.
-  const [rail, coralTypes, fish, featured, tree, outlets] = await Promise.all([
+  const now = new Date();
+  const [rail, coralTypes, fish, featured, tree, outlets, newCoralCount] = await Promise.all([
     newCorals({ availableOnly: true, withPhoto: true, take: 12 }),
     listCoralTypes(),
     listProducts("fish"),
@@ -42,7 +47,10 @@ export default async function HomePage() {
     loadCategoryTree(),
     // The page is force-dynamic already, so no connection() wait is needed here.
     activeOutlets(),
+    countCoralsListedSince(listedSince(now)),
   ]);
+  // The "today" strip: only the shop's own facts (corals listed this week, each outlet's hours today, the delivery rule).
+  const facts = todayFacts({ now, newCoralCount, outlets, deliveryFee: fulfilment.deliveryFee });
   const heroPiece = rail[0] ?? null;
 
   // Ordered by the light each group needs, from the bright top of the tank down.
@@ -85,19 +93,23 @@ export default async function HomePage() {
     <>
       <JsonLd data={storesJsonLd(outlets)} />
       <LightsOnHero piece={heroPiece} shopHref={coralTypes[0] ? `/corals/${coralTypes[0].slug}` : "/new-arrivals"} />
+      <TodayStrip facts={facts} />
 
       {rail.length > 0 && <CurrentRail items={rail} />}
 
       <DepthDive stops={stops} />
 
-      {/* Equipment: one featured product on a white panel, plus plain category links */}
-      <section className="border-t border-line py-20 lg:py-28">
+      {/* Equipment: one featured product on a white panel, plus plain category links. A shade deeper than the dive's end. */}
+      <section className="deep-1 relative py-20 lg:py-28">
+        <WaveEdge />
         <div className="container-wide grid items-center gap-10 lg:grid-cols-2 lg:gap-20">
           <div className="lg:order-2">
-            <p className="eyebrow">Equipment and dry goods</p>
-            <h2 className="t-section mt-3">Everything else your reef needs</h2>
-            <p className="t-sub mt-4 max-w-[34ch] text-fg-2">Skimmers, lighting, pumps, salt, testing and additives.</p>
-            <ul className="mt-10 border-t border-line">
+            <Reveal>
+              <p className="eyebrow">Equipment and dry goods</p>
+              <h2 className="t-section mt-3">Everything else your reef needs</h2>
+              <p className="t-sub mt-4 max-w-[34ch] text-fg-2">Skimmers, lighting, pumps, salt, testing and additives.</p>
+            </Reveal>
+            <Reveal as="ul" stagger={70} delay={120} className="mt-10 border-t border-line">
               {equipmentLinks.map(([label, href]) => (
                 <li key={label} className="border-b border-line">
                   <Link
@@ -112,7 +124,7 @@ export default async function HomePage() {
                   </Link>
                 </li>
               ))}
-            </ul>
+            </Reveal>
             {skimmer && (
               <p className="mt-8 text-[15px] text-fg-2">
                 Featured:{" "}
@@ -124,24 +136,27 @@ export default async function HomePage() {
             )}
           </div>
           {skimmer && (
-            <Link href={productHref(skimmer)} className="group block overflow-hidden rounded-[10px] bg-white p-6 lg:order-1">
-              <MediaPhoto
-                photo={skimmer.photo}
-                alt={`${skimmer.brand ? skimmer.brand + " " : ""}${skimmer.name}`}
-                tone="white"
-                sizes="(min-width: 1024px) 45vw, 100vw"
-                className="!bg-white"
-                imgClassName="!object-contain transition-transform duration-700 group-hover:scale-[1.03]"
-              />
-            </Link>
+            <Reveal className="lg:order-1">
+              <Link href={productHref(skimmer)} className="group block overflow-hidden rounded-[10px] bg-white p-6">
+                <MediaPhoto
+                  photo={skimmer.photo}
+                  alt={`${skimmer.brand ? skimmer.brand + " " : ""}${skimmer.name}`}
+                  tone="white"
+                  sizes="(min-width: 1024px) 45vw, 100vw"
+                  className="!bg-white"
+                  imgClassName="!object-contain transition-transform duration-700 group-hover:scale-[1.03]"
+                />
+              </Link>
+            </Reveal>
           )}
         </div>
       </section>
 
-      {/* Story and visit */}
-      <section id="story" className="scroll-mt-12 border-t border-line py-20 lg:py-28">
+      {/* Story and visit: the deepest shade */}
+      <section id="story" className="deep-2 relative scroll-mt-12 py-20 lg:py-28">
+        <WaveEdge variant={1} />
         <div className="container-wide grid gap-12 lg:grid-cols-[1.2fr_1fr] lg:gap-20">
-          <div>
+          <Reveal>
             <p className="eyebrow">About the shop</p>
             <h2 className="t-section mt-3 max-w-[16ch]">A reef shop in Singapore</h2>
             <p className="t-sub mt-5 max-w-[40ch] text-fg-2">
@@ -150,8 +165,13 @@ export default async function HomePage() {
             <Link href="/our-story" className="link mt-6 text-[17px]">
               Read our story <ChevronRight className="size-4" strokeWidth={2} aria-hidden />
             </Link>
-          </div>
-          <dl id="visit" className="grid scroll-mt-20 content-start gap-6 border-t border-line pt-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
+          </Reveal>
+          <Reveal
+            as="dl"
+            id="visit"
+            stagger={90}
+            className="grid scroll-mt-20 content-start gap-6 border-t border-line pt-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12"
+          >
             {outlets.map((s) => (
               <div key={s.id}>
                 <dt className="eyebrow">{s.name}</dt>
@@ -175,7 +195,7 @@ export default async function HomePage() {
               <dt className="eyebrow">Contact</dt>
               <dd className="mt-1 text-[17px]">{store.phone}</dd>
             </div>
-          </dl>
+          </Reveal>
         </div>
       </section>
     </>

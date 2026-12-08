@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { Photo } from "@/components/Photo";
 import { depthAt } from "@/lib/depth";
 import { useInView } from "@/lib/motion";
+import { Reveal } from "@/components/motion/Reveal";
 
 export type DepthStop = {
   title: string;
@@ -31,7 +32,7 @@ const SNOW = Array.from({ length: 30 }, (_, i) => ({
  * Homepage "Depth dive" (motion 2). A tall section whose background darkens from
  * shallow blue to the abyss as you scroll, with marine snow drifting upwards.
  * Stops are ordered by the light corals need. (The 0–30 m gauge and the depth
- * labels were removed at the client's request.) Only opacity and transform change. Under reduced motion
+ * labels were removed at the client's request.) Each stop's words rise in once (Reveal). Only opacity and transform change. Under reduced motion
  * the crossfade still follows your own scrolling, but nothing drifts on its own.
  */
 export function DepthDive({ stops }: { stops: DepthStop[] }) {
@@ -100,7 +101,7 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
         {stops.map((s) => (
           <div key={s.title} className="container-wide flex min-h-[88dvh] items-center py-16">
             <div className="grid w-full items-center gap-8 md:grid-cols-[1fr_minmax(0,420px)] md:gap-16">
-              <div>
+              <Reveal>
                 <h2 className="t-section">{s.title}</h2>
                 <p className="t-sub mt-4 max-w-[36ch] text-fg">{s.line}</p>
                 <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
@@ -113,7 +114,7 @@ export function DepthDive({ stops }: { stops: DepthStop[] }) {
                     </Link>
                   )}
                 </div>
-              </div>
+              </Reveal>
               <Link href={s.href} className="block overflow-hidden rounded-[10px] border border-line max-md:max-w-[320px]" tabIndex={-1} aria-hidden>
                 <Photo src={s.photo} alt="" ratio="4 / 5" sizes="(min-width: 768px) 420px, 80vw" />
               </Link>

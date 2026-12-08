@@ -131,3 +131,11 @@ export async function newCorals(opts: { availableOnly?: boolean; withPhoto?: boo
     opts.take,
   );
 }
+
+/** How many corals on sale were listed at or after `since` (the homepage's "today" strip; src/modules/storefront/today.ts). */
+export async function countCoralsListedSince(since: Date): Promise<number> {
+  const tree = await loadCategoryTree();
+  return prisma.specimen.count({
+    where: { AND: [visibleSpecimenWhere, inCategories(listedCoralIds(tree)), { status: "AVAILABLE" }, { publishedAt: { gte: since } }] },
+  });
+}

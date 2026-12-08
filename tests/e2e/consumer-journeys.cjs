@@ -320,6 +320,84 @@ async function payAtHitPay(page) {
     await n.close();
   });
 
+  await check("Living hero: the water moves behind the photo, never over it, and the today strip reads the shop's own facts", async () => {
+    await d.goto(BASE + "/", { waitUntil: "load" });
+    expect((await d.locator("[data-hero] .hero-water").getAttribute("aria-hidden")) === "true", "the hero's water is not hidden from screen readers");
+    // The photo is on top: the point at its centre belongs to the photo, not to a light layer.
+    const onTop = await d.evaluate(() => {
+      const r = document.querySelector("[data-hero] .hero-mask").getBoundingClientRect();
+      const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!el?.closest(".hero-mask") && !el.closest(".hero-water");
+    });
+    expect(onTop, "a decorative layer sits over the hero photo");
+    const blob = d.locator("[data-hero] .hero-blobs i").first();
+    const t0 = await blob.evaluate((el) => getComputedStyle(el).transform);
+    await d.waitForTimeout(1500);
+    expect((await blob.evaluate((el) => getComputedStyle(el).transform)) !== t0, "the light in the hero does not drift");
+    const strip = d.locator("[data-today]");
+    const text = await strip.locator(".today-set").first().innerText();
+    for (const fact of ["Changi Road open", "Yishun", "Delivery S$15, free from S$200"]) expect(text.includes(fact), `"${fact}" missing from the today strip`);
+    expect(/\d+ corals? listed in the last 7 days/.test(text), "the new corals count is missing from the today strip");
+    await strip.waitFor();
+    expect((await strip.getAttribute("data-moving")) === "true", "the today strip does not move");
+    expect((await strip.locator(".today-set:not([aria-hidden=true])").count()) === 1, "the strip's copies are read out");
+    const x = () => strip.locator("[data-today-track]").evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
+    const a = await x();
+    await d.waitForTimeout(1000);
+    expect((await x()) < a, "the today strip does not drift");
+    await strip.hover();
+    const b = await x();
+    await d.waitForTimeout(700);
+    expect(Math.abs((await x()) - b) < 1, "the today strip does not stop on hover");
+  });
+
+  await check("Reduced motion: the hero's water and the today strip stand still, everything shown", async () => {
+    const r = await (await newVisitor({ reducedMotion: "reduce", ...devices["iPhone 13"] })).newPage();
+    watch(r);
+    await r.goto(BASE + "/", { waitUntil: "load" });
+    expect((await r.locator("[data-hero] .hero-float").evaluate((el) => getComputedStyle(el).animationName)) === "none", "the hero photo floats");
+    expect(
+      (await r
+        .locator("[data-hero] .hero-blobs i")
+        .first()
+        .evaluate((el) => getComputedStyle(el).animationName)) === "none",
+      "the hero light drifts",
+    );
+    const strip = r.locator("[data-today]");
+    expect((await strip.getAttribute("data-moving")) === "false", "the today strip moves");
+    expect((await strip.locator(".today-dup").count()) === 0, "the today strip has copies");
+    const fits = await strip.evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fits, "the static today strip runs off the side of a phone");
+    // Every later section is shown at once: nothing waits to rise in.
+    expect((await r.locator("[data-reveal]").count()) === 0, "a block is waiting to rise in under reduced motion");
+    await r.close();
+  });
+
+  await check("Deeper sections: wave edges instead of lines, no depth labels, and blocks rise in once seen", async () => {
+    await d.goto(BASE + "/", { waitUntil: "load" });
+    const story = d.locator("#story");
+    expect((await story.locator("svg.wave-edge[aria-hidden=true]").count()) === 1, "the story section has no wave edge");
+    const bg = await story.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bg !== "rgba(0, 0, 0, 0)" && bg !== "rgb(10, 23, 51)", `the story section is not a deeper navy (${bg})`);
+    expect(!/\b\d+\s?m\b/.test(await story.innerText()), "a depth label is shown in the story section");
+    // Below the screen, the story's words wait to rise in (still in the page for screen readers)…
+    const block = "#story .container-wide > div:first-child";
+    await d.waitForFunction((sel) => document.querySelector(sel)?.dataset.reveal === "pending", block, { timeout: 4000 });
+    expect(await story.getByRole("heading", { name: "A reef shop in Singapore" }).count(), "the story heading is not in the page");
+    // …and rise in, once, when scrolled to.
+    await story.scrollIntoViewIfNeeded();
+    await d.waitForFunction((sel) => getComputedStyle(document.querySelector(sel)).opacity === "1", block, { timeout: 4000 });
+  });
+
+  await check("Without JavaScript the later sections are shown (nothing waits to rise in)", async () => {
+    const n = await (await newVisitor({ javaScriptEnabled: false })).newPage();
+    await n.goto(BASE + "/", { waitUntil: "load" });
+    const op = await n.locator("#story h2").evaluate((el) => getComputedStyle(el.parentElement).opacity);
+    expect(op === "1" && (await n.locator("[data-reveal]").count()) === 0, "the story block is hidden without JavaScript");
+    expect((await n.locator("[data-today] li").count()) > 0, "the today strip is empty without JavaScript");
+    await n.close();
+  });
+
   await check("Depth dive: no gauge, and the background darkens as you scroll", async () => {
     await d.goto(BASE + "/", { waitUntil: "load" });
     expect((await d.locator("[data-depth-dive] .depth-gauge, [data-depth-readout]").count()) === 0, "depth gauge is still shown");

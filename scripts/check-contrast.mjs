@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Checks WCAG contrast for the storefront's semantic colour tokens in both
- * surface scopes (.surface-actinic and .surface-reading) in src/app/globals.css.
+ * surface scopes (.surface-actinic and .surface-reading) in src/app/globals.css, and the actinic text colours on the
+ * homepage's deeper section navies (--color-deep-*).
  * Exits 1 if any pair falls below its minimum.  Usage: node scripts/check-contrast.mjs
  */
 import { readFileSync } from "node:fs";
@@ -59,6 +60,30 @@ for (const scope of [".surface-actinic", ".surface-reading"]) {
     const ok = r >= min;
     if (!ok) failed++;
     console.log(`${ok ? "✓" : "✗"} ${scope} ${fg} on ${bg}: ${r.toFixed(2)}:1 (min ${min})`);
+  }
+}
+// The homepage sections after the depth dive sit on deeper navies (livelier look, part B: --color-deep-* in @theme),
+// with the actinic text colours on them.
+const theme = block("@theme");
+const actinic = block(".surface-actinic");
+for (const bg of ["deep-1", "deep-2"]) {
+  for (const [fg, min] of [
+    ["fg", 4.5],
+    ["fg-2", 4.5],
+    ["fg-3", 3],
+    ["link", 4.5],
+    ["gold-text", 4.5],
+    ["accent", 3],
+  ]) {
+    if (!theme[bg]) {
+      console.log(`✗ @theme missing --color-${bg}`);
+      failed++;
+      break;
+    }
+    const r = ratio(actinic[fg], theme[bg]);
+    const ok = r >= min;
+    if (!ok) failed++;
+    console.log(`${ok ? "✓" : "✗"} homepage ${fg} on ${bg}: ${r.toFixed(2)}:1 (min ${min})`);
   }
 }
 console.log(failed ? `\n${failed} contrast failures` : "\nAll contrast pairs pass");

@@ -31,6 +31,13 @@ const labelOf = (day: number) => new Date(day * DAY_MS).toLocaleDateString("en-S
 /** The weekday of a Singapore day number (1 Jan 1970 was a Thursday). */
 const weekdayOf = (day: number): Day => DAYS[(((day + 3) % 7) + 7) % 7]!;
 
+/** The weekday and the minutes after midnight at `now` in Singapore (the homepage's "today" strip reads hours with it). */
+export function singaporeClock(now: Date): { day: Day; tomorrow: Day; minutes: number } {
+  const day = singaporeDay(now);
+  const minutes = Math.floor((now.getTime() + SINGAPORE_OFFSET_MS - day * DAY_MS) / 60_000);
+  return { day: weekdayOf(day), tomorrow: weekdayOf(day + 1), minutes };
+}
+
 /** The Singapore day a `YYYY-MM-DD` value names, or null for anything else (including 30 February). */
 function dayOf(value: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;

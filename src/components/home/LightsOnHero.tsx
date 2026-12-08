@@ -4,6 +4,7 @@ import { Photo } from "@/components/Photo";
 import { AddToBagButton } from "@/components/store/bag";
 import type { SpecimenView } from "@/modules/storefront/types";
 import { formatPriceShort } from "@/lib/money";
+import { HeroStage } from "./HeroStage";
 
 /**
  * Homepage opening, "Lights on" (motion 1). The featured specimen as the tank
@@ -13,13 +14,14 @@ import { formatPriceShort } from "@/lib/money";
  * frame is the finished one: works without JavaScript and is static under
  * reduced motion.
  * With no coral on sale that has a photo, the same opening shows the shop's own line and a static photo.
+ * Behind the photo, the water moves (HeroStage: drifting light, rays, rising specks) and the photo frame floats gently.
  */
 export function LightsOnHero({ piece, shopHref }: { piece: SpecimenView | null; shopHref: string }) {
   if (!piece) return <QuietHero shopHref={shopHref} />;
   const words = piece.species.split(" ");
   const all = /corals$/i.test(piece.typeLabel) ? `All ${piece.typeLabel}` : `All ${piece.typeLabel} corals`;
   return (
-    <section data-surface="actinic" className="lights-on relative overflow-hidden pt-12">
+    <HeroStage>
       <div aria-hidden className="led" />
       <div className="container-wide grid items-center gap-6 pt-10 pb-6 md:grid-cols-[1fr_1.1fr] md:pt-6 md:pb-8">
         <div className="relative z-10 flex flex-col gap-4 max-md:order-2">
@@ -50,26 +52,28 @@ export function LightsOnHero({ piece, shopHref }: { piece: SpecimenView | null; 
         </div>
         <div className="hero-photo-wrap relative max-md:order-1">
           <div aria-hidden className="glowball" />
-          <div className="hero-mask relative">
-            <MediaPhoto
-              photo={piece.photo}
-              alt={`${piece.species}, specimen ${piece.code}`}
-              ratio="1 / 0.86"
-              priority
-              sizes="(min-width: 768px) 55vw, 100vw"
-              className="!bg-transparent"
-            />
+          <div className="hero-float">
+            <div className="hero-mask relative">
+              <MediaPhoto
+                photo={piece.photo}
+                alt={`${piece.species}, specimen ${piece.code}`}
+                ratio="1 / 0.86"
+                priority
+                sizes="(min-width: 768px) 55vw, 100vw"
+                className="!bg-transparent"
+              />
+            </div>
           </div>
         </div>
       </div>
-    </section>
+    </HeroStage>
   );
 }
 
 /** The opening when no coral on sale has a photo yet: same layout and motion, no specimen. */
 function QuietHero({ shopHref }: { shopHref: string }) {
   return (
-    <section data-surface="actinic" className="lights-on relative overflow-hidden pt-12">
+    <HeroStage>
       <div aria-hidden className="led" />
       <div className="container-wide grid items-center gap-6 pt-10 pb-6 md:grid-cols-[1fr_1.1fr] md:pt-6 md:pb-8">
         <div className="relative z-10 flex flex-col gap-4 max-md:order-2">
@@ -91,18 +95,20 @@ function QuietHero({ shopHref }: { shopHref: string }) {
         </div>
         <div className="hero-photo-wrap relative max-md:order-1">
           <div aria-hidden className="glowball" />
-          <div className="hero-mask relative">
-            <Photo
-              src="/photos/acropora-green-yellow-polyps.jpg"
-              alt="Acropora coral with green and yellow polyps"
-              ratio="1 / 0.86"
-              priority
-              sizes="(min-width: 768px) 55vw, 100vw"
-              className="!bg-transparent"
-            />
+          <div className="hero-float">
+            <div className="hero-mask relative">
+              <Photo
+                src="/photos/acropora-green-yellow-polyps.jpg"
+                alt="Acropora coral with green and yellow polyps"
+                ratio="1 / 0.86"
+                priority
+                sizes="(min-width: 768px) 55vw, 100vw"
+                className="!bg-transparent"
+              />
+            </div>
           </div>
         </div>
       </div>
-    </section>
+    </HeroStage>
   );
 }

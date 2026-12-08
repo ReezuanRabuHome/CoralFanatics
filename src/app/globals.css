@@ -91,6 +91,9 @@
   --color-attention: #f5c46a; /* admin "needs review" and "in checkout" words and panels: 4.5:1+ on surface and surface-2 */
   --color-danger: #ff6b6b; /* the one red button: Anonymise customer (navy text on it, 6:1+) */
   --color-danger-fg: #0a1733;
+  /* Livelier look, part B: the homepage sections after the depth dive, each a shade deeper than the surface. */
+  --color-deep-1: #071130;
+  --color-deep-2: #040a22;
 
   --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans); /* admin headings (unchanged) */
@@ -873,6 +876,271 @@ html {
 }
 
 /*
+ * Living hero (livelier look, part A; HeroStage.tsx). Every layer sits behind the photo and the words (the water is
+ * the section's first child at z-index 0, the photo and text paint over it) and none touches the photo's colours:
+ * the float moves the photo's frame only. Blobs are soft radial gradients, so no filter is needed. Loops run only
+ * with no reduced-motion preference and pause while the hero is off screen.
+ */
+.hero-water {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hero-blobs i {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  will-change: transform;
+}
+/* Placed around the photo rather than behind its edges: the photo's soft mask lets a little of what is behind it
+   through, and a bright patch there would outline the photo's own dark background. */
+.hero-blobs i:nth-child(1) {
+  left: 18%;
+  top: -16%;
+  width: 30%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-glow-2) 40%, transparent), transparent);
+}
+.hero-blobs i:nth-child(2) {
+  left: 76%;
+  top: 58%;
+  width: 30%;
+  background: radial-gradient(closest-side, color-mix(in srgb, #4b5fe0 30%, transparent), transparent);
+}
+.hero-blobs i:nth-child(3) {
+  left: -6%;
+  top: 46%;
+  width: 34%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-glow) 18%, transparent), transparent);
+}
+@media (max-width: 767px) {
+  .hero-blobs i:nth-child(1) {
+    left: 30%;
+    top: 46%;
+    width: 90%;
+  }
+  .hero-blobs i:nth-child(2) {
+    left: -30%;
+    top: 64%;
+    width: 80%;
+  }
+  .hero-blobs i:nth-child(3) {
+    left: 40%;
+    top: -12%;
+    width: 70%;
+  }
+}
+.hero-rays span {
+  position: absolute;
+  top: -20%;
+  height: 140%;
+  width: 12%;
+  /* Soft on both sides and fading downwards, so a ray reads as light, not a stripe. */
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-link) 13%, transparent) 50%, transparent);
+  -webkit-mask-image: linear-gradient(180deg, #000, transparent 70%);
+  mask-image: linear-gradient(180deg, #000, transparent 70%);
+  transform-origin: top center;
+  opacity: 0.55;
+}
+.hero-rays span:nth-child(1) {
+  left: 50%;
+  transform: rotate(14deg);
+}
+.hero-rays span:nth-child(2) {
+  left: 66%;
+  width: 8%;
+  transform: rotate(9deg);
+}
+.hero-rays span:nth-child(3) {
+  left: 82%;
+  width: 10%;
+  transform: rotate(4deg);
+}
+/* The specks keep to the photo's side, away from the words (a speck between letters could read as a full stop). */
+.hero-snow {
+  position: absolute;
+  inset: 0 0 0 46%;
+}
+@media (max-width: 767px) {
+  .hero-snow {
+    inset: 0;
+    -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 60%);
+    mask-image: linear-gradient(180deg, #000 45%, transparent 60%);
+  }
+}
+/* Each speck is a full-height column with its dot at the foot, so rising by 100% of itself crosses the whole hero. */
+.hero-snow i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--size, 2px);
+  transform: translateY(-40%);
+  opacity: 0.5;
+}
+.hero-snow i::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: var(--size, 2px);
+  height: var(--size, 2px);
+  border-radius: 50%;
+  background: #cfdcff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-blobs i:nth-child(1) {
+    animation: blob-a 19s ease-in-out infinite alternate;
+  }
+  .hero-blobs i:nth-child(2) {
+    animation: blob-b 23s ease-in-out infinite alternate;
+  }
+  .hero-blobs i:nth-child(3) {
+    animation: blob-a 27s ease-in-out infinite alternate-reverse;
+  }
+  .hero-rays span {
+    animation: ray-breathe 10s ease-in-out infinite;
+  }
+  .hero-rays span:nth-child(2) {
+    animation-delay: -3.5s;
+  }
+  .hero-rays span:nth-child(3) {
+    animation-delay: -7s;
+  }
+  .hero-snow i {
+    animation: speck-rise linear infinite;
+  }
+  .hero-float {
+    animation: hero-float 8s 2.4s ease-in-out infinite alternate;
+  }
+  .lights-on[data-paused="true"] :is(.hero-blobs i, .hero-rays span, .hero-snow i, .hero-float) {
+    animation-play-state: paused;
+  }
+  @keyframes blob-a {
+    to {
+      transform: translate(-12%, 10%) scale(1.15);
+    }
+  }
+  @keyframes blob-b {
+    to {
+      transform: translate(10%, -14%) scale(0.86);
+    }
+  }
+  /* The rays keep their tilt (a static transform); only their opacity breathes. */
+  @keyframes ray-breathe {
+    0%,
+    100% {
+      opacity: 0.25;
+    }
+    50% {
+      opacity: 0.9;
+    }
+  }
+  @keyframes speck-rise {
+    0% {
+      transform: translate(0, 2%);
+      opacity: 0;
+    }
+    12% {
+      opacity: 0.75;
+    }
+    85% {
+      opacity: 0.55;
+    }
+    100% {
+      transform: translate(var(--dx, 0px), -100%);
+      opacity: 0;
+    }
+  }
+  @keyframes hero-float {
+    to {
+      transform: translateY(-10px);
+    }
+  }
+}
+
+/*
+ * The "today" strip under the hero (TodayStrip.tsx). Static and wrapping until the script measures it; then it moves
+ * one set's width per loop. Hover, keyboard focus and being off screen stop it; focus also turns it into a plain
+ * row you can scroll. Under reduced motion it stays a static row.
+ */
+.today-strip {
+  position: relative;
+  border-block: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+.today-viewport {
+  overflow: hidden;
+}
+.today-viewport:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.today-set {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 40px;
+  row-gap: 6px;
+  padding-block: 12px;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  color: var(--color-fg-2);
+}
+.today-fact {
+  white-space: nowrap;
+}
+.today-fact::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--color-glow);
+  vertical-align: 0.15em;
+}
+.today-strip[data-moving="true"] .today-viewport {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+}
+.today-strip[data-moving="true"] .today-track {
+  display: flex;
+  width: max-content;
+}
+.today-strip[data-moving="true"] .today-set {
+  flex-wrap: nowrap;
+  padding-right: 40px; /* the gap after the last fact, so each set is exactly one loop wide */
+}
+@media (prefers-reduced-motion: no-preference) {
+  .today-strip[data-moving="true"] .today-track {
+    animation: today-drift var(--today-seconds, 40s) linear infinite;
+  }
+  .today-strip:hover .today-track,
+  .today-strip[data-paused="true"] .today-track {
+    animation-play-state: paused;
+  }
+  @keyframes today-drift {
+    to {
+      transform: translateX(calc(-100% / var(--copies, 2)));
+    }
+  }
+}
+.today-strip:focus-within .today-viewport {
+  overflow-x: auto;
+}
+.today-strip:focus-within .today-track {
+  animation: none;
+}
+.today-strip:focus-within .today-dup {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .today-dup {
+    display: none !important;
+  }
+}
+
+/*
  * Depth dive (motion 2, DepthDive.tsx). The background is sticky inside the tall
  * section and keeps its full height; the stops pull up over it with a negative
  * top margin. (A negative margin on the background itself would let it run past
@@ -936,6 +1204,67 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .depth-snow {
     display: none;
+  }
+}
+
+/*
+ * Sections that deepen (livelier look, part B; page.tsx, WaveEdge.tsx). After the depth dive, which ends on the
+ * surface navy, each homepage section is a fixed shade deeper (--color-deep-1, --color-deep-2, checked by
+ * scripts/check-contrast.mjs) and starts with a soft wave edge instead of a line. The wave sits above the section's
+ * top, over the end of the one before, in the section's own colour, with a fainter second wave and a thin crest of
+ * light behind it. Nothing here moves, and there are no depth labels.
+ */
+/* The section's own navy, a little deeper towards its foot (the top matches its wave exactly). */
+.deep-1 {
+  --deep: var(--color-deep-1);
+  background: linear-gradient(180deg, var(--color-deep-1) 40%, color-mix(in srgb, var(--color-deep-1) 60%, var(--color-deep-2)));
+}
+.deep-2 {
+  --deep: var(--color-deep-2);
+  background: var(--color-deep-2);
+}
+.wave-edge {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% - 1px);
+  width: 100%;
+  height: clamp(36px, 5.5vw, 84px);
+  display: block;
+  pointer-events: none;
+}
+/* The band of lit water between the two navies. */
+.wave-edge .wave-back {
+  fill: color-mix(in srgb, var(--color-glow-2) 16%, var(--deep));
+}
+.wave-edge .wave-front {
+  fill: var(--deep);
+}
+.wave-edge .wave-crest {
+  fill: none;
+  stroke: color-mix(in srgb, var(--color-glow) 40%, transparent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/*
+ * The shared rise-in (Reveal.tsx). Only a block the script has marked "pending" is hidden, so without JavaScript and
+ * under reduced motion everything is simply shown. "done" (after the rise) drops the transition again.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  [data-reveal="pending"]:not([data-reveal-stagger]),
+  [data-reveal="pending"][data-reveal-stagger] > * {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  [data-reveal="in"]:not([data-reveal-stagger]),
+  [data-reveal="in"][data-reveal-stagger] > * {
+    transition:
+      opacity 800ms var(--ease-reef-slow),
+      transform 900ms var(--ease-reef-slow);
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+  [data-reveal="in"][data-reveal-stagger] > * {
+    transition-delay: calc(var(--reveal-delay, 0ms) + var(--reveal-i, 0) * var(--reveal-stagger, 80ms));
   }
 }
 
