@@ -17,9 +17,14 @@ const SWITCHES: { key: keyof StaffToggles; label: string; hint: string }[] = [
     label: "Change prices",
     hint: "Change the price of a coral or product that has been on sale, and record an in-store sale at another price. Staff can always price a new one before its first publish.",
   },
+  {
+    key: "manageMembers",
+    label: "Manage members",
+    hint: "Add, edit, renew and end memberships, and change their codes. Only the Owner chooses what a membership covers.",
+  },
 ];
 
-/** The Owner's three switches for what Staff may do (Deliverable 6 §10, "configurable"). Saved together, audited. */
+/** The Owner's switches for what Staff may do (Deliverable 6 §10, "configurable"). Saved together, audited. */
 export function StaffPermissions({ toggles }: { toggles: StaffToggles }) {
   const router = useRouter();
   const ready = useHydrated();

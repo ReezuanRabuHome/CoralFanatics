@@ -22,6 +22,7 @@ import {
 } from "@/modules/customers/query";
 import { CUSTOMERS_PAGE_SIZE, listCustomers, type CustomerRow } from "@/modules/customers/service";
 import { placedAt } from "../orders/format";
+import { CustomersTabs } from "./CustomersTabs";
 
 export const metadata: Metadata = { title: "Customers" };
 
@@ -98,7 +99,8 @@ export default async function CustomersList({ searchParams }: { searchParams: Pr
   return (
     <div className="mx-auto max-w-[1280px]">
       <h1 className="font-heading text-[30px] leading-tight font-medium">Customers</h1>
-      <p className="mt-1 text-fg-2">
+      <CustomersTabs active="online" />
+      <p className="mt-4 text-fg-2">
         One record per email address used at checkout.{" "}
         {revenue
           ? "Orders counts paid orders, not those refunded in full. Total spent is paid less refunded."

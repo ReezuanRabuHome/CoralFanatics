@@ -230,6 +230,8 @@ async function signIn(page, email, { code } = {}) {
       ["/admin/orders/CF-10042/packing-slip"],
       ["/admin/customers"],
       [customer],
+      ["/admin/customers/members"],
+      ["/admin/customers/members/new"],
       ["/admin/reports"],
       ["/admin/reports?report=livestock"],
       ["/admin/reports?report=payments"],
@@ -441,6 +443,198 @@ async function signIn(page, email, { code } = {}) {
     expect(bytes.subarray(0, 2).toString() === "PK", "the download isn't an Excel file");
     const entry = audit().find((a) => a.action === "audit.exported");
     expect(entry && entry.after.rows === 2 && entry.after.filters.includes("action"), "the export isn't in the audit log");
+  });
+
+  // ── Customers › Members (memberships design, Task 5) ──
+  const sgToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date());
+  const yearLessADay = (day) => {
+    const [y, m, d] = day.split("-").map(Number);
+    return new Date(Date.UTC(y + 1, m - 1, d) - 86_400_000).toISOString().slice(0, 10);
+  };
+  const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const longDay = (day) =>
+    new Intl.DateTimeFormat("en-SG", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+  const memberRow = (page, code) => page.locator(`[data-member-code="${code}"]:visible`);
+  const noSideways = async (page, where) => {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow <= 0, `${where}: ${overflow}px wider than the screen`);
+  };
+  let staffTablet;
+  let tanPath;
+
+  await check("Staff add a member; the code is suggested and saved in capitals; it shows as Active", async () => {
+    staffTablet = await fresh({ ...devices["iPad Pro 11"] });
+    await signIn(staffTablet, "staff@e2e.test");
+    await staffTablet.waitForURL(BASE + "/admin");
+    await staffTablet.goto(BASE + "/admin/customers");
+    await staffTablet.getByRole("navigation", { name: "Customer lists" }).getByRole("link", { name: "Members" }).tap();
+    await staffTablet.waitForURL(/\/admin\/customers\/members$/);
+    await staffTablet.getByRole("heading", { level: 1, name: "Members" }).waitFor();
+    await staffTablet.getByRole("link", { name: "Add member" }).tap();
+    await staffTablet.waitForURL(/\/admin\/customers\/members\/new$/);
+    const form = staffTablet.locator('form[aria-label="Add member"][data-ready="true"]');
+    await form.waitFor();
+    await form.getByLabel("Full name").fill("Tan Wei Ming");
+    const code = form.getByLabel("Code", { exact: true });
+    const suggested = await code.inputValue();
+    expect(/^TAN\d{2}$/.test(suggested), `the suggested code is "${suggested}"`);
+    await code.fill("tan88");
+    await form.getByLabel("Phone").fill("9123 4567");
+    await form.getByLabel("Rate (%)").fill("10");
+    const today = sgToday();
+    expect((await form.getByLabel("Starts").inputValue()) === today, "the start isn't today");
+    expect((await form.getByLabel("Ends").inputValue()) === yearLessADay(today), "the end isn't a year less a day");
+    await noSideways(staffTablet, "Add member on iPad");
+    await form.getByRole("button", { name: "Add member" }).tap();
+    await staffTablet.waitForURL(/\/admin\/customers\/members\/(?!new)[^/?]+$/);
+    tanPath = new URL(staffTablet.url()).pathname;
+    await staffTablet.getByRole("heading", { level: 1, name: "Tan Wei Ming" }).waitFor();
+    await staffTablet.goto(BASE + "/admin/customers/members");
+    const row = memberRow(staffTablet, "TAN88");
+    await row.waitFor();
+    const text = await row.innerText();
+    expect(text.includes("Active"), `the row reads "${text}"`);
+    expect(text.includes(longDay(yearLessADay(today))), `the row doesn't end on ${longDay(yearLessADay(today))}: "${text}"`);
+    await noSideways(staffTablet, "Members on iPad");
+    const entry = audit().find((a) => a.action === "member.added");
+    expect(entry && entry.after.code === "TAN88" && entry.entityType === "membership", "member.added isn't in the audit log");
+    expect(!/Tan Wei Ming|91234567/.test(JSON.stringify(entry)), "the audit row holds the member's name or phone");
+  });
+
+  await check("Staff see no Covers choice; the Owner sets Equipment and Additives", async () => {
+    await staffTablet.goto(BASE + "/admin/customers/members/new");
+    await staffTablet.locator('form[aria-label="Add member"][data-ready="true"]').waitFor();
+    expect((await staffTablet.getByRole("group", { name: /Covers/ }).count()) === 0, "Staff are offered Covers on Add member");
+    await staffTablet.goto(BASE + tanPath);
+    await staffTablet.getByRole("button", { name: "Renew" }).waitFor();
+    expect((await staffTablet.getByRole("button", { name: /covers/i }).count()) === 0, "Staff are offered Covers on the member's page");
+
+    await ownerPage.goto(BASE + tanPath);
+    await ownerPage.locator("[data-member-actions][data-ready]").waitFor();
+    await ownerPage.getByRole("button", { name: "Change what it covers" }).click();
+    const dialog = ownerPage.getByRole("dialog", { name: "What this membership covers" });
+    await dialog.getByRole("radio", { name: "Chosen sections" }).check();
+    await dialog.getByRole("checkbox", { name: "Equipment" }).check();
+    await dialog.getByRole("checkbox", { name: "Additives" }).check();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await ownerPage.goto(BASE + "/admin/customers/members");
+    const text = await memberRow(ownerPage, "TAN88").innerText();
+    expect(text.includes("Equipment, Additives"), `the row reads "${text}"`);
+    const entry = audit().find((a) => a.action === "member.coverage_changed");
+    expect(entry && entry.after.covers.all === false && entry.after.covers.sectionIds.length === 2, "member.coverage_changed isn't in the audit log");
+  });
+
+  await check("Change code, Renew and End now (Owner on a phone)", async () => {
+    const p = await fresh({ ...devices["iPhone 13"] });
+    await signIn(p, "owner@e2e.test", { code: secrets["owner@e2e.test"] });
+    await p.waitForURL(BASE + "/admin");
+    await p.goto(BASE + tanPath);
+    await p.locator("[data-member-actions][data-ready]").waitFor();
+    await noSideways(p, "the member's page on a phone");
+
+    await p.getByRole("button", { name: "Change code" }).tap();
+    let dialog = p.getByRole("dialog", { name: "Change code" });
+    await dialog.getByLabel("New code").fill("tan99");
+    await dialog.getByRole("button", { name: "Change code" }).tap();
+    await dialog.waitFor({ state: "detached" });
+    await p.locator("[data-member-current-code]", { hasText: "TAN99" }).waitFor();
+    expect((await p.locator("[data-member-past-codes]").innerText()).includes("TAN88"), "TAN88 isn't listed under past codes");
+
+    const before = yearLessADay(sgToday());
+    const after = yearLessADay(nextDay(before));
+    await p.getByRole("button", { name: "Renew" }).tap();
+    dialog = p.getByRole("dialog", { name: `Renew until ${longDay(after)}?` });
+    await dialog.getByRole("button", { name: "Renew" }).tap();
+    await dialog.waitFor({ state: "detached" });
+    await p.locator("[data-member-ends]", { hasText: longDay(after) }).waitFor();
+
+    await p.getByRole("button", { name: "End now" }).tap();
+    dialog = p.getByRole("dialog", { name: "End this membership now?" });
+    await dialog.getByLabel("Reason").fill("Moved overseas");
+    await dialog.getByRole("button", { name: "End membership" }).tap();
+    await dialog.waitFor({ state: "detached" });
+    await p.locator("[data-member-state]", { hasText: "Ended" }).waitFor();
+
+    await p.getByRole("button", { name: "Remove details" }).tap();
+    dialog = p.getByRole("dialog", { name: "Remove this member's details?" });
+    await dialog.getByLabel("Type the code to confirm").fill("TAN99");
+    await dialog.getByRole("button", { name: "Remove details" }).tap();
+    await dialog.waitFor({ state: "detached" });
+    await p.getByRole("heading", { level: 1, name: "Details removed" }).waitFor();
+    await noSideways(p, "the member's page after Remove details");
+    await p.goto(BASE + "/admin/customers/members");
+    expect((await memberRow(p, "TAN99").innerText()).includes("Details removed"), "the list doesn't read Details removed");
+    await noSideways(p, "Members on a phone");
+    const actions = audit().map((a) => a.action);
+    for (const a of ["member.code_changed", "member.renewed", "member.ended", "member.details_removed"])
+      expect(actions.includes(a), `${a} isn't in the audit log`);
+  });
+
+  await check("The Owner turns off Manage members; Staff can still see members but not add them", async () => {
+    const save = async (on) => {
+      await ownerPage.goto(BASE + "/admin/settings");
+      await ownerPage.waitForFunction(() => document.querySelector('form[aria-label="Staff permissions"][data-ready="true"]'));
+      const sw = ownerPage.getByRole("switch", { name: /^Manage members/ });
+      if ((await sw.isChecked()) !== on) await sw.click();
+      await ownerPage.getByRole("button", { name: "Save Staff permissions" }).click();
+      await ownerPage.getByRole("status").filter({ hasText: "Staff see the change on their next page" }).waitFor();
+    };
+    await save(false);
+    const entry = audit().find((a) => a.action === "settings.staff_permissions_changed");
+    expect(entry && entry.before.manageMembers === true && entry.after.manageMembers === false, "the switch isn't in the audit log with before and after");
+    await staffTablet.goto(BASE + "/admin/customers/members");
+    await memberRow(staffTablet, "TAN99").waitFor();
+    expect((await staffTablet.getByRole("link", { name: "Add member" }).count()) === 0, "Staff still see Add member");
+    const res = await staffTablet.goto(BASE + "/admin/customers/members/new");
+    expect(res.status() === 404, `Add member returned ${res.status()} to Staff`);
+    await save(true);
+    await staffTablet.goto(BASE + "/admin/customers/members");
+    await staffTablet.getByRole("link", { name: "Add member" }).waitFor();
+  });
+
+  await check("Members filter and export (Owner)", async () => {
+    // A second member, added by the Owner, who sees the Covers choice and leaves it on Everything.
+    await ownerPage.goto(BASE + "/admin/customers/members/new");
+    const form = ownerPage.locator('form[aria-label="Add member"][data-ready="true"]');
+    await form.waitFor();
+    expect(await form.getByRole("radio", { name: "Everything" }).isChecked(), "Covers doesn't start on Everything for the Owner");
+    await form.getByLabel("Full name").fill("Ana Lim");
+    await form.getByLabel("Code", { exact: true }).fill("ANA01");
+    await form.getByLabel("Email").fill("ana@example.com");
+    await form.getByLabel("Rate (%)").fill("5");
+    await form.getByRole("button", { name: "Add member" }).click();
+    await ownerPage.getByRole("heading", { level: 1, name: "Ana Lim" }).waitFor();
+
+    await ownerPage.goto(BASE + "/admin/customers/members");
+    await memberRow(ownerPage, "ANA01").waitFor();
+    await ownerPage.getByRole("button", { name: "Status", exact: true }).click();
+    await ownerPage.getByRole("checkbox", { name: "Ended", exact: true }).check();
+    await ownerPage.getByRole("button", { name: "Apply" }).click();
+    await ownerPage.waitForURL((u) => u.searchParams.get("status") === "ENDED");
+    await memberRow(ownerPage, "TAN99").waitFor();
+    expect((await memberRow(ownerPage, "ANA01").count()) === 0, "an active member is shown under Ended");
+
+    const ctx = await browser.newContext({
+      storageState: await ownerPage.context().storageState(),
+      acceptDownloads: true,
+      viewport: { width: 1440, height: 900 },
+    });
+    const p = await ctx.newPage();
+    await p.goto(BASE + "/admin/customers/members?status=ENDED");
+    const [download] = await Promise.all([p.waitForEvent("download"), p.getByRole("link", { name: "Export to Excel" }).click()]);
+    expect(/^coral-fanatics-members-\d{4}-\d{2}-\d{2}\.xlsx$/.test(download.suggestedFilename()), `downloaded ${download.suggestedFilename()}`);
+    expect(
+      readFileSync(await download.path())
+        .subarray(0, 2)
+        .toString() === "PK",
+      "the download isn't an Excel file",
+    );
+    await ctx.close();
+    const entry = audit().find((a) => a.action === "member.exported");
+    expect(entry && entry.after.rows === 1 && entry.after.filters.includes("status"), "the export isn't in the audit log");
+    const staffFile = await staffTablet.request.get(BASE + "/api/members/export");
+    expect(staffFile.status() === 404, `the members export returned ${staffFile.status()} to Staff`);
   });
 
   await check("The Developer opens System and the audit log, not Settings", async () => {

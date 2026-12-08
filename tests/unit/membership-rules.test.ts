@@ -8,6 +8,7 @@ import {
   isUsable,
   membershipState,
   normaliseCode,
+  renewalEnd,
   renewedEnd,
   startsOnMessage,
   STATE_LABEL,
@@ -55,6 +56,14 @@ describe("membership dates", () => {
     expect(yearLessADay("2027-01-01")).toBe("2027-12-31");
     expect(renewedEnd({ endsOn: "2027-12-07", ended: false }, "2027-11-30")).toBe("2028-12-07");
     expect(renewedEnd({ endsOn: "2027-01-10", ended: true }, "2027-03-01")).toBe("2028-02-29");
+  });
+
+  test("Renew counts from the end, from today once ended or past, and from the start before it starts", () => {
+    const m = { startsOn: "2026-12-08", endsOn: "2027-12-07", ended: false };
+    expect(renewalEnd(m, "2027-11-30")).toBe("2028-12-07");
+    expect(renewalEnd({ ...m, ended: true }, "2027-03-01")).toBe("2028-02-29");
+    expect(renewalEnd(m, "2027-12-10")).toBe("2028-12-09");
+    expect(renewalEnd({ startsOn: "2027-02-01", endsOn: "2027-02-10", ended: true }, "2026-12-08")).toBe("2028-01-31");
   });
 
   test("states by Singapore day", () => {

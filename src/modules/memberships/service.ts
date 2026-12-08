@@ -9,7 +9,7 @@ import { NO_PDPA } from "@/modules/customers/service";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import type { MemberQuery } from "./query";
-import { isCode, MAX_RATE, membershipState, MIN_RATE, normaliseCode, renewedEnd, yearLessADay, type Coverage, type MemberState } from "./rules";
+import { isCode, MAX_RATE, membershipState, MIN_RATE, normaliseCode, renewalEnd, yearLessADay, type Coverage, type MemberState } from "./rules";
 
 /**
  * Memberships (memberships design): add, edit, change the code, renew, end, choose what a membership covers, and the
@@ -287,10 +287,7 @@ export function renewMember(actor: Actor, input: { id: string } | unknown): Prom
     return prisma.$transaction(async (tx) => {
       const m = await lockMember(tx, d.id);
       if (m.detailsRemovedAt) refuse(DETAILS_GONE);
-      const day = today();
-      const startsOn = dayOf(m.startsOn);
-      const from = day < startsOn ? startsOn : day;
-      const endsOn = renewedEnd({ endsOn: dayOf(m.endsOn), ended: m.endedAt !== null || dayOf(m.endsOn) < day }, from);
+      const endsOn = renewalEnd({ startsOn: dayOf(m.startsOn), endsOn: dayOf(m.endsOn), ended: m.endedAt !== null }, today());
       await tx.membership.update({ where: { id: m.id }, data: { endsOn: dateOf(endsOn), endedAt: null, endReason: null } });
       await audit(
         tx,
@@ -424,6 +421,11 @@ async function totals(ids: string[] | null): Promise<Map<string, { orders: numbe
     _sum: { discountCents: true },
   });
   return new Map(rows.map((r) => [r.membershipId!, { orders: r._count._all, saved: r._sum.discountCents ?? 0 }]));
+}
+
+/** The sections a membership can cover: the top-level categories, in the admin's order (public names, no actor needed). */
+export function memberSections(): Promise<{ id: string; name: string }[]> {
+  return prisma.category.findMany({ where: { parentId: null }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } });
 }
 
 async function sectionNames(): Promise<Map<string, string>> {

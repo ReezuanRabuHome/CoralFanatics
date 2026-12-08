@@ -60,6 +60,15 @@ export function renewedEnd(m: { endsOn: string; ended: boolean }, today: string)
   return yearLessADay(addDays(m.endsOn, 1));
 }
 
+/**
+ * What Renew sets a membership's end to, on a Singapore day: `renewedEnd`, counted from its start day when it hasn't
+ * started yet (so the end can't fall before the start). The service and the Renew confirm share it.
+ */
+export function renewalEnd(m: { startsOn: string; endsOn: string; ended: boolean }, today: string): string {
+  const from = today < m.startsOn ? m.startsOn : today;
+  return renewedEnd({ endsOn: m.endsOn, ended: m.ended || m.endsOn < today }, from);
+}
+
 export type MemberState = "NOT_STARTED" | "ACTIVE" | "ENDING_SOON" | "ENDED";
 
 /** The state on a Singapore day. Start and end days are inclusive; End now (`endedAt`) ends it whatever the dates. */
@@ -71,6 +80,9 @@ export function membershipState(m: { startsOn: string; endsOn: string; endedAt: 
 
 /** Whether the code gives the discount in this state. */
 export const isUsable = (state: MemberState): boolean => state === "ACTIVE" || state === "ENDING_SOON";
+
+/** What a member's name reads once the Owner has removed their details (the admin and the export). */
+export const DETAILS_REMOVED = "Details removed";
 
 export const STATE_LABEL: Record<MemberState, string> = {
   NOT_STARTED: "Starts later",

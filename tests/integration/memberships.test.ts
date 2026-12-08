@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { actorOf, createUser, db, resetData } from "./helpers";
 
@@ -7,6 +8,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/modules/auth/session", async (real) => ({ ...(await real<object>()), requireActor: async () => ACTION.actor }));
 
 import { addMemberAction, endMemberAction } from "@/modules/memberships/actions";
+import { exportMembers } from "@/modules/memberships/export";
 import { yearLessADay } from "@/modules/memberships/rules";
 import {
   addMember,
@@ -352,5 +354,49 @@ describe("the Members list", () => {
     expect((await ids({ sort: { key: "saved", dir: "asc" } })).at(-1)).toBe("TAN99");
     const page = ok(await listMembers(staff(), {}, { skip: 1, take: 2 }));
     expect([page.total, page.members.map((m) => m.code)]).toEqual([4, ["ANA01", "TAN99"]]);
+  });
+});
+
+describe("the members export", () => {
+  test("the members export is the Owner's, rows as listed, audited", async () => {
+    const tanM = ok(await addMember(staff(), { ...tan, note: "Prefers WhatsApp" }));
+    ok(await addMember(staff(), { name: "Ana Lim", email: "ana@example.com", code: "ANA01", ratePercent: 5, startsOn: "2026-01-01", endsOn: "2026-12-20" }));
+    const old = ok(
+      await addMember(staff(), { name: "Old Ng", phone: "6123 4567", code: "OLD01", ratePercent: 15, startsOn: "2025-01-01", endsOn: "2025-12-31" }),
+    );
+    ok(await removeMemberDetails(owner(), { id: old.id, confirm: "old01" }));
+    ok(await setMemberCoverage(owner(), { id: tanM.id, coverage: { all: false, sectionIds: [sections.equipment, sections.additives] } }));
+
+    expect(await exportMembers(staff(), {})).toEqual(refused("Only the Owner can export customer data."));
+    expect(await exportMembers(dev(), {})).toEqual(refused("Only the Owner can export customer data."));
+
+    const q = { sort: { key: "name" as const, dir: "asc" as const } };
+    const listed = ok(await listMembers(owner(), q)).members;
+    const r = ok(await exportMembers(owner(), q));
+    expect(r.filename).toBe(`coral-fanatics-members-${TODAY}.xlsx`);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(r.file as unknown as ArrayBuffer);
+    const ws = wb.worksheets[0]!;
+    expect(ws.getRow(1).values).toEqual([undefined, "Name", "Email", "Phone", "Code", "Rate (%)", "Covers", "Starts", "Ends", "Status", "Orders", "Saved"]);
+    // The list's rows, in its order (codes are unique).
+    expect(ws.getColumn(4).values.slice(2)).toEqual(listed.map((m) => m.code));
+    expect(ws.getColumn(4).values.slice(2)).toEqual(["ANA01", "TAN88", "OLD01"]);
+    const tanRow = ws.getRow(3);
+    expect([tanRow.getCell(1).value, tanRow.getCell(3).value, tanRow.getCell(5).value, tanRow.getCell(6).value, tanRow.getCell(9).value]).toEqual([
+      "Tan Wei Ming",
+      "+6591234567",
+      10,
+      "Equipment, Additives",
+      "Active",
+    ]);
+    expect((tanRow.getCell(8).value as Date).toISOString().slice(0, 10)).toBe("2027-12-07");
+    expect(ws.getRow(4).getCell(1).value).toBe("Details removed");
+    expect(ws.getRow(4).getCell(3).value).toBeNull();
+
+    const audit = await db.auditLog.findFirstOrThrow({ where: { action: "member.exported" } });
+    expect(audit).toMatchObject({ entityType: "membership", entityId: "export" });
+    expect(audit.after).toMatchObject({ rows: 3, filters: [], sort: { key: "name", dir: "asc" } });
+    const json = JSON.stringify(audit);
+    for (const personal of ["Tan Wei Ming", "Ana Lim", "ana@example.com", "6591234567", "WhatsApp"]) expect(json).not.toContain(personal);
   });
 });
