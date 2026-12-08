@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { sortItems, whenLabel } from "./order-access";
+import { memberDiscountOf, sortItems, whenLabel } from "./order-access";
 
 /**
  * Order lookup by order number and email, for shoppers without the order cookie (another device, or later).
@@ -23,6 +23,8 @@ export type OrderSummary = {
   /** The chosen day and window. */
   when: string;
   items: { title: string; detail: string; qty: number; lineCents: number }[];
+  /** The member discount the order took: the rate and amount, never the code. Null without one. */
+  memberDiscount: { ratePercent: number; cents: number } | null;
   totalCents: number;
 };
 
@@ -101,6 +103,8 @@ export async function lookupOrder(input: unknown): Promise<{ ok: true; order: Or
       scheduledDate: true,
       scheduledWindow: true,
       totalCents: true,
+      discountCents: true,
+      memberRatePercent: true,
       createdAt: true,
       items: { select: { productName: true, variantName: true, specimenCode: true, quantity: true, lineTotalCents: true } },
     },
@@ -120,6 +124,7 @@ export async function lookupOrder(input: unknown): Promise<{ ok: true; order: Or
         qty: i.quantity,
         lineCents: i.lineTotalCents,
       })),
+      memberDiscount: memberDiscountOf(full),
       totalCents: full.totalCents,
     },
   };

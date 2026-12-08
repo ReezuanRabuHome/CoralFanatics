@@ -429,11 +429,17 @@ export type ConfirmationView = {
   collectFrom: { name: string; address: string; hours: string } | null;
   items: ShopperItem[];
   subtotalCents: number;
+  /** The member discount the order took (memberships design): the rate and amount, never the code. Null without one. */
+  memberDiscount: { ratePercent: number; cents: number } | null;
   deliveryFeeCents: number;
   totalCents: number;
   /** The bag lines this order bought (`s:<code>`, `v:<size id>`), cleared from the bag once paid. */
   bagKeys: string[];
 };
+
+/** The member discount as the shopper sees it (confirmation and lookup): the rate and amount, null without a code. */
+export const memberDiscountOf = (o: { memberRatePercent: number | null; discountCents: number }) =>
+  o.memberRatePercent !== null ? { ratePercent: o.memberRatePercent, cents: o.discountCents } : null;
 
 /** The order for the confirmation page, only with its cookie (and, given a number, only for that order). */
 export async function confirmationView(cookie: string | null | undefined, number?: string): Promise<ConfirmationView | null> {
@@ -458,6 +464,8 @@ export async function confirmationView(cookie: string | null | undefined, number
       deliveryBuilding: true,
       subtotalCents: true,
       deliveryFeeCents: true,
+      discountCents: true,
+      memberRatePercent: true,
       totalCents: true,
       items: { select: itemSelect },
       collectionOutlet: true,
@@ -482,6 +490,7 @@ export async function confirmationView(cookie: string | null | undefined, number
     collectFrom: at && o.fulfilmentMethod === "COLLECTION" ? { name: at.name, address: storeAddress(at), hours: storeHoursLines(at).join(". ") } : null,
     items: await shopperItems(o.items),
     subtotalCents: o.subtotalCents,
+    memberDiscount: memberDiscountOf(o),
     deliveryFeeCents: o.deliveryFeeCents,
     totalCents: o.totalCents,
     bagKeys: sorted.flatMap((i) => (i.specimenCode ? [`s:${i.specimenCode}`] : i.variantId ? [`v:${i.variantId}`] : [])),

@@ -9,13 +9,15 @@ import { NO_REVENUE, revenueFigures, sumFigures, type SalesFigures } from "@/mod
 import { refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import { NO_SYSTEM } from "@/modules/system/service";
+import { ENDING_SOON_DAYS } from "@/modules/memberships/rules";
+import { allows } from "@/modules/orders/common";
 import { readHeartbeat, workerWarning } from "@/modules/worker/heartbeat";
 
 /**
  * The admin Overview (Phase 6 spec Goal 7, Decision 8; Deliverable 6 §2), from the database:
  * - Needs attention: today's collections and deliveries to prepare, orders that need review, orders awaiting payment
- *   for more than 10 minutes, low stock (the Phase 3 rule), and published corals and products without photos. Each
- *   count links to the matching filtered list.
+ *   for more than 10 minutes, low stock (the Phase 3 rule), published corals and products without photos, and
+ *   memberships ending in the next 14 days. Each count links to the matching filtered list.
  * - Revenue cards (today, 7 days, 30 days, on Singapore days) and the last 14 days for the chart: the Sales report's
  *   own figures (revenueFigures), only for those with `dashboard.revenue`. Without it nothing is computed.
  * - The rest of the approved layout: orders today, awaiting payment, to fulfil, recent orders, the livestock snapshot.
@@ -32,8 +34,21 @@ export type NeedsAttention = {
   /** Null for someone who can't see stock (every admin role can today). */
   lowStock: { low: number; out: number; sizes: number; items: { name: string; size: string; outlet: string; available: number }[] } | null;
   missingPhotos: { corals: number; products: number };
+  /**
+   * Memberships still in use whose end day is within the next ENDING_SOON_DAYS Singapore days, today included (the
+   * Members list's "Ending soon"). Null for someone who can't see customers (`customers.view`). The shop is reminded;
+   * the member is not emailed (memberships design).
+   */
+  membersEndingSoon: number | null;
   links: Record<
-    "collectionsToday" | "deliveriesToday" | "needsReview" | "awaitingPayment" | "lowStock" | "coralsWithoutPhotos" | "productsWithoutPhotos",
+    | "collectionsToday"
+    | "deliveriesToday"
+    | "needsReview"
+    | "awaitingPayment"
+    | "lowStock"
+    | "coralsWithoutPhotos"
+    | "productsWithoutPhotos"
+    | "membersEndingSoon",
     string
   >;
 };
@@ -47,12 +62,18 @@ const LINKS: NeedsAttention["links"] = {
   lowStock: "/admin/inventory?state=low,out&published=1",
   coralsWithoutPhotos: "/admin/livestock?status=AVAILABLE,RESERVED&photos=missing&view=table",
   productsWithoutPhotos: "/admin/products?status=PUBLISHED&photos=missing",
+  membersEndingSoon: "/admin/customers/members?status=ENDING_SOON",
 };
+
+/** Midnight UTC of a Singapore day: how a DATE column (startsOn, endsOn) holds it. */
+const dateOf = (day: string) => new Date(`${day}T00:00:00Z`);
 
 export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Result<NeedsAttention>> {
   return run(async () => {
     await requireCan(actor, "dashboard.view", NO_VIEW);
-    const [collectionsToday, deliveriesToday, needsReview, awaitingPayment, corals, products, stock] = await Promise.all([
+    const today = sgDay(now);
+    const seesMembers = (await allows(actor))("customers.view");
+    const [collectionsToday, deliveriesToday, needsReview, awaitingPayment, corals, products, stock, membersEndingSoon] = await Promise.all([
       prisma.order.count({ where: tabWhere("collections-today", now) }),
       prisma.order.count({ where: tabWhere("deliveries-today", now) }),
       prisma.order.count({ where: tabWhere("review", now) }),
@@ -62,6 +83,16 @@ export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Re
       // Published counted products with no photo: exactly what the Products list's "Photos: Missing" filter shows.
       prisma.product.count({ where: { status: "PUBLISHED", inventoryModel: "QUANTITY", images: { none: {} } } }),
       lowStockSummary(actor),
+      // membershipState's ENDING_SOON: not ended, started, and its end day less than ENDING_SOON_DAYS days away.
+      seesMembers
+        ? prisma.membership.count({
+            where: {
+              endedAt: null,
+              startsOn: { lte: dateOf(today) },
+              endsOn: { gte: dateOf(today), lt: dateOf(addDays(today, ENDING_SOON_DAYS)) },
+            },
+          })
+        : null,
     ]);
     return {
       collectionsToday,
@@ -70,6 +101,7 @@ export function needsAttention(actor: Actor, now: Date = new Date()): Promise<Re
       awaitingPayment,
       lowStock: stock.ok ? { low: stock.low, out: stock.out, sizes: stock.sizes, items: stock.items } : null,
       missingPhotos: { corals, products },
+      membersEndingSoon,
       links: LINKS,
     };
   });

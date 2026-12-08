@@ -131,6 +131,10 @@ export type OrderRow = {
   itemCount: number;
   imageKey: string | null;
   totalCents: number;
+  /** Every discount on the order (today only a member's); 0 without one. */
+  discountCents: number;
+  /** The member code the order used, as it was then; null without one. */
+  memberCode: string | null;
   paymentStatus: PaymentStatus;
   fulfilmentStatus: FulfilmentStatus;
   method: FulfilmentMethod;
@@ -194,6 +198,8 @@ export function listOrders(actor: Actor, query: OrderQuery, opts: { now?: Date; 
           itemCount: o.items.reduce((n, i) => n + i.quantity, 0),
           imageKey: first?.imageKey ?? null,
           totalCents: o.totalCents,
+          discountCents: o.discountCents,
+          memberCode: o.memberCode,
           paymentStatus: o.paymentStatus,
           fulfilmentStatus: o.fulfilmentStatus,
           method: o.fulfilmentMethod,
@@ -340,6 +346,12 @@ export function getOrder(actor: Actor, number: string) {
         subtotalCents: o.subtotalCents,
         deliveryFeeCents: o.deliveryFeeCents,
         discountCents: o.discountCents,
+        /**
+         * The membership whose code the order used, as the order's snapshot holds it (memberships design, "On the
+         * order"): the code and rate then, never the membership as it is now. Null without a code.
+         */
+        member:
+          o.membershipId && o.memberCode && o.memberRatePercent !== null ? { id: o.membershipId, code: o.memberCode, ratePercent: o.memberRatePercent } : null,
         totalCents: o.totalCents,
         payments: o.payments.map((p) => ({
           status: p.status,

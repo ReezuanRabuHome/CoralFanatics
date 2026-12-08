@@ -661,8 +661,15 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     await confirmationFor(p, number);
     expect((await p.locator("main").innerText()).includes(money(6900)), "the confirmation doesn't show the discounted total");
     expect((await orderRow(number)).paid === "PAID", "the order isn't paid");
-    // The confirmation's "Member discount (10%)" row and the email payload's memberDiscount arrive with the order
-    // views and emails (memberships plan, Task 6).
+    // The confirmation shows the discount row (the rate, never the code).
+    const totals = (await p.locator("main dl").last().innerText()).replace(/\s+/g, " ");
+    expect(totals.includes("Member discount (10%) −S$6.00"), `the confirmation's totals read "${totals}"`);
+    expect(!(await p.locator("main").innerText()).includes("TAN88"), "the confirmation shows the member code");
+    // The emails queued with the payment carry the discount: the rate, the code (only the owner's email shows it) and the amount.
+    const mails = await q(`SELECT template, payload->'memberDiscount' AS m FROM "EmailOutbox" WHERE payload->>'number' = $1 ORDER BY template`, [number]);
+    expect(mails.length >= 2, `${mails.length} emails were queued`);
+    for (const m of mails)
+      expect(m.m && m.m.ratePercent === 10 && m.m.code === "TAN88" && m.m.cents === 600, `the ${m.template} email's memberDiscount is ${JSON.stringify(m.m)}`);
   });
 
   await check("Member code: unknown", async () => {

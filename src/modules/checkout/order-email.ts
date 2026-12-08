@@ -100,6 +100,12 @@ export type OrderEmailPayload = {
   collectFrom?: { name: string; address: string; hours: string[] };
   /** On the paid-late email: why the order couldn't be had. Absent: some items had sold. */
   lateBecause?: "cancelled";
+  /**
+   * The member discount (memberships design): the rate and code the order used, and the amount taken off the items.
+   * Customer emails show "Member discount (10%)"; the owner's new-order email also names the code. Absent on an order
+   * without a code, and on emails queued before memberships.
+   */
+  memberDiscount?: { ratePercent: number; code: string; cents: number };
 };
 
 /** The order as the webhook loads it (column names as in the Order and OrderItem tables). */
@@ -120,7 +126,11 @@ export type OrderForEmail = {
   deliveryUnit: string | null;
   subtotalCents: number;
   deliveryFeeCents: number;
+  discountCents: number;
   totalCents: number;
+  /** The order's member snapshot: both set, or both null. */
+  memberCode: string | null;
+  memberRatePercent: number | null;
   customerNote: string | null;
   reviewReason: string | null;
   items: {
@@ -173,5 +183,8 @@ export function orderEmailPayload(o: OrderForEmail, paidAt: Date): OrderEmailPay
     fulfilment,
     customerNote: o.customerNote,
     reviewReason: o.reviewReason,
+    ...(o.memberCode && o.memberRatePercent !== null
+      ? { memberDiscount: { ratePercent: o.memberRatePercent, code: o.memberCode, cents: o.discountCents } }
+      : {}),
   };
 }

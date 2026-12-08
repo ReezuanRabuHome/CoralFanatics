@@ -10,7 +10,7 @@ import { requireReports } from "./common";
 import { livestockReport } from "./livestock";
 import { describeRange, GROUP_LABEL, REPORT_LABEL, ROW_LIMIT, type ReportQuery } from "./range";
 import { paymentsReconciliation } from "./reconciliation";
-import { salesBySection, salesReport } from "./sales";
+import { MEMBER_CODE_ORDERS_LABEL, salesBySection, salesReport } from "./sales";
 import { inventoryValuation } from "./valuation";
 import { paymentMethodLabel } from "@/modules/payments/method-label";
 
@@ -100,6 +100,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
               { section: "Total (gross)", quantity: null, amount: r.totalCents },
               { section: "Refunds", quantity: null, amount: -r.refundsCents },
               { section: "Net", quantity: null, amount: r.netCents },
+              { section: MEMBER_CODE_ORDERS_LABEL, quantity: r.memberCodeOrders, amount: null },
             ],
           },
         ],

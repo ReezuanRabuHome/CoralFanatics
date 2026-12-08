@@ -6,10 +6,17 @@ import { actorOf, createUser, db, resetData, CHANGI_ROAD } from "./helpers";
 // The Overview page checks its own permission through requirePermission; here it is handed the actor under test.
 const PAGE = vi.hoisted(() => ({ actor: null as unknown as Actor }));
 vi.mock("@/modules/auth/session", async (real) => ({ ...(await real<object>()), requirePermission: async () => PAGE.actor }));
+// Every role that sees the Overview sees customers today; this takes customers.view away to test the line's guard.
+const DENY = vi.hoisted(() => ({ customersView: false }));
+vi.mock("@/modules/auth/permissions", async (real) => {
+  const m = await real<typeof import("@/modules/auth/permissions")>();
+  return { ...m, can: (...a: Parameters<typeof m.can>) => (DENY.customersView && a[1] === "customers.view" ? false : m.can(...a)) };
+});
 
 import AdminOverview from "@/app/admin/(app)/page";
 import { AWAITING_MINUTES, needsAttention, revenueCards, workerAttention } from "@/modules/overview/service";
 import { recordHeartbeat } from "@/modules/worker/heartbeat";
+import { sgDay } from "@/modules/shared/table-query";
 import { listOrders } from "@/modules/orders/read";
 import { describeOrderFilters, orderQueryToParams, parseOrderQuery } from "@/modules/orders/query";
 import { revenueFigures, salesReport } from "@/modules/reports/sales";
@@ -190,7 +197,62 @@ describe("Overview", () => {
       lowStock: "/admin/inventory?state=low,out&published=1",
       coralsWithoutPhotos: "/admin/livestock?status=AVAILABLE,RESERVED&photos=missing&view=table",
       productsWithoutPhotos: "/admin/products?status=PUBLISHED&photos=missing",
+      membersEndingSoon: "/admin/customers/members?status=ENDING_SOON",
     });
+  });
+
+  test("memberships ending in the next 14 days are counted, for those who can see customers", async () => {
+    await base();
+    // The real day: the page and the Members list read the clock themselves.
+    const now = new Date();
+    const today = new Date(`${sgDay(now)}T00:00:00Z`);
+    const day = (offset: number) => new Date(today.getTime() + offset * 86_400_000);
+    let k = 0;
+    const member = (startsOn: Date, endsOn: Date, extra: Record<string, unknown> = {}) => {
+      const code = `MEM${String(++k).padStart(2, "0")}`;
+      return db.membership.create({
+        data: { code, name: "Tan Wei Ming", phone: "+6591234567", ratePercent: 10, startsOn, endsOn, ...extra, codes: { create: { code } } },
+      });
+    };
+    await member(day(-300), day(0)); // ends today: counted
+    await member(day(-300), day(13)); // its last day is 13 days away: counted
+    await member(day(-300), day(14)); // 14 days away: not yet
+    await member(day(-300), day(5), { endedAt: now, endReason: "Moved away" }); // ended with End now
+    await member(day(-300), day(-1)); // ended yesterday
+    await member(day(3), day(10)); // hasn't started: "Starts later", not ending soon
+    for (const who of [owner, staff, dev]) {
+      const r = await needsAttention(actorOf(who), now);
+      if (!r.ok) throw new Error(r.error);
+      expect(r.membersEndingSoon, who.email).toBe(2);
+    }
+    // The link lists exactly what the line counts.
+    const { listMembers } = await import("@/modules/memberships/service");
+    const { parseMemberQuery } = await import("@/modules/memberships/query");
+    const link = new URL("/admin/customers/members?status=ENDING_SOON", "http://x");
+    const listed = await listMembers(actorOf(owner), parseMemberQuery(Object.fromEntries(link.searchParams)));
+    if (!listed.ok) throw new Error(listed.error);
+    expect(listed.total).toBe(2);
+
+    PAGE.actor = actorOf(staff);
+    let html = renderToStaticMarkup(await AdminOverview());
+    expect(html).toContain("2 memberships end in the next 14 days");
+    expect(html).toMatch(/data-attention="members"[^>]*><a[^>]*href="\/admin\/customers\/members\?status=ENDING_SOON"/);
+    await db.membership.update({ where: { code: "MEM01" }, data: { endedAt: now, endReason: "Moved away" } });
+    html = renderToStaticMarkup(await AdminOverview());
+    expect(html).toContain("1 membership ends in the next 14 days");
+
+    // Without customers.view: no count, and no line.
+    DENY.customersView = true;
+    try {
+      const r = await needsAttention(actorOf(staff), now);
+      expect(r).toMatchObject({ ok: true, membersEndingSoon: null });
+      expect(renderToStaticMarkup(await AdminOverview())).not.toContain('data-attention="members"');
+    } finally {
+      DENY.customersView = false;
+    }
+    // None ending soon: no line at all.
+    await db.membership.updateMany({ data: { endedAt: now, endReason: "Moved away" } });
+    expect(renderToStaticMarkup(await AdminOverview())).not.toContain('data-attention="members"');
   });
 
   test("revenue cards only with dashboard.revenue", async () => {

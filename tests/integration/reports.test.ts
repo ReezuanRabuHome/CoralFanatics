@@ -453,6 +453,90 @@ describe("sales", () => {
   });
 });
 
+describe("member discounts (memberships design, Reports)", () => {
+  test("discounts land in the Discounts row and orders with a member code are counted", async () => {
+    const customer = await db.customer.findFirstOrThrow();
+    const salt = await db.productVariant.findFirstOrThrow({ where: { product: { slug: "salt" }, priceCents: 4_500 } });
+    const m = await db.membership.create({
+      data: {
+        code: "TAN88",
+        name: "Tan Wei Ming",
+        email: "wei.ming@example.com",
+        ratePercent: 10,
+        startsOn: new Date("2027-01-01T00:00:00Z"),
+        endsOn: new Date("2027-12-31T00:00:00Z"),
+        codes: { create: { code: "TAN88" } },
+      },
+    });
+    // Two paid, supplied orders in February 2027: 4 × S$40.75 of salt (S$163) with 10% off (S$16.30), and S$45 without a code.
+    for (const [number, qty, discount] of [
+      ["CF-20001", 4, 1_630],
+      ["CF-20002", 1, 0],
+    ] as const) {
+      const subtotal = 4_500 * qty - (qty === 4 ? 1_700 : 0);
+      const o = await db.order.create({
+        data: {
+          number,
+          customerId: customer.id,
+          contactEmail: customer.email,
+          contactName: customer.name,
+          status: "CONFIRMED",
+          paymentStatus: "PAID",
+          fulfilmentStatus: "UNFULFILLED",
+          fulfilmentMethod: "COLLECTION",
+          subtotalCents: subtotal,
+          discountCents: discount,
+          totalCents: subtotal - discount,
+          ...(discount ? { membershipId: m.id, memberCode: "TAN88", memberRatePercent: 10, memberCovers: { all: true } } : {}),
+          items: {
+            create: [
+              {
+                productId: salt.productId,
+                variantId: salt.id,
+                productName: "Reef Salt",
+                unitPriceCents: subtotal / qty,
+                quantity: qty,
+                lineTotalCents: subtotal,
+              },
+            ],
+          },
+        },
+      });
+      await db.payment.create({
+        data: {
+          orderId: o.id,
+          providerPaymentRequestId: `req-${number}`,
+          providerPaymentId: `pay-${number}`,
+          amountCents: subtotal - discount,
+          status: "COMPLETED",
+          method: "paynow_online",
+          paidAt: new Date("2027-02-10T04:00:00Z"),
+        },
+      });
+    }
+    const feb = q({ report: "sections", from: "2027-02-01", to: "2027-02-28" });
+    const r = ok(await salesBySection(actorOf(owner), feb));
+    expect(r.rows.find((x) => x.key === "discounts")).toEqual({ key: "discounts", label: "Discounts", quantity: null, amountCents: -1_630 });
+    expect(r.rows.find((x) => x.key === "difference")).toBeUndefined();
+    // The rows still add up to the gross, which matches the Sales report.
+    expect(r.rows.reduce((n, x) => n + x.amountCents, 0)).toBe(r.totalCents);
+    expect(r.totalCents).toBe(16_300 - 1_630 + 4_500);
+    expect(r.totalCents).toBe(ok(await salesReport(actorOf(owner), { from: feb.from, to: feb.to, group: "day" })).total.grossCents);
+    expect(r.memberCodeOrders).toBe(1);
+    // The main range has none.
+    expect(ok(await salesBySection(actorOf(owner), q({ report: "sections" }))).memberCodeOrders).toBe(0);
+
+    const file = ok(await exportReport(actorOf(owner), feb, { now: new Date("2027-03-01T04:00:00Z") })).file;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(file as unknown as ArrayBuffer);
+    const rows: unknown[][] = [];
+    wb.getWorksheet("Sales by section")!.eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
+    expect(rows).toContainEqual(["Discounts", undefined, -16.3]);
+    // A quantity, with the amount cell left empty.
+    expect(rows.at(-1)).toEqual(["Orders with a member code", 1]);
+  });
+});
+
 describe("livestock, valuation and payments", () => {
   test("livestock: all unique livestock, by section: listed, sold by channel, average days to sell and losses", async () => {
     const r = ok(await livestockReport(actorOf(owner), q({ report: "livestock" })));
@@ -612,6 +696,8 @@ describe("permissions and exports", () => {
       ["Total (gross)", undefined, 690],
       ["Refunds", undefined, -355],
       ["Net", undefined, 335],
+      // Memberships: the count of paid orders that used a member code (none in this data set), quantity only.
+      ["Orders with a member code", 0],
     ]);
 
     // Livestock: the summary, the sections and the livestock sold.

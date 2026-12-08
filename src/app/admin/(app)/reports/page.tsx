@@ -20,7 +20,7 @@ import {
   type ReportQuery,
 } from "@/modules/reports/range";
 import { paymentsReconciliation } from "@/modules/reports/reconciliation";
-import { salesBySection, salesReport } from "@/modules/reports/sales";
+import { MEMBER_CODE_ORDERS_LABEL, salesBySection, salesReport } from "@/modules/reports/sales";
 import { inventoryValuation } from "@/modules/reports/valuation";
 import type { Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
@@ -229,6 +229,9 @@ async function Sections({ actor, q }: { actor: Actor; q: ReportQuery }) {
           { key: "net", cells: ["Net", null, formatPrice(r.netCents)] },
         ]}
       />
+      <p className="mt-4 text-fg-2" data-member-code-orders="">
+        {MEMBER_CODE_ORDERS_LABEL}: <span className="tabular text-fg">{r.memberCodeOrders}</span>
+      </p>
     </>
   );
 }

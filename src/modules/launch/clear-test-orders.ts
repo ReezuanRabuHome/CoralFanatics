@@ -5,8 +5,8 @@ import { writeAudit } from "@/modules/audit/audit";
 
 /**
  * Launch day on the one server (developer's plan, 7 Dec 2026): the pre-launch site at staging.coralfanatics.com.sg
- * becomes the live shop with the same database. The owner's catalogue, photos, outlets, staff accounts, settings and
- * audit log stay; the test activity goes: every order with its lines, payments, webhook rows, holds, status history,
+ * becomes the live shop with the same database. The owner's catalogue, photos, outlets, staff accounts, memberships
+ * (with their codes), settings and audit log stay; the test activity goes: every order with its lines, payments, webhook rows, holds, status history,
  * notes and emails, every cart, and every customer with their addresses (before launch customers only come from
  * checkout, so all of them are test customers).
  *
@@ -76,7 +76,7 @@ export type ClearPlan = {
   stockToRecount: StockToRecount[];
   /** Payments whose checkout address isn't recognised as HitPay's sandbox or the local fake. */
   unrecognisedPayments: string[];
-  kept: { products: number; corals: number; photos: number; inboxPhotos: number; outlets: number; users: number; auditRows: number };
+  kept: { products: number; corals: number; photos: number; inboxPhotos: number; outlets: number; users: number; memberships: number; auditRows: number };
   refusals: string[];
   nextOrderNumber: number | null;
 };
@@ -245,6 +245,9 @@ export async function planClear(tx: Tx, opts: { hitpayApiBase: string; lock: boo
       inboxPhotos: await tx.pendingUpload.count(),
       outlets: await tx.outlet.count(),
       users: await tx.user.count(),
+      // Members are the shop's real customers, entered before launch with their codes: they stay (the orders that
+      // point at them go first, so nothing blocks).
+      memberships: await tx.membership.count(),
       auditRows: await tx.auditLog.count(),
     },
     refusals,

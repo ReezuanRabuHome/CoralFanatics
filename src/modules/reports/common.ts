@@ -34,13 +34,14 @@ export const PAID_AT = Prisma.sql`COALESCE(pay."paidAt", pay."createdAt")`;
 /**
  * The paid orders whose first payment was confirmed inside the range, one row each: id, `status` (the order's),
  * `paidAt` (the first money payment), `gross` (what their money payments took, delivery included), `refunds` (what was
- * refunded of them), the delivery fee and `orderTotal` (what the order asked for). "Paid" is the order's payment status (PAID, PARTIALLY_REFUNDED, REFUNDED), so a late payment on an
+ * refunded of them), the delivery fee, `orderTotal` (what the order asked for) and `withMember` (it used a member code). "Paid" is the order's payment status (PAID, PARTIALLY_REFUNDED, REFUNDED), so a late payment on an
  * expired order counts: the money was taken. Use it as a CTE: `WITH paid AS (${paidOrdersSql(range)})`.
  */
 export function paidOrdersSql(range: DayRange): Prisma.Sql {
   const { from, to } = rangeInstants(range);
   return Prisma.sql`
     SELECT o.id, o."status"::text AS status, o."deliveryFeeCents" AS delivery, o."totalCents" AS "orderTotal", MIN(${PAID_AT}) AS "paidAt",
+      o."memberCode" IS NOT NULL AS "withMember",
       SUM(${TAKEN})::bigint AS gross, SUM(pay."refundedCents")::bigint AS refunds
     FROM "Order" o
     JOIN "Payment" pay ON pay."orderId" = o.id AND pay.status IN (${MONEY_PAYMENTS})

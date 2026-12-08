@@ -317,6 +317,7 @@ describe("the PDPA tools", () => {
 
     expect(data.customer).toMatchObject({ id: a.customerId, email: ANA.email, name: "Ana Lim", phone: ANA_PHONE });
     expect(data.customer.addresses).toEqual([expect.objectContaining({ street: "Orchard Turn", postalCode: "238801" })]);
+    expect(data.memberships).toEqual([]);
     expect(data.orders).toHaveLength(1);
     const o = data.orders[0];
     expect(o).toMatchObject({ number: a.number, contactEmail: ANA.email, deliveryStreet: "10 Bayfront Avenue", customerNote: "Please call Ana Lim first" });
@@ -354,6 +355,48 @@ describe("the PDPA tools", () => {
     expect(audit).toMatchObject({ actorUserId: f.owner.id, entityType: "customer", entityId: a.customerId });
     expect(JSON.stringify(audit)).not.toContain(ANA.email);
     expect(JSON.stringify(audit)).not.toContain("Ana");
+  });
+
+  test("the PDPA export includes a membership with the same email", async () => {
+    const { a } = await twoCustomers();
+    const day = (d: string) => new Date(`${d}T00:00:00Z`);
+    // Ana's membership (her email in another case: the admin stores it lower-cased, but match it either way), its code
+    // changed once; and Ben's, which must not appear.
+    const ana = await db.membership.create({
+      data: {
+        code: "LIM77",
+        name: "Ana Lim",
+        email: ANA.email.toUpperCase(),
+        phone: ANA.phone,
+        note: "Prefers SPS",
+        ratePercent: 10,
+        startsOn: day("2026-01-01"),
+        endsOn: day("2026-12-31"),
+        codes: { create: [{ code: "ANA01", issuedAt: new Date("2026-01-01T02:00:00Z"), retiredAt: new Date("2026-06-01T02:00:00Z") }, { code: "LIM77" }] },
+      },
+    });
+    await db.membership.create({
+      data: {
+        code: "GOH55",
+        name: "Ben Goh",
+        email: BEN.email,
+        ratePercent: 15,
+        startsOn: day("2026-01-01"),
+        endsOn: day("2026-12-31"),
+        codes: { create: { code: "GOH55" } },
+      },
+    });
+    const r = ok(await exportCustomerData(owner(), a.customerId));
+    const data = JSON.parse(r.json);
+    expect(data.memberships).toHaveLength(1);
+    expect(data.memberships[0]).toMatchObject({ id: ana.id, code: "LIM77", name: "Ana Lim", note: "Prefers SPS", ratePercent: 10 });
+    expect(data.memberships[0].codes.map((c: { code: string; retiredAt: string | null }) => [c.code, !!c.retiredAt])).toEqual([
+      ["ANA01", true],
+      ["LIM77", false],
+    ]);
+    expect(r.json).not.toContain("GOH55");
+    expect(r.json).not.toContain(BEN.email);
+    expect((await db.auditLog.findFirstOrThrow({ where: { action: "customer.data_exported" } })).after).toMatchObject({ memberships: 1 });
   });
 
   test("export needs customers.pdpa and has no other customer's data", async () => {

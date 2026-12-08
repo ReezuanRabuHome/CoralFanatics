@@ -99,7 +99,7 @@ const ORDER_OMIT = { accessTokenHash: true, requestHash: true, idempotencyKey: t
 
 /**
  * One customer's data as JSON: the customer and their saved addresses; every order with its items, payments, status
- * history and staff notes; the emails about their orders or sent to them; the audit rows about them and their orders;
+ * history and staff notes; any membership with the same email, with its codes; the emails about their orders or sent to them; the audit rows about them and their orders;
  * and the HitPay events for their orders. Nothing about anyone else: staff appear only as a role ("USER"), never by
  * id, name or address, and an audit row's IP and browser are kept only when the customer was the one acting.
  * Writes an audit row naming who exported whom, with no personal data.
@@ -129,6 +129,13 @@ export function exportCustomerData(actor: Actor, id: string, opts: { now?: Date 
       where: { OR: [{ entityType: "customer", entityId: customer.id }, ...(orderIds.length ? [{ entityType: "order", entityId: { in: orderIds } }] : [])] },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
+    // A membership is held separately from online customers (memberships design): one whose email is this customer's is
+    // theirs too, with every code it was ever given.
+    const memberships = await prisma.membership.findMany({
+      where: { email: { equals: customer.email, mode: "insensitive" } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      include: { codes: { orderBy: [{ issuedAt: "asc" }, { code: "asc" }], select: { code: true, issuedAt: true, retiredAt: true } } },
+    });
     const eventIds = await paymentEventIds(prisma, orderIds, numbers);
     const events = eventIds.length
       ? await prisma.paymentEvent.findMany({ where: { id: { in: eventIds } }, orderBy: [{ receivedAt: "asc" }, { id: "asc" }] })
@@ -140,6 +147,7 @@ export function exportCustomerData(actor: Actor, id: string, opts: { now?: Date 
       about: "Everything Coral Fanatics holds about this customer (PDPA access request). Money is in cents (SGD).",
       customer,
       orders,
+      memberships,
       emails,
       auditLog: audits.map((a) => ({
         action: a.action,
@@ -170,7 +178,7 @@ export function exportCustomerData(actor: Actor, id: string, opts: { now?: Date 
       action: "customer.data_exported",
       entityType: "customer",
       entityId: customer.id,
-      after: { orders: orders.length, emails: emails.length, auditRows: audits.length, paymentEvents: events.length },
+      after: { orders: orders.length, memberships: memberships.length, emails: emails.length, auditRows: audits.length, paymentEvents: events.length },
     });
     return { json: JSON.stringify(data, null, 2), filename: `coral-fanatics-customer-${customer.id}-${sgDay(now)}.json` };
   });

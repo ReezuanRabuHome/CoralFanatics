@@ -125,6 +125,12 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
               <dt className="text-fg-2">Subtotal</dt>
               <dd className="tabular">{formatPrice(order.subtotalCents)}</dd>
             </div>
+            {order.memberDiscount && (
+              <div className="flex justify-between">
+                <dt className="text-fg-2">Member discount ({order.memberDiscount.ratePercent}%)</dt>
+                <dd className="tabular">−{formatPrice(order.memberDiscount.cents)}</dd>
+              </div>
+            )}
             <div className="flex justify-between">
               <dt className="text-fg-2">{collection ? "Collection" : "Delivery"}</dt>
               <dd className="tabular">{order.deliveryFeeCents ? formatPrice(order.deliveryFeeCents) : "Free"}</dd>

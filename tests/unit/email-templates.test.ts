@@ -228,6 +228,34 @@ describe("email templates", () => {
     expect(cancelled.text).not.toContain("items had sold");
   });
 
+  test("a member discount shows on customer and owner emails; old payloads have no row", () => {
+    const member = payload({ subtotalCents: 16_300, totalCents: 16_170, memberDiscount: { ratePercent: 10, code: "TAN88", cents: 1_630 } });
+    for (const t of ["order-confirmation", "ready-for-collection", "out-for-delivery", "order-cancelled"] as const) {
+      const c = renderEmail(t, member);
+      for (const part of [c.html, c.text]) {
+        expect(part, t).toContain("Member discount (10%)");
+        expect(part, t).toContain("−S$16.30");
+        expect(part, t).not.toContain("TAN88");
+      }
+    }
+    const o = renderEmail("order-new-owner", member);
+    for (const part of [o.html, o.text]) {
+      expect(part).toContain("Member discount, code TAN88 (10%)");
+      expect(part).toContain("−S$16.30");
+    }
+    // The row sits between Subtotal and Delivery.
+    const text = renderEmail("order-confirmation", member).text;
+    expect(text.indexOf("Subtotal:")).toBeLessThan(text.indexOf("Member discount (10%): −S$16.30"));
+    expect(text.indexOf("Member discount (10%)")).toBeLessThan(text.indexOf("Delivery:"));
+    // A payload without memberDiscount (no code, or queued before memberships) renders exactly as before.
+    for (const t of ["order-confirmation", "order-new-owner"] as const) {
+      const plain = renderEmail(t, payload());
+      expect(plain.html).not.toContain("Member discount");
+      expect(plain.text).not.toContain("Member discount");
+      expect(renderEmail(t, payload({ memberDiscount: undefined }))).toEqual(plain);
+    }
+  });
+
   test("an unknown template is refused", () => {
     expect(() => renderEmail("nope" as never, payload())).toThrow(/template/i);
   });

@@ -140,13 +140,25 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
                 <dt className="text-fg-2">Subtotal</dt>
                 <dd className="tabular">{formatPrice(o.subtotalCents)}</dd>
               </div>
+              {o.member && (
+                <div className="flex justify-between gap-3" data-member-discount="">
+                  <dt className="text-fg-2">
+                    Member discount, code{" "}
+                    <Link href={`/admin/customers/members/${o.member.id}`} className="t-id text-fg underline underline-offset-2 hover:text-accent">
+                      {o.member.code}
+                    </Link>{" "}
+                    ({o.member.ratePercent}%)
+                  </dt>
+                  <dd className="tabular">−{formatPrice(o.discountCents)}</dd>
+                </div>
+              )}
               {o.method === "DELIVERY" && (
                 <div className="flex justify-between">
                   <dt className="text-fg-2">Delivery</dt>
                   <dd className="tabular">{formatPrice(o.deliveryFeeCents)}</dd>
                 </div>
               )}
-              {o.discountCents > 0 && (
+              {o.discountCents > 0 && !o.member && (
                 <div className="flex justify-between">
                   <dt className="text-fg-2">Discount</dt>
                   <dd className="tabular">−{formatPrice(o.discountCents)}</dd>

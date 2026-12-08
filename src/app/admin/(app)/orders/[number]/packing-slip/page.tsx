@@ -139,6 +139,13 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
           </tbody>
         </table>
 
+        {o.member && (
+          // The slip shows no prices, so only the words: whoever packs it knows the customer is a member.
+          <p className="mt-4 border-t border-line pt-4" data-member-discount="">
+            Member discount ({o.member.ratePercent}%)
+          </p>
+        )}
+
         {o.customerNote && (
           <p className="mt-4 border-t border-line pt-4">
             <span className="font-semibold">Customer note:</span> {o.customerNote}

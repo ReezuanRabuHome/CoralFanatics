@@ -32,6 +32,7 @@ import { checkoutDates } from "@/modules/checkout/rules";
 import { orderCookieValue, orderFromAccessCookie, placeOrder, type PlaceOrderInput } from "@/modules/checkout/service";
 import { cancelOrderAction, lookupOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
 import { confirmationView, heldOrderView } from "@/modules/checkout/order-access";
+import { lookupOrder } from "@/modules/checkout/lookup";
 import { handleHitPayWebhook } from "@/modules/payments/webhook";
 import { formatSgtExpiry } from "@/modules/payments/hitpay";
 import { GET as statusRoute } from "@/app/api/orders/[number]/status/route";
@@ -338,6 +339,36 @@ describe("the confirmation and the held order", () => {
       ["Reef Salt", "20 kg", 2, 9_000, null],
     ]);
     expect(JSON.stringify(v)).not.toMatch(/reviewReason|needsReview|accessToken/);
+  });
+
+  test("the confirmation and the lookup show the member discount", async () => {
+    await db.membership.create({
+      data: {
+        code: "TAN88",
+        name: "Tan Wei Ming",
+        email: "wei.ming@example.com",
+        phone: "+6591234567",
+        ratePercent: 10,
+        startsOn: new Date("2026-01-01T00:00:00Z"),
+        endsOn: new Date("2099-12-31T00:00:00Z"),
+        codes: { create: { code: "TAN88" } },
+      },
+    });
+    const a = await placed([coralLine(), saltLine(2)], { memberCode: "tan88" });
+    const b = await placed([saltLine(1)]);
+    await db.order.updateMany({ where: { number: { in: [a.number, b.number] } }, data: { status: "CONFIRMED", paymentStatus: "PAID" } });
+
+    const v = await confirmationView(a.cookie, a.number);
+    // S$210 of items, 10% off: S$21. Free delivery is judged before the discount.
+    expect(v).toMatchObject({ subtotalCents: 21_000, memberDiscount: { ratePercent: 10, cents: 2_100 }, totalCents: 18_900 });
+    // The shopper's pages show the rate and the amount, never the code or the member's details.
+    expect(JSON.stringify(v)).not.toMatch(/TAN88|Wei Ming|wei\.ming|91234567/);
+    expect(await confirmationView(b.cookie, b.number)).toMatchObject({ memberDiscount: null });
+
+    const found = await lookupOrder({ number: a.number, email: "shopper@example.com" });
+    expect(found).toMatchObject({ ok: true, order: { memberDiscount: { ratePercent: 10, cents: 2_100 }, totalCents: 18_900 } });
+    expect(JSON.stringify(found)).not.toMatch(/TAN88|Wei Ming|wei\.ming|91234567/);
+    expect(await lookupOrder({ number: b.number, email: "shopper@example.com" })).toMatchObject({ ok: true, order: { memberDiscount: null } });
   });
 
   test("the checkout page finds the shopper's own order still on hold", async () => {

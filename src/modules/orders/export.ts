@@ -29,6 +29,8 @@ const LEAD_COLUMNS: SheetColumn[] = [
 const ORDER_COLUMNS: SheetColumn[] = [
   { header: "Items", key: "items", type: "int", width: 8 },
   { header: "Total", key: "total", type: "money", width: 12 },
+  { header: "Discount", key: "discount", type: "money", width: 12 },
+  { header: "Member code", key: "memberCode", type: "text", width: 14 },
   { header: "Payment", key: "payment", type: "text", width: 18 },
   { header: "Fulfilment", key: "fulfilment", type: "text", width: 20 },
   { header: "Method", key: "method", type: "text", width: 12 },
@@ -69,6 +71,8 @@ export function exportOrders(
       ...(withContacts ? { customer: o.customerName, email: o.email, phone: o.phone } : {}),
       items: o.itemCount,
       total: o.totalCents,
+      discount: o.discountCents,
+      memberCode: o.memberCode,
       payment: PAYMENT_LABEL[o.paymentStatus],
       fulfilment: FULFILMENT_LABEL[o.fulfilmentStatus],
       method: METHOD_LABEL[o.method],

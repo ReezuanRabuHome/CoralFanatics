@@ -108,6 +108,12 @@ export default function OrderLookupPage() {
                 </li>
               ))}
             </ul>
+            {found.memberDiscount && (
+              <p className="mt-4 flex justify-between text-[15px]">
+                <span className="text-fg-2">Member discount ({found.memberDiscount.ratePercent}%)</span>
+                <span className="tabular">−{formatPrice(found.memberDiscount.cents)}</span>
+              </p>
+            )}
             <p className="mt-4 flex justify-between text-[17px] font-semibold">
               <span>Total</span>
               <span className="tabular">{formatPrice(found.totalCents)}</span>

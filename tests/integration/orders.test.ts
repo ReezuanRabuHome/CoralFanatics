@@ -100,7 +100,11 @@ const [, , deliveryDay] = checkoutDates(new Date(), "DELIVERY");
 const coral = (i = 0) => ({ kind: "specimen" as const, code: f.corals[i]!.code });
 const salt = (qty = 1) => ({ kind: "variant" as const, variantId: f.salt, qty });
 
-async function place(lines: PlaceOrderInput["lines"] = [coral(), salt(2)], method: "COLLECTION" | "DELIVERY" = "COLLECTION") {
+async function place(
+  lines: PlaceOrderInput["lines"] = [coral(), salt(2)],
+  method: "COLLECTION" | "DELIVERY" = "COLLECTION",
+  extra: Partial<PlaceOrderInput> = {},
+) {
   const r = await placeOrder(
     {
       lines,
@@ -113,6 +117,7 @@ async function place(lines: PlaceOrderInput["lines"] = [coral(), salt(2)], metho
       livestockTermsAccepted: true,
       idempotencyKey: randomUUID(),
       ...(method === "DELIVERY" ? { address: { postalCode: "018956", street: "10 Bayfront Avenue" } } : {}),
+      ...extra,
     },
     CTX,
   );
@@ -1440,5 +1445,64 @@ describe("staff cancelling an unpaid order (M4)", () => {
     expect(logged).not.toContain("shopper@example.com");
     expect(await orderOf(p.number)).toMatchObject({ status: "CANCELLED", fulfilmentStatus: "CANCELLED" });
     expect(await coralRow(0)).toMatchObject({ status: "AVAILABLE" });
+  });
+});
+
+/** Memberships (memberships design, "On the order"): the order's snapshot of the member code, on the order and the export. */
+describe("member codes on orders", () => {
+  async function member(code: string, ratePercent: number) {
+    return db.membership.create({
+      data: {
+        code,
+        name: "Tan Wei Ming",
+        email: "wei.ming@example.com",
+        phone: "+6591234567",
+        ratePercent,
+        startsOn: new Date("2026-01-01T00:00:00Z"),
+        endsOn: new Date("2099-12-31T00:00:00Z"),
+        codes: { create: { code } },
+      },
+    });
+  }
+
+  test("the order view carries the member code and links to the member", async () => {
+    const m = await member("TAN88", 10);
+    const p = await place([coral(), salt(2)], "COLLECTION", { memberCode: "TAN88" });
+    await pay(p);
+    const plain = await paidOrder([coral(1)]);
+    for (const actor of [owner(), staff()]) {
+      const o = ok(await getOrder(actor, p.number)).order;
+      expect(o.member).toEqual({ id: m.id, code: "TAN88", ratePercent: 10 });
+      expect(o).toMatchObject({ subtotalCents: 21_000, discountCents: 2_100, totalCents: 18_900 });
+      expect(ok(await getOrder(actor, plain.number)).order.member).toBeNull();
+    }
+    // The snapshot, not the membership as it is now: a later rate change doesn't alter the old order.
+    await db.membership.update({ where: { id: m.id }, data: { ratePercent: 20 } });
+    expect(ok(await getOrder(owner(), p.number)).order.member).toEqual({ id: m.id, code: "TAN88", ratePercent: 10 });
+  });
+
+  test("the export has Discount and Member code", async () => {
+    await member("TAN88", 10);
+    const p = await place([coral(), salt(2)], "COLLECTION", { memberCode: "tan88" });
+    await pay(p);
+    const plain = await paidOrder([coral(1)]);
+    for (const actor of [owner(), staff()]) {
+      const r = ok(await exportOrders(actor, { tab: "all" }));
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(r.file as unknown as ArrayBuffer);
+      const ws = wb.worksheets[0]!;
+      const headers = (ws.getRow(1).values as unknown[]).slice(1);
+      expect(headers.indexOf("Discount")).toBe(headers.indexOf("Total") + 1);
+      expect(headers.indexOf("Member code")).toBe(headers.indexOf("Total") + 2);
+      const cell = (n: string, h: string) => {
+        for (let i = 2; i <= ws.rowCount; i++) if (ws.getRow(i).getCell(1).value === n) return ws.getRow(i).getCell(headers.indexOf(h) + 1).value;
+        throw new Error(n);
+      };
+      expect(cell(p.number, "Total")).toBe(189);
+      expect(cell(p.number, "Discount")).toBe(21);
+      expect(cell(p.number, "Member code")).toBe("TAN88");
+      expect(cell(plain.number, "Discount")).toBe(0);
+      expect(cell(plain.number, "Member code")).toBeNull();
+    }
   });
 });

@@ -52,7 +52,7 @@ function report(p: ClearPlan, log: (line: string) => void, done: boolean): void 
   if (p.unrecognisedPayments.length) log(`Check: these orders have a payment whose checkout address isn't HitPay's sandbox: ${list(p.unrecognisedPayments)}`);
   const k = p.kept;
   log(
-    `Kept: ${k.products} products and species, ${k.corals} corals, ${k.photos} photos, ${k.inboxPhotos} inbox photos, ${k.outlets} outlets, ${k.users} staff accounts, ${k.auditRows} audit log rows, the settings.`,
+    `Kept: ${k.products} products and species, ${k.corals} corals, ${k.photos} photos, ${k.inboxPhotos} inbox photos, ${k.outlets} outlets, ${k.users} staff accounts, ${k.memberships} memberships with their codes, ${k.auditRows} audit log rows, the settings.`,
   );
   if (p.nextOrderNumber) log(`The next order number stays CF-${p.nextOrderNumber}.`);
 }

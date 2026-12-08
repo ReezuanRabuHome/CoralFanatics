@@ -6,6 +6,7 @@ import { env } from "@/env";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/money";
 import { isActorAllowed, requirePermission } from "@/modules/auth/session";
+import { ENDING_SOON_DAYS } from "@/modules/memberships/rules";
 import { needsAttention, overviewSnapshot, revenueCards, workerAttention, type NeedsAttention, type RevenueCards } from "@/modules/overview/service";
 import { reportQueryToParams } from "@/modules/reports/range";
 import type { SalesFigures } from "@/modules/reports/sales";
@@ -94,6 +95,14 @@ function attentionLines(a: NeedsAttention, worker: { warning: string | null; hre
       href: a.links.productsWithoutPhotos,
     });
   if (!corals && !products) lines.push({ key: "photos", count: 0, title: "Every published coral and product has a photo", href: a.links.coralsWithoutPhotos });
+  // Only when some end soon: the shop renews them in person, so a quiet "none" line would be noise.
+  if (a.membersEndingSoon)
+    lines.push({
+      key: "members",
+      count: a.membersEndingSoon,
+      title: `${plural(a.membersEndingSoon, "membership")} ${a.membersEndingSoon === 1 ? "ends" : "end"} in the next ${ENDING_SOON_DAYS} days`,
+      href: a.links.membersEndingSoon,
+    });
   return lines;
 }
 

@@ -89,8 +89,13 @@ async function salesFigures(q: DayRange & { group: Group }, opts: ListOpts = {})
 
 export type SectionRowKey = SectionKey | "delivery" | "discounts" | "notSupplied" | "difference";
 export type SectionRow = { key: SectionRowKey; label: string; quantity: number | null; amountCents: number };
-/** `totalCents` is the gross (the rows add up to it); `refundsCents` and `netCents` match the Sales report's. */
-export type SectionsReport = { rows: SectionRow[]; totalCents: number; refundsCents: number; netCents: number };
+/**
+ * `totalCents` is the gross (the rows add up to it); `refundsCents` and `netCents` match the Sales report's.
+ * `memberCodeOrders` counts the same paid orders that used a member code (memberships design, Reports).
+ */
+export type SectionsReport = { rows: SectionRow[]; totalCents: number; refundsCents: number; netCents: number; memberCodeOrders: number };
+
+export const MEMBER_CODE_ORDERS_LABEL = "Orders with a member code";
 
 export const DIFFERENCE_LABEL = "Paid more or less than the order total";
 export const NOT_SUPPLIED_LABEL = "Not supplied (refund due or made)";
@@ -99,8 +104,8 @@ export const NOT_SUPPLIED_LABEL = "Not supplied (refund due or made)";
  * The same paid orders as Sales. The orders whose items were sold to them (confirmed or completed) count their item
  * lines by section (Corals, Fish, Invertebrates, Equipment, Additives, named as the categories are, then "Other"), then
  * their delivery fees. Three rows appear only when not zero:
- * - Discounts: those orders' totals less their item lines and delivery. Discounts (unused by checkout today) are taken
- *   off the order total, so they land here, never in the difference.
+ * - Discounts: those orders' totals less their item lines and delivery. Member discounts are taken off the order
+ *   total, so they land here, never in the difference.
  * - Not supplied (refund due or made): the order totals of paid orders the shop didn't supply: cancelled after payment
  *   (their stock came back), or paid after the hold ended without the items being sold to them. Their lines are not
  *   section sales. (An order cancelled before payment never had items sold to it, whatever its fulfilment says.)
@@ -118,12 +123,14 @@ export function salesBySection(actor: Actor, q: DayRange): Promise<Result<Sectio
         FROM "OrderItem" oi JOIN paid ON paid.id = oi."orderId" JOIN "Product" p ON p.id = oi."productId"
         WHERE paid.status IN (${SUPPLIED_STATUSES})
         GROUP BY p."categoryId"`,
-      prisma.$queryRaw<{ delivery: bigint | null; supplied: bigint | null; notSupplied: bigint | null; gross: bigint | null; refunds: bigint | null }[]>`
+      prisma.$queryRaw<
+        { delivery: bigint | null; supplied: bigint | null; notSupplied: bigint | null; gross: bigint | null; refunds: bigint | null; members: number }[]
+      >`
         WITH paid AS (${paidOrdersSql(q)})
         SELECT SUM(delivery) FILTER (WHERE status IN (${SUPPLIED_STATUSES}))::bigint AS delivery,
           SUM("orderTotal") FILTER (WHERE status IN (${SUPPLIED_STATUSES}))::bigint AS supplied,
           SUM("orderTotal") FILTER (WHERE status NOT IN (${SUPPLIED_STATUSES}))::bigint AS "notSupplied",
-          SUM(gross)::bigint AS gross, SUM(refunds)::bigint AS refunds
+          SUM(gross)::bigint AS gross, SUM(refunds)::bigint AS refunds, count(*) FILTER (WHERE "withMember")::int AS members
         FROM paid`,
       loadSections(),
     ]);
@@ -150,6 +157,6 @@ export function salesBySection(actor: Actor, q: DayRange): Promise<Result<Sectio
     const gross = num(sums?.gross);
     if (gross !== orderTotals) rows.push({ key: "difference", label: DIFFERENCE_LABEL, quantity: null, amountCents: gross - orderTotals });
     const refunds = num(sums?.refunds);
-    return { rows, totalCents: gross, refundsCents: refunds, netCents: gross - refunds };
+    return { rows, totalCents: gross, refundsCents: refunds, netCents: gross - refunds, memberCodeOrders: sums?.members ?? 0 };
   });
 }

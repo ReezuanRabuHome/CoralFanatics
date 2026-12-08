@@ -89,7 +89,7 @@ const coral = (i = 0) => ({ kind: "specimen" as const, code: f.corals[i]!.code }
 const salt = (qty = 1) => ({ kind: "variant" as const, variantId: f.salt, qty });
 
 let ip = 10;
-async function place(lines: PlaceOrderInput["lines"], email = "shopper@example.com") {
+async function place(lines: PlaceOrderInput["lines"], email = "shopper@example.com", extra: Partial<PlaceOrderInput> = {}) {
   const r = await placeOrder(
     {
       lines,
@@ -101,6 +101,7 @@ async function place(lines: PlaceOrderInput["lines"], email = "shopper@example.c
       window: "12:00 – 16:00",
       livestockTermsAccepted: true,
       idempotencyKey: randomUUID(),
+      ...extra,
     },
     { ip: `203.0.113.${ip++}`, origin: "http://shop.test" },
   );
@@ -311,6 +312,40 @@ describe("launch:clear-test-orders", () => {
     const again = await run(CONFIRM);
     expect(again.code).toBe(0);
     expect(again.out).toContain("0 orders");
+  });
+
+  test("memberships and their codes stay; their test orders go", async () => {
+    const m = await db.membership.create({
+      data: {
+        code: "TAN88",
+        name: "Tan Wei Ming",
+        email: "wei.ming@example.com",
+        ratePercent: 10,
+        startsOn: new Date("2026-01-01T00:00:00Z"),
+        endsOn: new Date("2099-12-31T00:00:00Z"),
+        codes: { create: [{ code: "WEI01", retiredAt: new Date() }, { code: "TAN88" }] },
+      },
+    });
+    // A paid test order and one still waiting for payment, both with the member code (the order points at the membership).
+    const p = await place([coral(0), salt(1)], "shopper@example.com", { memberCode: "TAN88" });
+    await pay(p);
+    await place([coral(1)], "second@example.com", { memberCode: "tan88" });
+    expect(await db.order.count({ where: { membershipId: m.id } })).toBe(2);
+    const before = {
+      membership: await db.membership.findUniqueOrThrow({ where: { id: m.id } }),
+      codes: await db.membershipCode.findMany({ orderBy: { code: "asc" } }),
+    };
+
+    const dry = await run([]);
+    expect(dry.out).toContain("1 memberships with their codes");
+    const r = await run(CONFIRM);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Test orders cleared.");
+    expect(await db.order.count()).toBe(0);
+    expect({
+      membership: await db.membership.findUniqueOrThrow({ where: { id: m.id } }),
+      codes: await db.membershipCode.findMany({ orderBy: { code: "asc" } }),
+    }).toEqual(before);
   });
 
   test("a size counted after a test sale isn't restored, and is listed for a recount", async () => {

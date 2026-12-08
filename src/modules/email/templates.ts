@@ -76,13 +76,29 @@ const th = "text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid #ccccc
 const td = "padding:6px 8px 6px 0;border-bottom:1px solid #eeeeee;vertical-align:top;";
 const num = "text-align:right;white-space:nowrap;";
 
-function itemsHtml(p: OrderEmailPayload): string {
+type Audience = "customer" | "owner";
+
+/**
+ * The member discount row (memberships design, "On the order"), or null without one: the customer sees the rate, the
+ * owner the code as well, so a staff member reading the email can find the member.
+ */
+function memberRow(p: OrderEmailPayload, audience: Audience): { label: string; value: string } | null {
+  const m = p.memberDiscount;
+  if (!m) return null;
+  return {
+    label: audience === "owner" ? `Member discount, code ${m.code} (${m.ratePercent}%)` : `Member discount (${m.ratePercent}%)`,
+    value: `−${formatPrice(m.cents)}`,
+  };
+}
+
+function itemsHtml(p: OrderEmailPayload, audience: Audience): string {
   const rows = p.items
     .map(
       (i) =>
         `<tr><td style="${td}">${esc(itemName(i))}</td><td style="${td}${num}">${i.qty}</td><td style="${td}${num}">${formatPrice(i.unitCents)}</td><td style="${td}${num}">${formatPrice(i.lineCents)}</td></tr>`,
     )
     .join("");
+  const member = memberRow(p, audience);
   const total = (label: string, cents: number, bold = false) =>
     `<tr><td colspan="3" style="padding:4px 8px 4px 0;${num}${bold ? "font-weight:bold;" : ""}">${label}</td><td style="padding:4px 0;${num}${bold ? "font-weight:bold;" : ""}">${formatPrice(cents)}</td></tr>`;
   return (
@@ -90,18 +106,23 @@ function itemsHtml(p: OrderEmailPayload): string {
     `<tr><th style="${th}">Item</th><th style="${th}${num}">Qty</th><th style="${th}${num}">Each</th><th style="${th}${num}">Total</th></tr>` +
     rows +
     total("Subtotal", p.subtotalCents) +
+    (member
+      ? `<tr><td colspan="3" style="padding:4px 8px 4px 0;${num}">${esc(member.label)}</td><td style="padding:4px 0;${num}">${esc(member.value)}</td></tr>`
+      : "") +
     total("Delivery", p.deliveryFeeCents) +
     total("Total", p.totalCents, true) +
     `</table>`
   );
 }
 
-function itemsText(p: OrderEmailPayload): string {
+function itemsText(p: OrderEmailPayload, audience: Audience): string {
   const lines = p.items.map((i) => `- ${itemName(i)}: ${i.qty} x ${formatPrice(i.unitCents)} = ${formatPrice(i.lineCents)}`);
+  const member = memberRow(p, audience);
   return [
     ...lines,
     "",
     `Subtotal: ${formatPrice(p.subtotalCents)}`,
+    ...(member ? [`${member.label}: ${member.value}`] : []),
     `Delivery: ${formatPrice(p.deliveryFeeCents)}`,
     `Total: ${formatPrice(p.totalCents)}`,
   ].join("\n");
@@ -110,7 +131,7 @@ function itemsText(p: OrderEmailPayload): string {
 type Block = { heading?: string; lines: string[] } | "items";
 
 /** One layout for every email: a title, then blocks (paragraphs, labelled blocks, the items table), written to HTML and text. */
-function layout(title: string, p: OrderEmailPayload | null, blocks: Block[]): { html: string; text: string } {
+function layout(title: string, p: OrderEmailPayload | null, blocks: Block[], audience: Audience = "customer"): { html: string; text: string } {
   const para = "margin:0 0 12px 0;";
   const heading = "margin:20px 0 6px 0;font-size:16px;";
   const parts: string[] = [];
@@ -118,8 +139,8 @@ function layout(title: string, p: OrderEmailPayload | null, blocks: Block[]): { 
   for (const b of blocks) {
     if (b === "items") {
       if (!p) continue;
-      parts.push(`<h2 style="${heading}">Items</h2>`, itemsHtml(p));
-      texts.push("Items", itemsText(p), "");
+      parts.push(`<h2 style="${heading}">Items</h2>`, itemsHtml(p, audience));
+      texts.push("Items", itemsText(p, audience), "");
       continue;
     }
     if (b.heading) {
@@ -177,7 +198,7 @@ function ownerNew(p: OrderEmailPayload): RenderedEmail {
   ];
   // A flag raised on an order (paid twice, say) is not a new order: the subject says it needs a look.
   const title = p.reviewFor ? `Order ${p.number} needs a look` : `New order ${p.number}`;
-  const { html, text } = layout(title, p, blocks);
+  const { html, text } = layout(title, p, blocks, "owner");
   return { subject: title, html, text };
 }
 
