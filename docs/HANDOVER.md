@@ -176,7 +176,7 @@ Details: `docs/planning/domain-and-dns.md`.
      - make the backup key on their own computer (`age-keygen`) and keep it offline;
      - answer `docs/planning/placeholders.md`, especially the shop's email (Q15) and the sending address (Q14), delivery days (Q3; the fee is answered), how long uncollected orders are held (Q4; the windows follow the outlets), livestock terms and the phone (the two stores' addresses and hours were confirmed on 2 Dec); write the policies;
      - save the notification addresses in **Settings > Notifications**;
-     - sign off the open questions in `docs/design-issues-for-review.md` and the Phase 3–6 screenshots;
+     - sign off the open questions in `docs/design-issues-for-review.md` (now including "Livelier look", 8 Dec: the moving hero, deeper sections, equipment tiles, moving cards with quick add, the add-to-bag flight, richer item pages and the photo grow) and the Phase 3–6 screenshots;
      - enter the products and corals in the admin with real photos; the live test payment and refund; Google Search Console and Business Profile;
      - get the products and corals ready now with the adding-items guides (`docs/adding-items/`: [products](adding-items/products.md), what to prepare for each product; [corals](adding-items/corals.md), what to prepare and photograph for each piece), then enter them in the admin once it runs;
      - set how long personal data is kept (PDPA: unpaid orders, sent emails, failed sign-ins), for the privacy policy and a later worker job;
