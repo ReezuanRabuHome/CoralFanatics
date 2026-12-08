@@ -12,7 +12,7 @@ import { MAX_RECIPIENTS, NOTIFICATIONS_KEY, savedRecipients } from "./notificati
 
 /**
  * Settings (Phase 6 spec Goal 8, Deliverable 6 §9), the Owner's only (`settings.manage`):
- * - Staff permissions: the three Staff switches `can()` already reads from Setting['staffPermissions'];
+ * - Staff permissions: the four Staff switches `can()` reads from Setting['staffPermissions'];
  * - Notifications: who the shop's own emails go to (notifications.ts);
  * - Payments: read-only. HitPay's mode and whether the key and salt are set, never their values (or any part of them),
  *   and the last webhooks received.
@@ -31,7 +31,14 @@ const lockSetting = (tx: Prisma.TransactionClient, key: string) => tx.$executeRa
 
 // ── Staff permissions ──
 
-const togglesSchema = z.object({ viewRevenue: z.boolean(), publish: z.boolean(), changePrices: z.boolean() }, "Choose on or off for each switch.");
+/**
+ * Manage members (memberships design) may be left out: it then keeps its saved value, so a form that doesn't show the
+ * switch never turns it back on or off.
+ */
+const togglesSchema = z.object(
+  { viewRevenue: z.boolean(), publish: z.boolean(), changePrices: z.boolean(), manageMembers: z.boolean().optional() },
+  "Choose on or off for each switch.",
+);
 
 export function staffPermissions(actor: Actor): Promise<Result<{ toggles: StaffToggles }>> {
   return run(async () => {
@@ -43,11 +50,12 @@ export function staffPermissions(actor: Actor): Promise<Result<{ toggles: StaffT
 export function updateStaffPermissions(actor: Actor, input: unknown): Promise<Result<{ toggles: StaffToggles }>> {
   return run(async () => {
     await requireSettings(actor);
-    const toggles = parse(togglesSchema, input);
+    const parsed = parse(togglesSchema, input);
     return prisma.$transaction(async (tx) => {
       await lockSetting(tx, STAFF_KEY);
       const row = await tx.setting.findUnique({ where: { key: STAFF_KEY } });
       const before: StaffToggles = { ...DEFAULT_STAFF_TOGGLES, ...((row?.value as Partial<StaffToggles> | null) ?? {}) };
+      const toggles: StaffToggles = { ...parsed, manageMembers: parsed.manageMembers ?? before.manageMembers };
       const same = (Object.keys(toggles) as (keyof StaffToggles)[]).every((k) => before[k] === toggles[k]);
       if (same) return { toggles };
       await tx.setting.upsert({

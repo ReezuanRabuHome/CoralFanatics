@@ -28,13 +28,18 @@ export type Permission =
   | "users.manage"
   | "audit.view"
   | "system.view"
-  | "system.manage";
+  | "system.manage"
+  | "members.manage"
+  | "members.coverage";
 
-/** The Staff cells §10 marks "configurable", stored in Setting['staffPermissions']. */
-export type StaffToggles = { viewRevenue: boolean; publish: boolean; changePrices: boolean };
+/**
+ * The Staff cells §10 marks "configurable", stored in Setting['staffPermissions'], plus Manage members (memberships
+ * design). A stored value without a key reads as that key's default.
+ */
+export type StaffToggles = { viewRevenue: boolean; publish: boolean; changePrices: boolean; manageMembers: boolean };
 
-/** "✓ (configurable)" starts on; plain "configurable" starts off. */
-export const DEFAULT_STAFF_TOGGLES: StaffToggles = { viewRevenue: false, publish: true, changePrices: false };
+/** "✓ (configurable)" starts on; plain "configurable" starts off. Manage members starts on. */
+export const DEFAULT_STAFF_TOGGLES: StaffToggles = { viewRevenue: false, publish: true, changePrices: false, manageMembers: true };
 
 export type Subject = { id: string; role: Role; status: "ACTIVE" | "DISABLED"; grantedPermissions: string[] };
 
@@ -62,6 +67,9 @@ const BASE: Record<Role, readonly Permission[]> = {
     "users.manage",
     "audit.view",
     "system.view",
+    "members.manage",
+    // Choosing what a membership covers: the Owner's only, never a switch or a grant.
+    "members.coverage",
   ],
   // No financial actions (cancelling a paid order, refunds), no settings, no customer export or PDPA tools; users only when the Owner grants it.
   DEVELOPER: [
@@ -92,6 +100,7 @@ const STAFF_TOGGLE: Partial<Record<Permission, keyof StaffToggles>> = {
   "dashboard.revenue": "viewRevenue",
   "catalog.publish": "publish",
   "catalog.price": "changePrices",
+  "members.manage": "manageMembers",
 };
 
 export function can(user: Subject, p: Permission, staff: StaffToggles = DEFAULT_STAFF_TOGGLES): boolean {

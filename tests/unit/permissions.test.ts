@@ -9,7 +9,7 @@ const user = (role: Role, extra: Partial<Subject> = {}): Subject => ({
   ...extra,
 });
 
-// Deliverable 6 §10, with the default Staff toggles (revenue off, publish on, prices off).
+// Deliverable 6 §10, with the default Staff toggles (revenue off, publish on, prices off, manage members on).
 //                                     DEV    OWNER  STAFF
 const expected: Record<Permission, [boolean, boolean, boolean]> = {
   "dashboard.view": [true, true, true],
@@ -35,6 +35,8 @@ const expected: Record<Permission, [boolean, boolean, boolean]> = {
   "audit.view": [true, true, false],
   "system.view": [true, true, false],
   "system.manage": [true, false, false],
+  "members.manage": [false, true, true],
+  "members.coverage": [false, true, false],
 };
 
 describe("permission matrix", () => {
@@ -47,22 +49,41 @@ describe("permission matrix", () => {
     });
   }
 
-  test("default staff toggles are revenue off, publish on, prices off", () => {
-    expect(DEFAULT_STAFF_TOGGLES).toEqual({ viewRevenue: false, publish: true, changePrices: false });
+  test("default staff toggles are revenue off, publish on, prices off, manage members on", () => {
+    expect(DEFAULT_STAFF_TOGGLES).toEqual({ viewRevenue: false, publish: true, changePrices: false, manageMembers: true });
   });
 
   test("toggles flip the configurable staff cells", () => {
     const staff = user("STAFF");
-    const all = { viewRevenue: true, publish: false, changePrices: true };
+    const all = { viewRevenue: true, publish: false, changePrices: true, manageMembers: true };
     expect(can(staff, "dashboard.revenue", all)).toBe(true);
     expect(can(staff, "catalog.publish", all)).toBe(false);
     expect(can(staff, "catalog.price", all)).toBe(true);
   });
 
   test("toggles never affect owner or developer", () => {
-    const none = { viewRevenue: false, publish: false, changePrices: false };
+    const none = { viewRevenue: false, publish: false, changePrices: false, manageMembers: false };
     expect(can(user("OWNER"), "catalog.publish", none)).toBe(true);
     expect(can(user("DEVELOPER"), "dashboard.revenue", none)).toBe(true);
+  });
+
+  test("members.manage: Owner yes, Developer no, Staff by the manageMembers switch (on by default)", () => {
+    const on = { ...DEFAULT_STAFF_TOGGLES, manageMembers: true };
+    const off = { ...DEFAULT_STAFF_TOGGLES, manageMembers: false };
+    expect(can(user("OWNER"), "members.manage", off)).toBe(true);
+    expect(can(user("DEVELOPER"), "members.manage", on)).toBe(false);
+    expect(can(user("STAFF"), "members.manage")).toBe(true);
+    expect(can(user("STAFF"), "members.manage", on)).toBe(true);
+    expect(can(user("STAFF"), "members.manage", off)).toBe(false);
+    expect(can(user("DEVELOPER", { grantedPermissions: ["members.manage"] }), "members.manage")).toBe(false);
+  });
+
+  test("members.coverage: Owner only, whatever the switches", () => {
+    const allOn = { viewRevenue: true, publish: true, changePrices: true, manageMembers: true };
+    expect(can(user("OWNER"), "members.coverage", { ...allOn, manageMembers: false })).toBe(true);
+    expect(can(user("STAFF"), "members.coverage", allOn)).toBe(false);
+    expect(can(user("DEVELOPER"), "members.coverage", allOn)).toBe(false);
+    expect(can(user("STAFF", { grantedPermissions: ["members.coverage"] }), "members.coverage", allOn)).toBe(false);
   });
 
   test("a disabled owner has no permissions", () => {

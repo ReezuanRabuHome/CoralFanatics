@@ -29,6 +29,7 @@ vi.mock("@/env", async (importOriginal) => {
 
 import { store } from "@/config/placeholders";
 import { prisma } from "@/lib/db";
+import { getStaffToggles, isActorAllowed } from "@/modules/auth/session";
 import SettingsPage from "@/app/admin/(app)/settings/page";
 import AuditPage from "@/app/admin/(app)/settings/audit/page";
 import SystemPage from "@/app/admin/(app)/system/page";
@@ -87,7 +88,7 @@ describe("Staff permissions", () => {
     expect(before).toMatch(/<input[^>]*name="publish"[^>]*checked/);
 
     const r = await updateStaffPermissions(actorOf(owner), { viewRevenue: false, publish: false, changePrices: false });
-    expect(r).toEqual({ ok: true, toggles: { viewRevenue: false, publish: false, changePrices: false } });
+    expect(r).toEqual({ ok: true, toggles: { viewRevenue: false, publish: false, changePrices: false, manageMembers: true } });
     const row = await db.auditLog.findFirstOrThrow({ where: { action: "settings.staff_permissions_changed" } });
     expect(row).toMatchObject({
       actorUserId: owner.id,
@@ -115,6 +116,27 @@ describe("Staff permissions", () => {
     // decision, 2 Dec).
     expect((await updateStaffPermissions(actorOf(owner), { viewRevenue: false, publish: true, changePrices: false })).ok).toBe(true);
     expect(await changeCoralStatus(actorOf(staff), { code: draft.code, action: "publish" })).toEqual({ ok: true, status: "AVAILABLE" });
+  });
+
+  test("the Staff switches include Manage members", async () => {
+    // On by default, and a stored value without the key (saved before memberships) reads as on.
+    await db.setting.create({ data: { key: "staffPermissions", value: { viewRevenue: false, publish: true, changePrices: false } } });
+    expect(await getStaffToggles()).toMatchObject({ manageMembers: true });
+    expect(await isActorAllowed(actorOf(staff), "members.manage")).toBe(true);
+
+    const off = { viewRevenue: false, publish: true, changePrices: false, manageMembers: false };
+    expect(await updateStaffPermissions(actorOf(owner), off)).toEqual({ ok: true, toggles: off });
+    expect((await db.setting.findUniqueOrThrow({ where: { key: "staffPermissions" } })).value).toEqual(off);
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: "settings.staff_permissions_changed" } })).toMatchObject({
+      before: { viewRevenue: false, publish: true, changePrices: false, manageMembers: true },
+      after: off,
+    });
+    expect(await isActorAllowed(actorOf(staff), "members.manage")).toBe(false);
+
+    // A save without the switch (a form that doesn't show it) keeps its saved value.
+    const r = await updateStaffPermissions(actorOf(owner), { viewRevenue: true, publish: true, changePrices: false });
+    expect(r).toEqual({ ok: true, toggles: { viewRevenue: true, publish: true, changePrices: false, manageMembers: false } });
+    expect((await updateStaffPermissions(actorOf(owner), { ...off, manageMembers: "yes" })).ok).toBe(false);
   });
 
   test("only the Owner changes Staff permissions; the input is checked", async () => {
