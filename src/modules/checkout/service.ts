@@ -18,6 +18,9 @@ import { allocate } from "@/modules/inventory/stock";
 import type { OpeningHours } from "@/lib/stores";
 import { activeOutlets } from "@/modules/outlets/read";
 import { lockOpenOutlet } from "@/modules/outlets/service";
+import { memberDiscount } from "@/modules/memberships/discount";
+import { MemberCodeRefusal, memberForCheckout, type MemberTerms } from "@/modules/memberships/checkout";
+import { normaliseCode } from "@/modules/memberships/rules";
 import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
 
 /**
@@ -28,6 +31,9 @@ import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersio
  *      then advisory locks on the visitor's key and the email (in sorted order), under which the open holds are
  *      counted, so two checkouts from one visitor or for one email can't both pass the limit (security review M1).
  *      These are taken by placeOrder alone and before any row lock, so they can't form a cycle with anyone.
+ *      Then, still placeOrder only: the collection outlet (FOR SHARE), then the membership of a member code (FOR SHARE,
+ *      memberForCheckout), so an End now, a Change code or a change of rate or coverage waits for the order or is seen
+ *      by it. The admin's membership writes take that one row FOR UPDATE and no other lock, so no cycle can form.
  *      releaseOrder and the webhook: the order row (FOR UPDATE, then a conditional UPDATE), so exactly one of
  *      "paid" and "released" wins.
  *   1. a share lock on every product in the order, in one statement, in ascending product id. It is taken through
@@ -81,7 +87,7 @@ const EMAIL = "Please enter a valid email address.";
 const COLLECT_FROM = "Please choose the outlet you'll collect from.";
 const PHONE = PHONE_MESSAGE;
 const ITEM = "Something in your bag isn't valid. Please refresh the page.";
-const lineSchema = z.discriminatedUnion(
+export const lineSchema = z.discriminatedUnion(
   "kind",
   [
     z.object({
@@ -123,6 +129,8 @@ const inputSchema = z.object({
   livestockTermsAccepted: z.boolean().optional().default(false),
   idempotencyKey: z.string({ error: ITEM }).regex(/^[A-Za-z0-9_-]{16,100}$/, ITEM),
   note: z.string().trim().max(500, "Please keep the note under 500 characters.").optional(),
+  /** A member code as typed (memberships design): checked and priced on the server; never a discount or a rate. */
+  memberCode: z.string({ error: "Please check the member code." }).max(40, "Please check the member code.").optional(),
 });
 export type PlaceOrderInput = z.input<typeof inputSchema>;
 /** The outlet a collection is collected from: its id, name and opening hours (which set the days and windows). */
@@ -153,14 +161,19 @@ async function collectionOutlet(d: z.output<typeof inputSchema>): Promise<Collec
   return o ? { id: o.id, name: o.name, hours: o.hours } : refuse(COLLECT_FROM);
 }
 
+/** The member code sent, in capitals, or null when none was typed. */
+const memberCodeOf = (d: { memberCode?: string }): string | null => (d.memberCode ? normaliseCode(d.memberCode) : "") || null;
+
 /**
- * A fingerprint of what is being bought and how: the lines (merged and sorted), method, date, window, email and,
- * for delivery, the address. A reused idempotency key must come with the same fingerprint, so a shopper is never
- * sent to pay for an older bag.
+ * A fingerprint of what is being bought and how: the lines (merged and sorted), method, date, window, email, for
+ * delivery the address, and the member code (only when one is sent, so a request without one hashes as before). A
+ * reused idempotency key must come with the same fingerprint, so a shopper is never sent to pay for an older bag or
+ * with another code.
  */
 function requestHash(d: z.output<typeof inputSchema>): string {
   const { codes, qty } = mergeLines(d.lines);
   const a = d.method === "DELIVERY" ? d.address : undefined;
+  const member = memberCodeOf(d);
   return sha256(
     JSON.stringify({
       corals: [...codes].sort(ascending),
@@ -171,6 +184,7 @@ function requestHash(d: z.output<typeof inputSchema>): string {
       window: d.window,
       email: d.email,
       address: a ? [a.postalCode, a.street, a.unit ?? "", a.building ?? ""] : null,
+      ...(member ? { member } : {}),
     }),
   );
 }
@@ -220,6 +234,8 @@ export type PricedItem = {
   maxPerOrder: number | null;
   collectionOnly: boolean;
   imageKey: string | null;
+  /** The item's top-level category (Corals, Marine life, Equipment, Additives…): what a membership's coverage is chosen from. */
+  sectionId: string | null;
 } & ({ kind: "specimen"; specimenId: string; code: string } | { kind: "variant"; variantId: string; variantName: string; sku: string });
 
 /** Merges repeated lines: one coral once, one size with its quantities added. Request order is kept. */
@@ -239,19 +255,29 @@ function mergeLines(lines: Line[]): { codes: string[]; qty: Map<string, number>;
 
 const firstImage = { select: { r2KeyBase: true }, orderBy: [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }], take: 1 };
 
+/** What a member code covered, as the order keeps it: the section names as they read when the order was placed. */
+export type MemberCovers = { all: true } | { all: false; sections: { id: string; name: string }[] };
+
 /**
  * Prices the lines from the database, and finds the ones a shopper can't buy (hidden, archived, unknown, or
  * a coral that isn't AVAILABLE). Call it with the product share locks held: it reads product and size state.
  * It uses the shop's own visibility rules, so checkout sells exactly what the shop shows.
+ *
+ * With a member's terms, the discount is the rate × the covered item lines (memberDiscount), one amount for the order;
+ * free delivery is judged on the items before it (computeTotals). `uncovered` names the items it leaves out.
  */
 export async function priceOrder(
   tx: Tx,
   lines: Line[],
   method: Method,
+  member: MemberTerms | null = null,
 ): Promise<{
   items: PricedItem[];
   unavailable: GoneLine[];
   subtotalCents: number;
+  discountCents: number;
+  uncovered: string[];
+  memberCovers: MemberCovers | null;
   deliveryFeeCents: number;
   totalCents: number;
   containsLivestock: boolean;
@@ -319,6 +345,7 @@ export async function priceOrder(
         maxPerOrder: s.product.maxPerOrder,
         collectionOnly: s.product.collectionOnly,
         imageKey: s.images[0]?.r2KeyBase ?? s.product.images[0]?.r2KeyBase ?? null,
+        sectionId: tree.root(s.product.categoryId)?.id ?? null,
       });
     } else if (s && (s.status === "RESERVED" || s.status === "SOLD")) missing.set(key, justBought(code));
     else missing.set(key, { key, code, message: `${code} ${NO_LONGER}` });
@@ -343,19 +370,44 @@ export async function priceOrder(
         maxPerOrder: v.product.maxPerOrder,
         collectionOnly: v.product.collectionOnly,
         imageKey: v.product.images[0]?.r2KeyBase ?? null,
+        sectionId: tree.root(v.product.categoryId)?.id ?? null,
       });
     } else missing.set(key, { key, variantId, available: 0, message: `${label} ${NO_LONGER}` });
   }
 
   const items = keys.flatMap((k) => found.get(k) ?? []);
+  const discount = member
+    ? memberDiscount(
+        items.map((i) => ({ label: i.label, lineCents: i.unitCents * i.qty, sectionId: i.sectionId })),
+        member.ratePercent,
+        member.coverage,
+      )
+    : { discountCents: 0, uncovered: [] };
   const totals = computeTotals(
     items.map((i) => ({ unitCents: i.unitCents, qty: i.qty })),
     method,
+    discount.discountCents,
   );
+  // The covered sections' names from the tree as it is now, in the tree's order (the snapshot and the words shown).
+  const coverage = member?.coverage;
+  const memberCovers: MemberCovers | null = !coverage
+    ? null
+    : coverage.all
+      ? { all: true }
+      : {
+          all: false,
+          sections: tree
+            .roots()
+            .filter((c) => coverage.sectionIds.includes(c.id))
+            .map((c) => ({ id: c.id, name: c.name })),
+        };
   return {
     items,
     unavailable: keys.flatMap((k) => missing.get(k) ?? []),
     subtotalCents: totals.subtotalCents,
+    discountCents: discount.discountCents,
+    uncovered: discount.uncovered,
+    memberCovers,
     deliveryFeeCents: totals.deliveryFeeCents,
     totalCents: totals.totalCents,
     containsLivestock: items.some((i) => i.isLivestock),
@@ -454,6 +506,10 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
     if (!checkoutDates(now, "COLLECTION", at.hours).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
     if (!windowsFor("COLLECTION", d.date, now, at.hours).includes(d.window)) refuse("Please choose a time from the list.");
   }
+  // A member code's membership, FOR SHARE (ADR 0006, step 0): checked on the Singapore day, whatever the page was told
+  // at Apply. Ended, changed, unknown or not started: refused with its words (MemberCodeRefusal), nothing held.
+  const memberCode = memberCodeOf(d);
+  const member = memberCode ? await memberForCheckout(tx, memberCode, now, { lock: true }) : null;
 
   // 1. Product share locks, ascending, through the lines; then read product and size state.
   const { codes, qty } = mergeLines(d.lines);
@@ -464,7 +520,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       UNION SELECT s."productId" FROM "Specimen" s WHERE s.code = ANY(${codes}::text[])
     )
     ORDER BY p.id FOR SHARE OF p`;
-  const priced = await priceOrder(tx, d.lines, d.method);
+  const priced = await priceOrder(tx, d.lines, d.method, member);
 
   // Rules on what is in the order (only when every line is still for sale; a gone line is reported first).
   if (!priced.unavailable.length) {
@@ -509,6 +565,10 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
           }
         : {}),
       subtotalCents: priced.subtotalCents,
+      discountCents: priced.discountCents,
+      ...(member && priced.memberCovers
+        ? { membershipId: member.membershipId, memberCode: member.code, memberRatePercent: member.ratePercent, memberCovers: priced.memberCovers }
+        : {}),
       deliveryFeeCents: priced.deliveryFeeCents,
       gstCents: 0,
       totalCents: priced.totalCents,
@@ -595,7 +655,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       action: "order.placed",
       entityType: "order",
       entityId: order.id,
-      after: { number, totalCents: priced.totalCents, lines: priced.items.length },
+      after: { number, totalCents: priced.totalCents, lines: priced.items.length, discountCents: priced.discountCents, memberCode: member?.code ?? null },
       ip,
     },
   });
@@ -678,6 +738,8 @@ export async function placeOrder(input: unknown, ctx: { ip: string; origin: stri
     return await startPayment(placed, d, holdEndsAt, token, ctx.origin);
   } catch (e) {
     if (e instanceof GoneRefusal) return { ok: false, error: e.message, gone: e.gone };
+    // Before the generic Refusal (it is one): the page shows these words under the Member code field.
+    if (e instanceof MemberCodeRefusal) return { ok: false, error: e.message, code: "MEMBER_CODE" };
     if (e instanceof Refusal) return { ok: false, error: e.message };
     throw e;
   }

@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { env } from "@/env";
 import { clientIp, limiterKey, limitRequest } from "@/modules/auth/rate-limit";
 import { lookupOrder } from "./lookup";
+import { previewMemberCode } from "./member-code";
 import { orderCookieSecure } from "./rules";
 import { cancelOrder, retryPayment } from "./order-access";
 import { ORDER_COOKIE, ORDER_COOKIE_MAX_AGE, orderCookieValue, orderFromAccessCookie, placeOrder, reissueAccessToken } from "./service";
@@ -21,6 +22,9 @@ export async function placeOrderAction(input: unknown) {
   const ip = clientIp(await headers());
   if (!(await limitRequest(`checkout:${limiterKey(ip)}`, 10, 60_000)).ok)
     return { ok: false as const, error: "Too many attempts. Please wait a minute and try again.", code: "TOO_MANY" as const };
+  // Pay with a member code checks the code too: it draws from Apply's bucket, so codes can't be guessed through Pay.
+  if (sendsMemberCode(input) && !(await limitRequest(`member-code:${limiterKey(ip)}`, 10, 15 * 60_000)).ok)
+    return { ok: false as const, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" as const };
   const r = await placeOrder(input, { ip, origin: env.BETTER_AUTH_URL });
   if (!r.ok) return r;
   const jar = await cookies();
@@ -45,6 +49,26 @@ export async function placeOrderAction(input: unknown) {
     totalCents: r.totalCents,
     now: new Date().toISOString(),
   };
+}
+
+const MEMBER_CODE_TOO_MANY = "Too many attempts. Please wait 15 minutes and try again.";
+
+/** Whether a checkout request carries a member code (anything but blank). */
+const sendsMemberCode = (input: unknown): boolean => {
+  const code = (input as { memberCode?: unknown } | null)?.memberCode;
+  return typeof code === "string" && code.trim() !== "";
+};
+
+/**
+ * Apply on the checkout's Member code field: what the code would take off this bag (a preview; Pay checks it again).
+ * 10 checks in 15 minutes per visitor, the order lookup's limits, in a bucket Pay with a code also draws from.
+ */
+export async function checkMemberCodeAction(input: unknown) {
+  // Public: no signed-in check (see above).
+  const ip = clientIp(await headers());
+  if (!(await limitRequest(`member-code:${limiterKey(ip)}`, 10, 15 * 60_000)).ok)
+    return { ok: false as const, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" as const };
+  return previewMemberCode(input);
 }
 
 /** Order lookup by number and email: 10 lookups in 15 minutes per visitor; the same answer whichever field was wrong. */

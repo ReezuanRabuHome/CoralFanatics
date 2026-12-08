@@ -19,5 +19,7 @@ export const isPostalCode = (s: string): boolean => /^\d{6}$/.test(s);
  * - BAG_CHANGED: a reused key with a different bag; the page starts a new attempt.
  * - ALREADY_PAID, CHECKOUT_ENDED: the order is paid, or its hold has ended.
  * - NO_ORDER: no order cookie for that order on this device. NOT_FOUND: order lookup found nothing.
+ * - MEMBER_CODE: the member code gives no discount (unknown, ended, not started); the words go under the field.
  */
-export type CheckoutCode = "TOO_MANY" | "STILL_STARTING" | "BAG_CHANGED" | "ALREADY_PAID" | "CHECKOUT_ENDED" | "HOLD_ENDING" | "NO_ORDER" | "NOT_FOUND";
+export type CheckoutCode =
+  "TOO_MANY" | "STILL_STARTING" | "BAG_CHANGED" | "ALREADY_PAID" | "CHECKOUT_ENDED" | "HOLD_ENDING" | "NO_ORDER" | "NOT_FOUND" | "MEMBER_CODE";

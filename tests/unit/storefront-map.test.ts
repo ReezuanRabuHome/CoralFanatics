@@ -253,4 +253,13 @@ describe("the top-level section of a category (memberships design)", () => {
     expect(t.root("eq")?.id).toBe("eq");
     expect(t.root("nope")).toBeNull();
   });
+
+  test("roots are the top-level categories in the admin's order", () => {
+    const t = categoryTree([
+      { ...cat("add", null, "Additives", "additives"), sortOrder: 2 },
+      { ...cat("eq", null, "Equipment", "equipment"), sortOrder: 1 },
+      cat("fish", "eq", "Fish", "fish"),
+    ]);
+    expect(t.roots().map((c) => c.id)).toEqual(["eq", "add"]);
+  });
 });

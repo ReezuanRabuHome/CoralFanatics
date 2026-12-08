@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { livestockTermsAccepted } from "@/modules/policies/content";
-import { db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
+import { actorOf, createUser, db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
  * placeOrder against the real test database and the fake HitPay (in this process, never the network).
@@ -34,7 +34,10 @@ vi.mock("@/env", async (importOriginal) => {
 import { checkoutDates } from "@/modules/checkout/rules";
 import { placeOrder, priceOrder, releaseOrder, orderFromAccessCookie, type PlaceOrderInput } from "@/modules/checkout/service";
 import { isVisibleSpecimen, visibleSpecimenWhere } from "@/modules/storefront/visibility";
-import { placeOrderAction } from "@/modules/checkout/actions";
+import { checkMemberCodeAction, placeOrderAction } from "@/modules/checkout/actions";
+import { previewMemberCode } from "@/modules/checkout/member-code";
+import { ENDED_CODE, UNKNOWN_CODE } from "@/modules/memberships/rules";
+import { changeMemberCode, endMember, setMemberCoverage, updateMember } from "@/modules/memberships/service";
 
 const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
   start(o: { port?: number; salt: string; apiKey: string }): Promise<{ url: string; close(): Promise<void> }>;
@@ -731,5 +734,241 @@ describe("open holds", () => {
     // The same coral twice is still one piece.
     expect((await placeOrder(order([...lines, lines[0]!]), CTX)).ok).toBe(true);
     expect(await db.specimen.count({ where: { status: "RESERVED" } })).toBe(15);
+  });
+});
+
+/**
+ * Memberships (memberships design, Task 3): a member code typed at checkout takes the membership's rate off the items it
+ * covers, priced on the server inside the order's transaction. Apply is a preview; Pay checks everything again.
+ */
+describe("member codes", () => {
+  const FIXED = new Date("2026-12-08T10:00:00+08:00");
+  let additives: string;
+  let glue: string;
+  let ownerActor: ReturnType<typeof actorOf>;
+
+  const day = (d: string) => new Date(`${d}T00:00:00Z`);
+  async function member(code: string, ratePercent: number, extra: Record<string, unknown> = {}) {
+    return db.membership.create({
+      data: {
+        code,
+        name: "Tan Wei Ming",
+        email: "wei.ming@example.com",
+        phone: "+6591234567",
+        ratePercent,
+        startsOn: day("2026-01-01"),
+        endsOn: day("2099-12-31"),
+        ...extra,
+        codes: { create: { code } },
+      },
+    });
+  }
+  const orderAt = (l: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput>) => order(l, extra);
+  const glueLine = (qty = 2) => ({ kind: "variant" as const, variantId: glue, qty });
+  const delivery = (now: Date) => ({
+    method: "DELIVERY" as const,
+    date: checkoutDates(now, "DELIVERY")[2]!.value,
+    address: { postalCode: "018956", street: "10 Bayfront Avenue" },
+  });
+  /** Runs with Date fixed at `at` (only Date: timers and the database keep real time). */
+  async function at<T>(when: Date, fn: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(when);
+    try {
+      return await fn();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  const nothingHeld = async () => {
+    expect(await db.order.count()).toBe(0);
+    expect(await db.stockReservation.count()).toBe(0);
+    expect(await db.inventoryItem.findFirstOrThrow({ where: { variantId: glue } })).toMatchObject({ reserved: 0 });
+    expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "AVAILABLE" });
+  };
+
+  beforeEach(async () => {
+    const cat = await db.category.create({ data: { name: "Additives", slug: "additives" } });
+    additives = cat.id;
+    const p = await db.product.create({
+      data: { categoryId: additives, name: "Coral Frag Glue", slug: "coral-frag-glue", inventoryModel: "QUANTITY", status: "PUBLISHED" },
+    });
+    const v = await db.productVariant.create({ data: { productId: p.id, name: "Standard", sku: "SKU-glue", priceCents: 1_199 } });
+    await db.inventoryItem.create({ data: { outletId: CHANGI_ROAD, variantId: v.id, onHand: 10 } });
+    glue = v.id;
+    ownerActor = actorOf(await createUser({ email: "owner@example.test", role: "OWNER", name: "Olive Owner" }));
+  });
+
+  test("a valid code takes the rate off the covered items only, and HitPay is asked for the discounted total", async () => {
+    await member("DRY15", 15, { coversAll: false, coverSectionIds: [additives] });
+    const r = await placeOrder(order([coralLine(), glueLine()], { ...delivery(new Date()), memberCode: "DRY15" }), CTX);
+    expect(r).toMatchObject({ ok: true });
+    const o = await db.order.findUniqueOrThrow({ where: { number: "CF-10001" } });
+    // Glue 2 × 11.99 = 23.98; 15% = 3.597, half up 3.60. The coral (Corals) isn't covered.
+    expect(o).toMatchObject({ subtotalCents: 12_000 + 2_398, discountCents: 360, deliveryFeeCents: 1_500, totalCents: 12_000 + 2_398 - 360 + 1_500 });
+    expect(o).toMatchObject({ memberCode: "DRY15", memberRatePercent: 15, memberCovers: { all: false, sections: [{ id: additives, name: "Additives" }] } });
+    expect(o.membershipId).toBe((await db.membership.findUniqueOrThrow({ where: { code: "DRY15" } })).id);
+    expect(r.ok && r.totalCents).toBe(o.totalCents);
+    const [req] = await paymentRequests();
+    expect(req!.form).toMatchObject({ amount: (o.totalCents / 100).toFixed(2) });
+    const audit = await db.auditLog.findFirstOrThrow({ where: { action: "order.placed" } });
+    expect(audit.after).toMatchObject({ discountCents: 360, memberCode: "DRY15", totalCents: o.totalCents });
+    expect(JSON.stringify(audit)).not.toContain("Tan Wei Ming");
+  });
+
+  test("free delivery is judged before the discount", async () => {
+    await member("TAN88", 10);
+    // Salt 4 × 45.00 + glue 2 × 10.00 = 200.00: free delivery, then 10% off.
+    await db.productVariant.update({ where: { id: glue }, data: { priceCents: 1_000 } });
+    const r = await placeOrder(order([variantLine(f.salt, 4), glueLine()], { ...delivery(new Date()), memberCode: "TAN88" }), CTX);
+    expect(r.ok).toBe(true);
+    expect(await db.order.findUniqueOrThrow({ where: { number: "CF-10001" } })).toMatchObject({
+      subtotalCents: 20_000,
+      discountCents: 2_000,
+      deliveryFeeCents: 0,
+      totalCents: 18_000,
+    });
+  });
+
+  test("lower case and spaces around the code work; unknown, ended and not started are refused with the spec's words, nothing held", async () => {
+    await member("TAN88", 10);
+    await member("OLD12", 10, { endedAt: new Date(), endReason: "Moved away" });
+    await member("NEW27", 10, { startsOn: day("2027-01-01"), endsOn: day("2027-12-31") });
+    await at(FIXED, async () => {
+      const lines = () => [coralLine(), glueLine()];
+      // The day is chosen under the fixed clock, so only the code decides.
+      const date = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS)[2]!.value;
+      const order = (l: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput>) => orderAt(l, { date, ...extra });
+      for (const code of ["NOPE99", "TAN 88", "T!"]) {
+        expect(await placeOrder(order(lines(), { memberCode: code }), CTX)).toEqual({ ok: false, error: UNKNOWN_CODE, code: "MEMBER_CODE" });
+        await nothingHeld();
+      }
+      expect(await placeOrder(order(lines(), { memberCode: "OLD12" }), CTX)).toEqual({ ok: false, error: ENDED_CODE, code: "MEMBER_CODE" });
+      await nothingHeld();
+      expect(await placeOrder(order(lines(), { memberCode: "new27" }), CTX)).toEqual({
+        ok: false,
+        error: "This membership starts on 1 January 2027.",
+        code: "MEMBER_CODE",
+      });
+      await nothingHeld();
+      expect(await db.orderSequence.findUniqueOrThrow({ where: { id: 1 } })).toMatchObject({ nextValue: 10_001 });
+      const r = await placeOrder(order(lines(), { memberCode: " tan88 " }), CTX);
+      expect(r.ok).toBe(true);
+      expect(await db.order.findFirstOrThrow()).toMatchObject({ memberCode: "TAN88", discountCents: 1_440 });
+    });
+  });
+
+  test("a code ended after Apply is refused at Pay and nothing is held", async () => {
+    const m = await member("TAN88", 10);
+    const lines = [coralLine(), glueLine()];
+    expect(await previewMemberCode({ code: "tan88", lines })).toMatchObject({ ok: true, discountCents: 1_440 });
+    expect(await endMember(ownerActor, { id: m.id, reason: "Asked to end" })).toEqual({ ok: true });
+    expect(await placeOrder(order(lines, { memberCode: "TAN88" }), CTX)).toEqual({ ok: false, error: ENDED_CODE, code: "MEMBER_CODE" });
+    await nothingHeld();
+
+    // The same for a changed code: the old one stops working at once.
+    const n = await member("LIM77", 10);
+    expect(await previewMemberCode({ code: "LIM77", lines })).toMatchObject({ ok: true });
+    expect(await changeMemberCode(ownerActor, { id: n.id, code: "LIM78" })).toEqual({ ok: true, code: "LIM78" });
+    expect(await placeOrder(order(lines, { memberCode: "LIM77" }), CTX)).toEqual({ ok: false, error: UNKNOWN_CODE, code: "MEMBER_CODE" });
+    await nothingHeld();
+    expect((await placeOrder(order(lines, { memberCode: "LIM78" }), CTX)).ok).toBe(true);
+  });
+
+  test("the end day is a Singapore day", async () => {
+    await member("TAN88", 10, { startsOn: day("2027-01-01"), endsOn: day("2027-12-07") });
+    // 23:59:59 on 7 December in Singapore: the last second of the membership.
+    const last = new Date("2027-12-07T15:59:59Z");
+    await at(last, async () => {
+      const [, , d] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
+      const r = await placeOrder(order([glueLine()], { date: d!.value, memberCode: "TAN88" }), CTX);
+      expect(r).toMatchObject({ ok: true });
+    });
+    // Midnight in Singapore (still 7 December in UTC): ended.
+    await at(new Date("2027-12-07T16:00:00Z"), async () => {
+      const [, , d] = checkoutDates(new Date(), "COLLECTION", CHANGI_HOURS);
+      expect(await placeOrder(order([glueLine()], { date: d!.value, memberCode: "TAN88" }), CTX)).toEqual({
+        ok: false,
+        error: ENDED_CODE,
+        code: "MEMBER_CODE",
+      });
+    });
+    expect(await db.order.count()).toBe(1);
+  });
+
+  test("a later change never alters a placed order", async () => {
+    const m = await member("TAN88", 10);
+    expect((await placeOrder(order([coralLine(), glueLine()], { memberCode: "TAN88" }), CTX)).ok).toBe(true);
+    const before = await db.order.findFirstOrThrow({
+      select: { discountCents: true, totalCents: true, memberCode: true, memberRatePercent: true, memberCovers: true, membershipId: true },
+    });
+    expect(before).toMatchObject({ discountCents: 1_440, memberCode: "TAN88", memberRatePercent: 10, memberCovers: { all: true } });
+    expect(await updateMember(ownerActor, { id: m.id, name: "Tan Wei Ming", phone: "9123 4567", ratePercent: 20 })).toEqual({ ok: true });
+    expect(await setMemberCoverage(ownerActor, { id: m.id, coverage: { all: false, sectionIds: [additives] } })).toEqual({ ok: true });
+    expect(await changeMemberCode(ownerActor, { id: m.id, code: "TAN99" })).toMatchObject({ ok: true });
+    expect(
+      await db.order.findFirstOrThrow({
+        select: { discountCents: true, totalCents: true, memberCode: true, memberRatePercent: true, memberCovers: true, membershipId: true },
+      }),
+    ).toEqual(before);
+  });
+
+  test("the same idempotency key with another code is BAG_CHANGED", async () => {
+    await member("TAN88", 10);
+    await member("LIM77", 20);
+    const input = order([glueLine()], { memberCode: "TAN88" });
+    expect((await placeOrder(input, CTX)).ok).toBe(true);
+    // The same code typed differently is the same request.
+    expect(await placeOrder({ ...input, memberCode: " tan88" }, CTX)).toMatchObject({ ok: true, accessToken: null });
+    expect(await placeOrder({ ...input, memberCode: "LIM77" }, CTX)).toEqual({ ok: false, error: "Your bag changed. Please try again.", code: "BAG_CHANGED" });
+    expect(await placeOrder({ ...input, memberCode: undefined }, CTX)).toEqual({
+      ok: false,
+      error: "Your bag changed. Please try again.",
+      code: "BAG_CHANGED",
+    });
+    expect(await db.order.count()).toBe(1);
+  });
+
+  test("a discountCents sent by the page is ignored", async () => {
+    await member("TAN88", 10);
+    const tampered = { ...order([glueLine()]), discountCents: 2_000, memberRatePercent: 50, membershipId: "x" };
+    expect((await placeOrder(tampered, CTX)).ok).toBe(true);
+    expect(await db.order.findFirstOrThrow()).toMatchObject({ discountCents: 0, totalCents: 2_398, memberCode: null, membershipId: null });
+    const withCode = { ...order([glueLine()], { memberCode: "TAN88" }), discountCents: 2_000, memberRatePercent: 50 };
+    expect((await placeOrder(withCode, { ...CTX, ip: "198.51.100.200" })).ok).toBe(true);
+    expect(await db.order.findFirstOrThrow({ where: { number: "CF-10002" } })).toMatchObject({ discountCents: 240, memberRatePercent: 10, totalCents: 2_158 });
+  });
+
+  test("the preview shows the discount and what isn't covered, never the member's details", async () => {
+    await member("DRY15", 15, { coversAll: false, coverSectionIds: [additives], note: "Pays cash" });
+    const r = await previewMemberCode({ code: " dry15 ", lines: [coralLine(), glueLine()] });
+    expect(r).toEqual({
+      ok: true,
+      text: "Member code applied: 15% off additives",
+      ratePercent: 15,
+      discountCents: 360,
+      subtotalCents: 14_398,
+      uncovered: ["CF-SPS-0142"],
+    });
+    const json = JSON.stringify(r);
+    for (const secret of ["Tan Wei Ming", "wei.ming@example.com", "91234567", "Pays cash"]) expect(json).not.toContain(secret);
+    expect(await previewMemberCode({ code: "NOPE99", lines: [glueLine()] })).toEqual({ ok: false, error: UNKNOWN_CODE, code: "MEMBER_CODE" });
+    // A preview holds nothing and writes nothing.
+    await nothingHeld();
+  });
+
+  test("the 11th code check in 15 minutes is refused, through Apply or Pay", async () => {
+    jar.ip = "198.51.100.150";
+    await member("TAN88", 10);
+    const TOO_MANY = { ok: false, error: "Too many attempts. Please wait 15 minutes and try again.", code: "TOO_MANY" };
+    for (let i = 0; i < 6; i++) expect(await checkMemberCodeAction({ code: "NOPE99", lines: [glueLine()] })).toMatchObject({ code: "MEMBER_CODE" });
+    for (let i = 0; i < 4; i++) expect(await placeOrderAction(order([glueLine()], { memberCode: "NOPE99" }))).toMatchObject({ code: "MEMBER_CODE" });
+    expect(await checkMemberCodeAction({ code: "TAN88", lines: [glueLine()] })).toEqual(TOO_MANY);
+    expect(await placeOrderAction(order([glueLine()], { memberCode: "TAN88" }))).toEqual(TOO_MANY);
+    // Without a code, checkout is unaffected.
+    expect(await placeOrderAction(order([glueLine()]))).toMatchObject({ ok: true });
+    // Another visitor has their own bucket.
+    jar.ip = "198.51.100.151";
+    expect(await checkMemberCodeAction({ code: "TAN88", lines: [glueLine()] })).toMatchObject({ ok: true });
   });
 });

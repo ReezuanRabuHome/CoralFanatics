@@ -272,6 +272,8 @@ describe("guards", () => {
         /if \(!\(await limitRequest\(`checkout:\$\{limiterKey\(ip\)\}`, 10, 60_000\)\)\.ok\)\s+return/,
         /placeOrder\(input, \{ ip, origin: env\.BETTER_AUTH_URL \}\)/,
         /httpOnly: true/,
+        // Memberships: guessing codes through Pay draws from the same bucket as Apply.
+        /if \(sendsMemberCode\(input\) && !\(await limitRequest\(`member-code:\$\{limiterKey\(ip\)\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
       ],
       alsoCheck: {
         "src/modules/checkout/service.ts": [
@@ -294,6 +296,21 @@ describe("guards", () => {
         /return lookupOrder\(input\)/,
       ],
       alsoCheck: { "src/modules/checkout/lookup.ts": [/timingSafeEqual\(sha256\(email\)/, /return \{ ok: false, error: NOT_FOUND, code: "NOT_FOUND" \}/] },
+    },
+    // Memberships: Apply checks a member code and previews the discount. Its own bucket at the lookup's limits, so codes
+    // can't be guessed; the preview never returns a member's name, email or phone.
+    "src/modules/checkout/actions.ts#checkMemberCodeAction": {
+      reason: "Apply previews a member code's discount for a guest's bag; limited to 10 checks in 15 minutes per visitor, shared with Pay.",
+      mustUse: [
+        /const ip = clientIp\(await headers\(\)\);/,
+        /if \(!\(await limitRequest\(`member-code:\$\{limiterKey\(ip\)\}`, 10, 15 \* 60_000\)\)\.ok\)\s+return/,
+        /return previewMemberCode\(input\)/,
+      ],
+      alsoCheck: {
+        "src/modules/memberships/checkout.ts": [
+          /select: \{ id: true, code: true, ratePercent: true, coversAll: true, coverSectionIds: true, startsOn: true, endsOn: true, endedAt: true \}/,
+        ],
+      },
     },
     // Try again after a failed payment: only with the order's cookie, only while the hold lasts.
     "src/modules/checkout/actions.ts#retryPaymentAction": {

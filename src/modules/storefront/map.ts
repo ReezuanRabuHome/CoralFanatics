@@ -110,6 +110,8 @@ export function categoryTree(rows: CategoryNode[]) {
       const group = c.at(-1);
       return group && group.slug === "corals" && group.parentId === null && c.length >= 2 ? c.at(-2)! : null;
     },
+    /** The top-level categories (`parentId` null), in the admin's order: what a membership's coverage is chosen from. */
+    roots: (): CategoryNode[] => rows.filter((r) => r.parentId === null).sort(bySortOrder),
     /** The top-level category (`parentId` null) a category sits under, or itself when it is one; null for an unknown id. */
     root(id: string): CategoryNode | null {
       const top = chain(id).at(-1);
