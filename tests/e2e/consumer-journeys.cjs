@@ -234,6 +234,8 @@ async function payAtHitPay(page) {
     // Results come from the server after the box has updated the address, so wait for them.
     await d.goto(BASE + "/search", { waitUntil: "load" });
     await d.locator("[data-hydrates][data-ready]").waitFor();
+    // One main heading, even before any words are typed (screen readers and the page outline need it).
+    expect((await d.getByRole("heading", { level: 1 }).count()) === 1, "search page has no single h1");
     await d.getByPlaceholder(/Search corals/).fill("tang");
     await d.getByText("Regal Blue Tang").first().waitFor({ timeout: 8000 });
     await d.getByPlaceholder(/Search corals/).fill("0146");

@@ -12,6 +12,7 @@ import { describeRange, GROUP_LABEL, REPORT_LABEL, ROW_LIMIT, type ReportQuery }
 import { paymentsReconciliation } from "./reconciliation";
 import { salesBySection, salesReport } from "./sales";
 import { inventoryValuation } from "./valuation";
+import { paymentMethodLabel } from "@/modules/payments/method-label";
 
 /**
  * Every report as an Excel file, built from the same functions as the screen, so the file has the same rows and
@@ -249,7 +250,7 @@ async function build(actor: Actor, q: ReportQuery): Promise<{ sheets: Sheet[]; a
                 amount: x.amountCents,
                 request: x.requestId,
                 payment: x.paymentId,
-                method: x.method,
+                method: paymentMethodLabel(x.method),
                 fee: x.feeCents,
                 refunded: x.refundedCents,
                 status: PAYMENT_LABEL[x.paymentStatus],

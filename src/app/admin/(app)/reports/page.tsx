@@ -26,6 +26,7 @@ import type { Result } from "@/modules/shared/service";
 import { sgDay } from "@/modules/shared/table-query";
 import { placedAtLong } from "../orders/format";
 import { Figures, None, ReportTable } from "./table";
+import { paymentMethodLabel } from "@/modules/payments/method-label";
 
 export const metadata: Metadata = { title: "Reports" };
 
@@ -47,7 +48,7 @@ const ok = <T extends object>(r: Result<T>): T => {
   if (!r.ok) throw new Error(r.error);
   return r;
 };
-const methodText = (m: string | null) => (m ? m.replaceAll("_", " ") : <None />);
+const methodText = (m: string | null) => paymentMethodLabel(m) ?? <None />;
 
 function Capped({ show, snapshot = false }: { show: boolean; snapshot?: boolean }) {
   return show ? <p className="mt-3 text-[14px] text-attention">{cappedNote(snapshot)}</p> : null;

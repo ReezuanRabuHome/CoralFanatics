@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { actorOf, call, createUser, db, enableTwoFactor, headersFor, resetData, signIn, totp, CHANGI_ROAD } from "./helpers";
 import { GET as exportRoute } from "@/app/api/reports/export/route";
 import { exportReport } from "@/modules/reports/export";
+import { paymentMethodLabel } from "@/modules/payments/method-label";
 import { livestockReport } from "@/modules/reports/livestock";
 import { paymentsReconciliation } from "@/modules/reports/reconciliation";
 import type { ReportQuery } from "@/modules/reports/range";
@@ -681,7 +682,7 @@ describe("permissions and exports", () => {
         $(x.amountCents),
         x.requestId,
         x.paymentId,
-        x.method,
+        paymentMethodLabel(x.method) ?? undefined,
         $(x.feeCents),
         $(x.refundedCents),
         expect.any(String),

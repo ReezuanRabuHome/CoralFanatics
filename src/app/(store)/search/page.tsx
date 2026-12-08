@@ -39,6 +39,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   return (
     <div className="bg-surface">
       <div className="container-wide min-h-[80vh] pt-24 pb-24 lg:pt-28">
+        {/* The page's one heading, for screen readers and the outline: the search box is the visible title. */}
+        <h1 className="sr-only">Search the shop</h1>
         <SearchBox initial={q} />
         {typed && <OutletChips outlets={outlets} current={outlet} href={link} className="mt-6" />}
 

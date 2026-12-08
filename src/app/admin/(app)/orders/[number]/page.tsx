@@ -13,6 +13,7 @@ import { FulfilmentPill, PaymentPill } from "../../pills";
 import { addressLines, placedAt, placedAtLong, scheduledText } from "../format";
 import { NoteForm, OrderActions } from "./OrderActions";
 import { Timeline } from "./Timeline";
+import { paymentMethodLabel } from "@/modules/payments/method-label";
 
 export async function generateMetadata({ params }: { params: Promise<{ number: string }> }): Promise<Metadata> {
   return { title: (await params).number.toUpperCase() };
@@ -61,7 +62,7 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
               <PaymentPill v={o.paymentStatus} />
             </span>
             <span className="text-xs text-fg-2">
-              Set by HitPay{card?.method ? ` · ${card.method.replace(/_/g, " ")}` : ""}
+              Set by HitPay{card?.method ? ` · ${paymentMethodLabel(card.method)}` : ""}
               {card?.reference ? ` · ref ${card.reference}` : ""}
             </span>
           </div>
