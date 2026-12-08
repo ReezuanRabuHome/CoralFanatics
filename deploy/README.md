@@ -5,7 +5,7 @@ The shop runs on its own DigitalOcean droplet (2 GB, Singapore) with Docker Comp
 | File | What it is |
 |---|---|
 | `../Dockerfile` | The two images: `app` (the shop) and `worker` (the background worker, plus the tools for migrations and the admin scripts) |
-| `docker-compose.prod.yml` | The four services: `app`, `worker`, `db` (PostgreSQL 17) and `caddy` (HTTPS) |
+| `docker-compose.prod.yml` | The four services: `app`, `worker`, `db` (PostgreSQL 17) and `caddy` (HTTPS), plus `caddy-volumes`, a moment's step at each start that hands Caddy's certificate folders to the user it runs as |
 | `Caddyfile` | Caddy: the certificate for the site's address (`CF_SITE_HOST`), other names (`www` from launch day) sent on to it, everything else to the app |
 | `.env.production.example` | The app's and the worker's settings, with no secrets. Copied to `.env.production` |
 | `db.env.example` | The database password only. Copied to `db.env` |
@@ -73,7 +73,7 @@ The steps match the [deploy runbook](../docs/runbooks/deploy.md), which has ever
 7. The firewall, second part: change the Cloud Firewall's 80 and 443 rules to Cloudflare's ranges only (https://www.cloudflare.com/ips/). Keep **Always Use HTTPS** off from now on: renewals use Let's Encrypt's plain-HTTP check, which arrives through Cloudflare. To turn it on, move to a Cloudflare Origin CA certificate first (the comment above the site block in the `Caddyfile`).
 8. Create the first Owner: `dc run --rm worker npm run admin:create-owner -- --email <the owner's email>`. It prints a one-time invite link. Then check the app sees visitors' own addresses (the session query in the runbook, step 8).
 
-Check: `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok","outbox":0}`, and `dc ps` shows `app` as healthy.
+Check: `curl -fsS https://coralfanatics.com.sg/api/health` answers `{"db":"ok","outbox":0,"worker":"ok"}` (`"worker":"unknown"` in the first minute), and `dc ps` shows `app` as healthy.
 
 The app and the worker stop with an error naming the line (the worker at start, the app on its first request, so its health check fails) when a setting they can't run without is blank: `DATABASE_URL`, `BETTER_AUTH_SECRET`, the HitPay key and salt with the live HitPay address, the Resend key and a real `EMAIL_FROM` with `EMAIL_TRANSPORT=resend`, the four R2 settings with `MEDIA_DRIVER=r2`, and a blank `EMAIL_TRANSPORT=` or `HITPAY_API_BASE=`. `dc logs app` shows which.
 

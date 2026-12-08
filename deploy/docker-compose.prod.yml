@@ -90,6 +90,18 @@ services:
         limits:
           memory: 512m
 
+  # Once at each start, as root: hands Caddy's two volumes to uid 1000, the user Caddy runs as. A fresh volume is made
+  # owned by root, and Caddy then can't store its certificate ("permission denied" in its log). Exits straight away.
+  caddy-volumes:
+    image: caddy:2.11
+    user: "0:0"
+    entrypoint: ["chown", "-R", "1000:1000", "/data", "/config"]
+    restart: "no"
+    network_mode: none
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
   caddy:
     <<: *common
     image: caddy:2.11
@@ -104,6 +116,8 @@ services:
     depends_on:
       app:
         condition: service_healthy
+      caddy-volumes:
+        condition: service_completed_successfully
     networks: [edge]
     # The site's address and the extra names sent on to it (deploy/Caddyfile), from deploy/.env.
     environment:

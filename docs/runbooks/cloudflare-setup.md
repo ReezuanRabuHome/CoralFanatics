@@ -164,9 +164,9 @@ Access is free for up to 50 users. Visitors type their email and get a one-time 
 
 **Zero Trust** (left menu; it opens the Zero Trust dashboard). The preview lock already set it up, with a team name and the Free plan. If it asks for a team name, choose `coralfanatics` and the **Free** plan. Under **Settings > Authentication > Login methods**, **One-time PIN** is listed (it is the default).
 
-### Staging: the whole site, plus two open paths
+### Staging: the whole site, plus three open paths
 
-Three applications. Access uses the most specific path, so the two Bypass ones win for their paths.
+Four applications. Access uses the most specific path, so the three Bypass ones win for their paths.
 
 1. **Access > Applications > Add an application > Self-hosted**:
    - Application name: `Coral Fanatics staging`
@@ -177,6 +177,7 @@ Three applications. Access uses the most specific path, so the two Bypass ones w
    - Save.
 2. **Add an application > Self-hosted**: name `Staging health check (open)`, hostname `staging.coralfanatics.com.sg`, path `api/health`. Policy: name `Everyone`, action **Bypass**, Include > **Everyone**. The uptime monitor and the runbooks' `curl` checks need it.
 3. **Add an application > Self-hosted**: name `Staging HitPay webhook (open)`, hostname `staging.coralfanatics.com.sg`, path `api/webhooks/hitpay`. Policy: action **Bypass**, Include > **Everyone**. HitPay can't sign in; the webhook's signature is the lock. Without this, sandbox payments never get marked paid.
+4. **Add an application > Self-hosted**: name `Staging certificate check (open)`, hostname `staging.coralfanatics.com.sg`, path `.well-known/acme-challenge/*`. Policy: action **Bypass**, Include > **Everyone**. Let's Encrypt's plain-HTTP check must reach Caddy for the first certificate and for each renewal (about every 60 days); it can't sign in either. Without it the first certificate may still come through another route, but renewals fail silently and the site breaks with `526` weeks later. Caddy answers on that path only for a check it started itself.
 
 ### Production: `/admin` only (optional, the owner decides)
 

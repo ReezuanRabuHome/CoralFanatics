@@ -17,9 +17,24 @@ Each block says where it runs:
 - **On the server (as deploy):** after `ssh deploy@<DROPLET_IP>`. This is the normal way in once step 6 is done.
 - **In the Cloudflare dashboard**, **In the DigitalOcean dashboard**, **In the HitPay sandbox dashboard**, **On GitHub**.
 
+### On Windows
+
+Run every **On your computer** block in **Git Bash** (installed with Git for Windows), never in Command Prompt or PowerShell: they don't understand the single quotes and `$(…)` used here.
+
+- Paths look like `/c/Users/<you>/CoralFanatics`, not `C:\Users\…`.
+- `ssh-copy-id` doesn't exist there. Step 3 gives the line to use instead.
+- Step 11 needs **Docker Desktop** installed **and running** (the whale icon in the taskbar). After installing it, close and reopen Git Bash; `docker version` must then show a **Server** part.
+- To type the key passphrase only once per Git Bash window, not at every `ssh`, start the key agent first:
+
+  ```bash
+  eval "$(ssh-agent -s)"; ssh-add ~/.ssh/id_ed25519
+  ```
+
 ### The values you need
 
 Collect these first and keep them in the shop's password manager. Never put any of them in this repository, in chat or in email.
+
+**Replace every `<…>` placeholder, including the `<` and `>`, before you run a line.** Left in, a placeholder either stops the line with a bash error (`<` means "read from a file") or, worse, does the wrong thing quietly: step 7 with `<YOUR_HOME_IP>` left in adds no SSH rule, and the next line then locks SSH out.
 
 | Placeholder | What it is | Where it comes from |
 |---|---|---|
@@ -27,14 +42,13 @@ Collect these first and keep them in the shop's password manager. Never put any 
 | `<YOUR_HOME_IP>` | Your own public IPv4 address, the only place SSH is allowed from | On your computer: `curl -4 https://ifconfig.me` |
 | `<OWNER_EMAIL>` | The owner's email: the first Owner account, and allowed through Cloudflare Access | The owner |
 | `<DEVELOPER_EMAIL>` | Your email, allowed through Cloudflare Access | You |
-| `<GITHUB_OWNER>/<REPOSITORY>` | The private repository on GitHub | On your computer: `git -C <LOCAL_REPO> remote get-url origin` |
-| `<LOCAL_REPO>` | The full path of your own checkout, for example `/Users/you/CoralFanatics` | Your computer |
+| `<LOCAL_REPO>` | The full path of your own checkout, for example `/Users/you/CoralFanatics` on a Mac, or `/c/Users/you/CoralFanatics` in Git Bash on Windows | Your computer: in the checkout, `pwd` |
 | `<TAG>` | The image tag: the short commit the images are built from | Step 11 prints it |
 | `<CLOUDFLARE_ACCOUNT_ID>` | The shop's Cloudflare account ID (letters and digits) | Cloudflare, **R2 Object Storage > Overview** (step 13) |
 | `<R2_PHOTOS_ACCESS_KEY_ID>`, `<R2_PHOTOS_SECRET_ACCESS_KEY>` | The photo bucket's token | Step 13, shown once |
 | `<R2_BACKUPS_ACCESS_KEY_ID>`, `<R2_BACKUPS_SECRET_ACCESS_KEY>` | The backup bucket's separate token | Step 13, shown once |
 | `<HITPAY_SANDBOX_API_KEY>` | The **sandbox** API key | Step 14 |
-| `<HITPAY_SANDBOX_WEBHOOK_SALT>` | The salt of the sandbox webhook endpoint | Step 14 |
+| `<HITPAY_SANDBOX_WEBHOOK_SALT>` | The salt on the sandbox **webhook endpoint's** own page, **not** the one on the API Keys page | Step 21b |
 | `<AGE_PUBLIC_KEY>` | The owner's backup public key, `age1…` | Step 15, made by the owner |
 
 ### The `dc` shortcut
@@ -85,10 +99,18 @@ On your computer. If you have no SSH key yet, make one (press Enter for the defa
 ssh-keygen -t ed25519 -C "<DEVELOPER_EMAIL>"
 ```
 
+**Put the passphrase in the password manager before going on.** Every SSH sign-in asks for it ("Enter passphrase for key"). Forget it and the key is useless: you would need the Recovery Console (step 7) to put a new key on the server.
+
 If the droplet was created with a root **password** instead of your SSH key, copy your key to it once (it asks for the root password):
 
 ```bash
 ssh-copy-id -i ~/.ssh/id_ed25519.pub root@<DROPLET_IP>
+```
+
+On Windows (Git Bash has no `ssh-copy-id`):
+
+```bash
+cat ~/.ssh/id_ed25519.pub | ssh root@<DROPLET_IP> 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
 ```
 
 Then sign in:
@@ -131,9 +153,9 @@ On your computer (second terminal):
 ssh -t deploy@<DROPLET_IP> 'sudo -v && echo key login and sudo work'
 ```
 
-You should see: no password asked for the SSH login itself, then `[sudo] password for deploy:` (type the step 4 password), then `key login and sudo work`.
+You should see: perhaps `Enter passphrase for key …` (your key's passphrase from step 3: that is fine), then `[sudo] password for deploy:` (type the step 4 password), then `key login and sudo work`.
 
-If it asks for a password **before** connecting, the key didn't copy: fix step 4 in the root session before going on.
+If it asks `deploy@<DROPLET_IP>'s password:` **before** connecting, the key didn't copy: fix step 4 in the root session before going on. Check the folder name in step 4 was typed exactly `/home/deploy/.ssh` (a missing `/`, as in `/home/deploy.ssh`, is an easy slip).
 
 ## 6. SSH: keys only
 
@@ -172,7 +194,7 @@ You should see: `still in` from the first line, and `deploy@<DROPLET_IP>: Permis
 
 ## 7. ufw: SSH from your address only
 
-On the server (as root):
+On the server (as root). **Put your step 1 address in place of `<YOUR_HOME_IP>` first**, and run the lines one at a time:
 
 ```bash
 ufw allow from <YOUR_HOME_IP> to any port 22 proto tcp
@@ -186,7 +208,16 @@ You should see: `Status: active` and one rule, `22/tcp ALLOW IN <YOUR_HOME_IP>`.
 
 This guards SSH only. It does nothing for 80 and 443 (Docker's ports bypass it); the Cloud Firewall does that.
 
-If your home address changes and SSH stops answering: in the DigitalOcean dashboard, the droplet > **Access > Launch Recovery Console**, sign in as `deploy` with the step 4 password, and run `sudo ufw allow from <NEW_HOME_IP> to any port 22 proto tcp`. Update the Cloud Firewall's SSH rule too.
+Check `ufw status verbose` shows your address **before** you close any session.
+
+If your home address changes and SSH stops answering (`Connection timed out`): in the DigitalOcean dashboard, open the droplet, then the **Actions** menu (or **Access**) > **Recovery Console**. Sign in as `deploy` with the step 4 password and run, one line at a time:
+
+```bash
+sudo ufw allow from <NEW_HOME_IP> to any port 22 proto tcp
+sudo ufw status verbose
+```
+
+Update the Cloud Firewall's SSH rule (step 2) to the new address too. Use the **Recovery Console**, not the plain web **Console**: the plain one connects over SSH from DigitalOcean's own addresses, which these firewalls block, so it times out.
 
 ## 8. Swap file (2 GB)
 
@@ -267,13 +298,15 @@ On the server (as deploy):
 
 ```bash
 sudo install -d -o deploy -g deploy /opt/coralfanatics
-GIT_SSH_COMMAND='ssh -i /home/deploy/.ssh/coralfanatics_deploy -o IdentitiesOnly=yes' git clone git@github.com:<GITHUB_OWNER>/<REPOSITORY>.git /opt/coralfanatics
+GIT_SSH_COMMAND='ssh -i /home/deploy/.ssh/coralfanatics_deploy -o IdentitiesOnly=yes' git clone git@github.com:ReezuanRabuHome/CoralFanatics.git /opt/coralfanatics
 git -C /opt/coralfanatics config core.sshCommand 'ssh -i /home/deploy/.ssh/coralfanatics_deploy -o IdentitiesOnly=yes'
 ```
 
 The first connection asks whether to trust `github.com`. Type `yes` only if the fingerprint shown is `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` (GitHub's ED25519 key).
 
 You should see: `Cloning into '/opt/coralfanatics'...` and no error. `ls /opt/coralfanatics/deploy` lists `Caddyfile`, `docker-compose.prod.yml`, `backup.sh` and the `*.example` files.
+
+The third line matters: it makes every later `git fetch` use the deploy key. Without it, step 12's `fetch` stops with `Permission denied (publickey)`; run the line then.
 
 ## 11. Build the images on your computer and send them to the server
 
@@ -298,6 +331,10 @@ docker save coralfanatics-app:$TAG coralfanatics-worker:$TAG | gzip | ssh deploy
 - Building takes several minutes, longer on a Mac.
 
 You should see: `amd64` printed **twice** by the inspect line, then `Loaded image: coralfanatics-app:<TAG>` and `Loaded image: coralfanatics-worker:<TAG>` from the server.
+
+- `docker: command not found`, or an error about the Docker daemon or `dockerDesktopLinuxEngine`: Docker Desktop isn't installed or isn't running (see "On Windows" above).
+- `unrecognized image format` from the server: the build or the save on your computer failed and sent nothing usable. Scroll up to the first error.
+- The last line asks for the key passphrase more than once: start the key agent first ("On Windows" above; the same line works on a Mac).
 
 If the inspect line prints `arm64`: the `--platform linux/amd64` part was left out (Apple Silicon Macs build arm64 by default, and those images stop on the droplet with "exec format error"). Build again with it.
 
@@ -352,11 +389,9 @@ You should see: two buckets, each with "Public access: Disabled", and two tokens
 
 In the HitPay **sandbox** dashboard (never the live one before launch day):
 
-1. **Developers > API Keys:** copy the API key. That is `<HITPAY_SANDBOX_API_KEY>`.
-2. **Developers > Webhook Endpoints > Add:** URL `https://staging.coralfanatics.com.sg/api/webhooks/hitpay`. Subscribe it to **both** the completed payment event (`payment_request.completed`) **and** the failed payment event. With only "completed", "Payment didn't go through" and **Try again** never show to shoppers.
-3. Copy the endpoint's **salt**: `<HITPAY_SANDBOX_WEBHOOK_SALT>`.
+1. **Developers > API Keys:** copy the **API key**. That is `<HITPAY_SANDBOX_API_KEY>`. Save it in the password manager; it is typed into the server's settings file only (step 16). Leave the **salt** on this page alone, and never press **Rotate** (it changes the key and that salt).
 
-Save both in the password manager. They are typed into the server's settings file only (step 16).
+The webhook endpoint comes later, in step 21b: HitPay checks that its address exists, and `staging.coralfanatics.com.sg` only exists from step 20.
 
 ## 15. The backup key (the owner, on their own computer)
 
@@ -417,8 +452,9 @@ R2_ACCOUNT_ID=<CLOUDFLARE_ACCOUNT_ID>
 R2_ACCESS_KEY_ID=<R2_PHOTOS_ACCESS_KEY_ID>
 R2_SECRET_ACCESS_KEY=<R2_PHOTOS_SECRET_ACCESS_KEY>
 HITPAY_API_KEY=<HITPAY_SANDBOX_API_KEY>
-HITPAY_WEBHOOK_SALT=<HITPAY_SANDBOX_WEBHOOK_SALT>
 ```
+
+Leave `HITPAY_WEBHOOK_SALT=` empty for now: step 21b fills it.
 
 ```bash
 nano /opt/coralfanatics/deploy/backup.env
@@ -444,7 +480,7 @@ dc config --quiet && echo "compose settings OK"
 
 You should see:
 
-- The first command lists exactly three lines: `RESEND_API_KEY=` and `EMAIL_FROM=` (both fine while `EMAIL_TRANSPORT=log`) in `.env.production`, and `CF_REDIRECT_HOSTS=` in `.env`. Anything else listed is a value still to fill.
+- The first command lists exactly four lines: `HITPAY_WEBHOOK_SALT=` (filled in step 21b), `RESEND_API_KEY=` and `EMAIL_FROM=` (both fine while `EMAIL_TRANSPORT=log`) in `.env.production`, and `CF_REDIRECT_HOSTS=` in `.env`. Anything else listed is a value still to fill.
 - `HITPAY_API_BASE=https://api.sandbox.hit-pay.com`, `EMAIL_TRANSPORT=log`, `MEDIA_DRIVER=r2`, `R2_BUCKET=cf-photos`, `SITE_INDEXABLE=false`.
 - `.env` shows `CF_IMAGE_TAG=<TAG>`, `CF_SITE_HOST=staging.coralfanatics.com.sg` (no `https://`, no `/`), `CF_REDIRECT_HOSTS=`.
 - `compose settings OK`.
@@ -524,7 +560,7 @@ You should see: one or two Cloudflare addresses (they start `104.` or `172.6`/`1
 
 ## 21. Start everything and check the certificate
 
-**Check first that Caddy can write its certificate folder.** Caddy runs as an ordinary user (uid 1000), and Docker may create its folders owned by root. On the server (as deploy):
+**Check first that Caddy can write its certificate folder.** Caddy runs as an ordinary user (uid 1000), and Docker creates its folders owned by root. From 8 Dec 2026 the compose file fixes this itself on every start (the short-lived `caddy-volumes` service), so with a newer version the check below only confirms it; older versions needed the `chown` line once. On the server (as deploy):
 
 ```bash
 dc run --rm --no-deps --entrypoint sh caddy -c 'touch /data/.w /config/.w && echo caddy folders writable'
@@ -543,7 +579,7 @@ dc up -d
 dc ps
 ```
 
-You should see: `app` `Up … (healthy)` after about 30 seconds (run `dc ps` again if it says `starting`), `worker` `Up`, `db` `Up … (healthy)`, `caddy` `Up`.
+You should see: `app` `Up … (healthy)` after about 30 seconds (run `dc ps` again if it says `starting`), `worker` `Up`, `db` `Up … (healthy)`, `caddy` `Up`. (`dc ps -a` also lists `caddy-volumes` as `Exited (0)`: that is right, it only runs for a moment.)
 
 **The certificate** (it takes a minute or so):
 
@@ -568,6 +604,32 @@ If it goes wrong:
 - **`301` or `308`**, or "too many redirects" in a browser: the SSL mode isn't Full (strict) (step 18). With Flexible or Automatic, Cloudflare talks to Caddy over plain HTTP and Caddy redirects it to HTTPS for ever.
 - **`521` or `522`:** Cloudflare can't reach the droplet. Check the Cloud Firewall (step 2) and `dc ps`.
 - **`app` unhealthy:** `dc logs app` names the setting it can't run with. Fix it in `/opt/coralfanatics/deploy/.env.production`, then `dc up -d app worker`.
+
+## 21b. HitPay sandbox: the webhook endpoint and its salt
+
+Only now: HitPay refuses an address it can't find ("hostname for url could not be resolved").
+
+In the HitPay **sandbox** dashboard:
+
+1. **Developers > Webhook Endpoints > Add:** URL `https://staging.coralfanatics.com.sg/api/webhooks/hitpay`. Subscribe it to **both** `payment_request.completed` **and** `payment_request.failed`. With only "completed", "Payment didn't go through" and **Try again** never show to shoppers.
+2. Click the new endpoint to open its own page, and copy its **salt** with the copy button (don't retype it: a capital `I` and a small `l` look the same there). That is `<HITPAY_SANDBOX_WEBHOOK_SALT>`. Save it in the password manager.
+
+**Which salt:** the one on the webhook endpoint's own page (**Developers > Webhook Endpoints** > click the endpoint), **not** the salt on the **API Keys** page. The API Keys salt is for HitPay's older webhooks, and the dashboard's wording there ("the salt to verify webhook signatures") makes it easy to pick by mistake. With the wrong one, every payment stays unpaid and `dc logs app` shows `refused a webhook with a bad signature`.
+
+On the server (as deploy):
+
+```bash
+nano /opt/coralfanatics/deploy/.env.production
+```
+
+Set `HITPAY_WEBHOOK_SALT=<HITPAY_SANDBOX_WEBHOOK_SALT>` (no quotes, no spaces). Then:
+
+```bash
+dc up -d --force-recreate app worker
+dc exec app sh -c 'printf %s "$HITPAY_WEBHOOK_SALT" | wc -c'
+```
+
+You should see: the number of characters in the salt (HitPay's are 64), never `0`. (`dc restart` would **not** pick up the change; `up -d` does.) Step 28 proves the salt is right.
 
 ## 22. DigitalOcean Cloud Firewall, second part: the website from Cloudflare only
 
@@ -743,18 +805,27 @@ In the admin:
 As a shopper (a private window, through the Access PIN):
 
 3. Find the product (search `TEST payment`), add it to the bag, checkout, choose **Collect from** an outlet (no delivery fee), your own email, and pay.
-4. On HitPay's sandbox page, pay with a test card from HitPay's sandbox documentation.
+4. On HitPay's sandbox page, pay with what the sandbox offers: PayNow (scan the QR code with your phone camera to fake a payment), or, if the sandbox shows cards, the test card `4242 4242 4242 4242` with any future expiry and any CVC. The shop's sandbox account showed **PayNow only** on 7 Dec 2026, while the live account offers cards and Atome; that's fine, because every method comes back through the same webhook. Cards and Atome are checked on launch day instead (launch switch, step 10).
 
 You should see: you come back to `https://staging.coralfanatics.com.sg/checkout/return…` and the confirmation shows the order as **paid** within a few seconds. In the admin, **Orders** lists it as paid; **System** lists the webhook as processed, with **no** "Refused (signature didn't match)". The order email is in the worker's log (`dc logs worker 2>&1 | grep -i email | tail -n 5` on the server), not in your inbox, while `EMAIL_TRANSPORT=log`.
 
-Then try a failure: buy again (receive 1 more first), and on HitPay's page cancel or use a failing test card. You should see "Payment didn't go through" and **Try again**.
+Then try a failure: buy again (receive 1 more first), and on HitPay's page cancel (or use the declined test card `4000 0000 0000 0002` if cards are shown). You should see "Payment didn't go through" and **Try again**.
 
 Finally set the product's status to **Archived**.
 
 If it goes wrong:
 
-- **The order stays unpaid:** the webhook Bypass application is missing (step 19, item 3), or the endpoint URL or salt is wrong (step 14). Cloudflare **Security > Events** shows blocked calls.
-- **"Refused (signature didn't match)" in System:** the salt in `HITPAY_WEBHOOK_SALT` isn't the endpoint's salt, or HitPay signs differently from what the shop expects; the latter needs a code fix in `src/modules/payments/signature.ts`.
+- **HitPay shows the payment as succeeded, but the order stays unpaid** ("Checking your payment" never changes). On the server:
+
+  ```bash
+  dc logs --since 15m app 2>&1 | grep -i '\[webhook\]'
+  ```
+
+  - **Nothing printed:** the webhook never arrived. The endpoint is missing in HitPay (step 21b), or Cloudflare blocked it: the Bypass application (step 19, item 3); **Security > Events** shows blocked calls.
+  - **`refused a webhook with a bad signature`:** the salt is wrong. Almost always it's the API Keys page's salt instead of the endpoint's own (step 21b). The shop's signature check itself was confirmed against the real HitPay sandbox on 7 Dec 2026.
+  - **`webhook salt not configured`:** `HITPAY_WEBHOOK_SALT` is empty (step 21b).
+
+  Once fixed, HitPay retries the missed webhook. If the hold had already ended, that order turns paid with "Paid after the hold expired" in **Needs review**: expected, and test orders are cleared at launch. Place a new order to test.
 - **The return page says "No order to show":** look at the address HitPay sent you back to. If it has a second `?` (`?order=CF-…?reference=…`), the return address needs a code fix.
 
 ## 29. Photo inbox: an upload to R2
