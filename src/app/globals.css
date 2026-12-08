@@ -833,6 +833,98 @@ html {
   border: 1px solid currentColor;
   background: transparent;
 }
+/*
+ * The "Available" pulse (livelier look, part F; StatusFlip.tsx `live`): a soft ring grows from the dot and fades,
+ * only while the label shows Available on the coral's own page, and only while it is on screen (data-pulse="on").
+ * The dot keeps the Available tone's own green (currentColor), never gold. Transform and opacity only; no pulse under
+ * reduced motion.
+ */
+.flip-dot-pulse {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-pulse="on"] .flip-dot-pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: currentColor;
+    animation: available-pulse 2.4s var(--ease-reef-slow) infinite;
+  }
+}
+@keyframes available-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+/*
+ * Care bars and the size bar on the coral page (livelier look, part F; SpecimenFacts.tsx). Decoration beside the
+ * shop's words: segments that fill left to right once the list comes into view (data-fill, set by the script only
+ * when the list starts below the screen), and a plain scale with the piece drawn on it. Drawn full without
+ * JavaScript and under reduced motion. Transform only; blue light, never gold or lime.
+ */
+.care-bar {
+  display: inline-grid;
+  width: 4.5rem;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 3px;
+}
+.care-bar i {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--color-line);
+}
+.care-bar i[data-on]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--color-glow), var(--color-link));
+  transform-origin: left center;
+}
+.size-bar {
+  position: relative;
+  flex-basis: 100%;
+  height: 22px;
+  margin-top: 10px;
+}
+.size-bar-scale {
+  position: absolute;
+  inset: auto 0 0;
+  height: 8px;
+  border-bottom: 1px solid var(--color-field);
+  background: repeating-linear-gradient(90deg, var(--color-field) 0 1px, transparent 1px var(--tick));
+}
+.size-bar-piece {
+  position: absolute;
+  left: 0;
+  bottom: 12px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--color-glow), var(--color-link));
+  transform-origin: left center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-fill="pending"] .care-bar i[data-on]::after,
+  [data-fill="pending"] .size-bar-piece {
+    transform: scaleX(0);
+  }
+  [data-fill="in"] .care-bar i[data-on]::after {
+    transition: transform 260ms var(--ease-reef) calc(var(--seg, 0) * 90ms);
+  }
+  [data-fill="in"] .size-bar-piece {
+    transition: transform 900ms var(--ease-reef-slow) 150ms;
+  }
+}
 /* Logo bubbles (LogoBubbles.tsx): bubbles rise from where the logo's own bubbles sit. */
 .logo-bubbles i {
   position: absolute;

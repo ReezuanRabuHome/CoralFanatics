@@ -5,7 +5,8 @@ import { ChevronRight } from "lucide-react";
 import { formatPrice } from "@/lib/money";
 import { AddToBagButton } from "@/components/store/bag";
 import { CopyId, DetailTabs, Gallery } from "@/components/store/pdp";
-import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
+import { FulfilmentSummary } from "@/components/store/FactsGrid";
+import { SpecimenFacts } from "@/components/store/SpecimenFacts";
 import { Shelf, SpecimenCard } from "@/components/store/cards";
 import { WordsIn } from "@/components/motion/Text";
 import { StatusFlip } from "@/components/motion/StatusFlip";
@@ -130,7 +131,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
 
             <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2">
               <p className="tabular text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(s.priceCents)}</p>
-              <StatusFlip status={s.status} />
+              <StatusFlip status={s.status} live />
             </div>
             <p className="t-small mt-1 text-fg-2">One of a kind. {statusCopy[s.status]}</p>
             {s.status !== "SOLD" && (
@@ -160,7 +161,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
 
             <div className="mt-10">
               <h2 className="eyebrow mb-3">This specimen</h2>
-              <FactsGrid facts={facts} />
+              <SpecimenFacts facts={facts} />
             </div>
             <p className="t-small mt-4 text-fg-2">Photographed under reef lighting. Colours vary with your lighting and display.</p>
           </div>

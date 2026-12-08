@@ -498,6 +498,176 @@ async function payAtHitPay(page) {
     expect((await d.locator("main dl dd").first().innerText()).trim() === "6 cm", "size is not shown as typed");
   });
 
+  await check(
+    "Phone gallery: several photos swipe sideways with dots that follow (Photo 2 of 3); one photo has no dots; desktop shows one at a time",
+    async () => {
+      // The TEST seed gives each item at most one real photo; a coral without one (CF-SPS-0142) shows the three labelled
+      // placeholder slots, which is the several-photo case. CF-SPS-0146 has one photo.
+      const g = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+      watch(g);
+      await g.goto(BASE + "/corals/sps/fox-flame-acropora/cf-sps-0142", { waitUntil: "load" });
+      const track = g.locator("main [data-gallery]");
+      const r = await track.evaluate((el) => ({
+        ox: getComputedStyle(el).overflowX,
+        snap: getComputedStyle(el).scrollSnapType,
+        wide: el.scrollWidth > el.clientWidth + 10,
+      }));
+      expect(r.ox === "auto" && r.snap.startsWith("x") && r.wide, `the row doesn't scroll sideways: ${JSON.stringify(r)}`);
+      const dots = g.locator("main [data-gallery-dots] button");
+      expect((await dots.count()) === 3, `${await dots.count()} dots`);
+      expect((await dots.nth(1).getAttribute("aria-label")) === "Photo 2 of 3", `dot reads "${await dots.nth(1).getAttribute("aria-label")}"`);
+      expect((await dots.nth(0).getAttribute("aria-current")) === "true", "the first dot isn't current");
+      // A swipe is a scroll of the row: the dot follows it.
+      await track.evaluate((el) => el.scrollTo({ left: el.clientWidth, behavior: "auto" }));
+      await g.waitForFunction(() => document.querySelectorAll("main [data-gallery-dots] button")[1]?.getAttribute("aria-current") === "true", null, {
+        timeout: 2000,
+      });
+      // A dot scrolls the row to its photo, and that photo is the one that would fly to the bag.
+      await dots.nth(2).click();
+      await g.waitForFunction(
+        () => {
+          const el = document.querySelector("main [data-gallery]");
+          return el && Math.abs(el.scrollLeft - 2 * el.clientWidth) < 4;
+        },
+        null,
+        { timeout: 3000 },
+      );
+      expect(
+        await g.evaluate(() => [...document.querySelectorAll("main [data-gallery] > div")].indexOf(document.querySelector("[data-fly-source]")) === 2),
+        "the fly source isn't the photo showing",
+      );
+      expect(await g.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
+      const { violations } = await new AxeBuilder({ page: g }).include("main [data-gallery]").include("main [data-gallery-dots]").analyze();
+      const bad = violations.filter(
+        (v) =>
+          (v.impact === "serious" || v.impact === "critical") &&
+          !(v.id === "color-contrast" && v.nodes.every((n) => />Photo placeholder<\/span>/.test(n.html))),
+      );
+      expect(bad.length === 0, `axe: ${bad.map((v) => v.id).join(", ")}`);
+      await g.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+      expect((await g.locator("main [data-gallery-dots]").count()) === 0, "one photo shows dots");
+      expect((await g.locator("main [data-gallery] img").count()) === 1, "one photo, but more images in the row");
+      await g.close();
+      await d.goto(BASE + "/corals/sps/fox-flame-acropora/cf-sps-0142", { waitUntil: "load" });
+      expect((await d.locator("main [data-gallery]").evaluate((el) => getComputedStyle(el).overflowX)) === "hidden", "the desktop gallery scrolls freely");
+      await d.getByRole("button", { name: "Photo 2 of 3" }).click();
+      await d.waitForTimeout(100);
+      expect(await d.locator("main [data-gallery]").evaluate((el) => Math.abs(el.scrollLeft - el.clientWidth) < 4), "the desktop dot didn't switch the photo");
+    },
+  );
+
+  await check(
+    "Care bars sit beside the words, hidden from screen readers, filled by level, and fill once in view; a size bar marks the size; under reduced motion they are full at once",
+    async () => {
+      const c = await (await newVisitor({ ...devices["iPhone 13"] })).newPage();
+      watch(c);
+      await c.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+      await c.waitForTimeout(300);
+      const facts = c.locator("main [data-specimen-facts]");
+      expect((await facts.getAttribute("data-fill")) === "pending", "the bars below the screen aren't waiting to fill");
+      const rows = await facts.evaluate((dl) =>
+        [...dl.querySelectorAll("dd")]
+          .filter((dd) => dd.querySelector("[data-care-bar]"))
+          .map((dd) => {
+            const bar = dd.querySelector("[data-care-bar]");
+            return {
+              words: dd.innerText.trim(),
+              hidden: bar.getAttribute("aria-hidden"),
+              on: bar.querySelectorAll("i[data-on]").length,
+              of: bar.children.length,
+            };
+          }),
+      );
+      // Lime Acropora (TEST seed): High lighting, Medium–High flow, Expert care, Moderate growth. Placement gets no bar.
+      expect(
+        JSON.stringify(rows) ===
+          JSON.stringify([
+            { words: "High", hidden: "true", on: 5, of: 5 },
+            { words: "Medium–High", hidden: "true", on: 4, of: 5 },
+            { words: "Expert", hidden: "true", on: 3, of: 3 },
+            { words: "Moderate", hidden: "true", on: 2, of: 3 },
+          ]),
+        `care bars: ${JSON.stringify(rows)}`,
+      );
+      const size = c.locator("main [data-size-bar]");
+      expect((await size.getAttribute("aria-hidden")) === "true", "the size bar isn't hidden from screen readers");
+      expect((await size.innerText()).trim() === "", "the size bar has text of its own");
+      await facts.scrollIntoViewIfNeeded();
+      await c.waitForFunction(() => document.querySelector("main [data-specimen-facts]")?.getAttribute("data-fill") === "in", null, { timeout: 3000 });
+      await c.waitForTimeout(1300);
+      const full = await c.evaluate(() => ({
+        bar: getComputedStyle(document.querySelector("main [data-care-bar] i[data-on]"), "::after").transform,
+        piece: getComputedStyle(document.querySelector("main .size-bar-piece")).transform,
+        width: document.querySelector("main .size-bar-piece").style.width,
+      }));
+      expect(
+        /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(full.bar) && /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(full.piece),
+        `bars didn't fill: ${JSON.stringify(full)}`,
+      );
+      expect(full.width === "60%", `6 cm is drawn at ${full.width} of a 10 cm scale`);
+      await c.close();
+      const rm = await (await newVisitor({ ...devices["iPhone 13"], reducedMotion: "reduce" })).newPage();
+      await rm.goto(BASE + "/corals/sps/lime-acropora/cf-sps-0146", { waitUntil: "load" });
+      await rm.waitForTimeout(300);
+      expect((await rm.locator("main [data-specimen-facts]").getAttribute("data-fill")) === null, "under reduced motion the bars wait to fill");
+      await rm.close();
+    },
+  );
+
+  await check("The Available dot pulses only on a piece that is available (not reserved or sold), and not under reduced motion", async () => {
+    const seen = new Set();
+    for (const path of [
+      "/corals/sps/walt-disney-acropora/cf-sps-0141",
+      "/corals/sps/fox-flame-acropora/cf-sps-0139",
+      "/corals/sps/strawberry-shortcake-acropora/cf-sps-0131",
+    ]) {
+      await d.goto(BASE + path, { waitUntil: "load" });
+      const flip = d.locator("main [data-status-flip]").first();
+      const status = await flip.getAttribute("data-status");
+      seen.add(status === "AVAILABLE" ? "available" : "not");
+      await d.waitForTimeout(200);
+      const pulse = await flip.evaluate((el) => {
+        const dot = el.querySelector(".flip-dot-pulse");
+        return { on: el.getAttribute("data-pulse"), anim: dot ? getComputedStyle(dot, "::after").animationName : "" };
+      });
+      if (status === "AVAILABLE") expect(pulse.on === "on" && pulse.anim === "available-pulse", `${path}: no pulse while available (${JSON.stringify(pulse)})`);
+      else expect(pulse.on === null && pulse.anim === "", `${path}: a ${status} piece pulses`);
+    }
+    expect(seen.size === 2, "the pages didn't show both an available and an unavailable piece");
+    const rm = await (await newVisitor({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })).newPage();
+    await rm.goto(BASE + "/corals/sps/walt-disney-acropora/cf-sps-0141", { waitUntil: "load" });
+    const anim = await rm.locator("main .flip-dot-pulse").evaluate((dot) => getComputedStyle(dot, "::after").animationName);
+    expect(anim === "none", `under reduced motion the dot still pulses (${anim})`);
+    await rm.close();
+  });
+
+  await check("After a coral's quick add, Escape closes the bag and gives focus to the card's link (the button is now 'in your bag')", async () => {
+    const k = await (await newVisitor({ viewport: { width: 1440, height: 900 } })).newPage();
+    watch(k);
+    await k.goto(BASE + "/corals/sps", { waitUntil: "load" });
+    // The card is pinned by its link: once added, its button is disabled and a "first enabled" filter moves on.
+    const href = await k
+      .locator("main [data-card]")
+      .filter({ has: k.locator("[data-quick-add]:not([disabled])") })
+      .first()
+      .locator("a.card")
+      .getAttribute("href");
+    const card = k.locator("main [data-card]").filter({ has: k.locator(`a.card[href="${href}"]`) });
+    await card.locator("a.card").focus();
+    await k.keyboard.press("Tab");
+    await k.keyboard.press("Enter");
+    await k.getByRole("dialog", { name: "Your bag" }).waitFor();
+    await k.waitForTimeout(400);
+    await k.keyboard.press("Escape");
+    await k.waitForTimeout(400);
+    expect(await card.locator("[data-quick-add]").isDisabled(), "the quick add button didn't become 'in your bag'");
+    expect(
+      await card.locator("a.card").evaluate((a) => a === document.activeElement),
+      `focus went to ${await k.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`,
+    );
+    await k.close();
+  });
+
   await check("A coral page opens from a wrong-case address by redirecting to the canonical one", async () => {
     const res = await d.goto(BASE + "/corals/sps/lime-acropora/CF-SPS-0146", { waitUntil: "load" });
     expect(new URL(d.url()).pathname === "/corals/sps/lime-acropora/cf-sps-0146", `ended on ${d.url()}`);
