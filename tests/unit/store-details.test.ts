@@ -10,7 +10,7 @@ vi.mock("next/server", () => ({ connection: async () => {} }));
 // The read module's database client is never reached here: every read is handed in.
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
-const { DEFAULT_STORE_DETAILS, deliveryFeeText, fulfilmentTexts, readStored, storeDetailsForm, toForm, withDefaults } =
+const { DEFAULT_STORE_DETAILS, deliveryFeeText, fulfilmentTexts, readStored, storeDetailsForm, toForm, whatsappLink, withDefaults } =
   await import("@/modules/store-details/rules");
 const { storeDetailsIfAvailable } = await import("@/modules/store-details/read");
 
@@ -119,6 +119,31 @@ describe("store details", () => {
     const texts = fulfilmentTexts(d);
     expect(texts.delivery.detail).toBe("Scheduled livestock delivery: S$15, free from S$200. Delivery days: Tuesdays and Fridays.");
     expect(texts.deliveryDryGoods.detail).toBe("Delivered to your door: S$15, free from S$200. Delivery days: Tuesdays and Fridays.");
+  });
+});
+
+describe("store details: small fixes from the final review", () => {
+  test("a WhatsApp number without its country code is taken as a Singapore number", () => {
+    expect(whatsappLink("9123 4567")).toBe("https://wa.me/6591234567");
+    expect(whatsappLink("8123-4567")).toBe("https://wa.me/6581234567");
+    expect(whatsappLink("+65 9123 4567")).toBe("https://wa.me/6591234567");
+    expect(whatsappLink("65 9123 4567")).toBe("https://wa.me/6591234567");
+    expect(whatsappLink("+60 12 345 6789")).toBe("https://wa.me/60123456789");
+    // A local landline isn't a WhatsApp mobile: its digits are kept as typed.
+    expect(whatsappLink("6123 4567")).toBe("https://wa.me/61234567");
+  });
+
+  test("delivery days ending in a full stop don't print two", () => {
+    expect(form({ deliveryDays: " Tuesdays and Fridays. " })).toEqual({ success: true, data: { deliveryDays: "Tuesdays and Fridays" } });
+    // Only full stops is a blank: the field reads its default.
+    expect(form({ deliveryDays: ". ." })).toEqual({ success: true, data: {} });
+    // A value already stored with its full stop reads without it.
+    const stored = readStored({ deliveryDays: "Tuesdays and Fridays.." });
+    expect(stored).toEqual({ deliveryDays: "Tuesdays and Fridays" });
+    expect(readStored({ deliveryDays: "." })).toEqual({});
+    const texts = fulfilmentTexts(withDefaults(stored));
+    expect(texts.delivery.detail).toBe("Scheduled livestock delivery: S$15, free from S$200. Delivery days: Tuesdays and Fridays.");
+    expect(fulfilmentTexts(withDefaults({ deliveryDays: "Tuesdays." })).delivery.detail).not.toContain("..");
   });
 });
 

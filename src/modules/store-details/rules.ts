@@ -146,6 +146,8 @@ const typed = (check: (s: string) => boolean, message: string) =>
     .refine((s) => s === "" || check(s), message)
     .transform((s) => s || undefined);
 const text = () => typed((s) => s.length <= MAX_TEXT, MESSAGES.text);
+/** "Tuesdays and Fridays." → "Tuesdays and Fridays": the shop's sentences add their own full stop. */
+const noEndStop = (s: string) => s.replace(/[.\s]+$/, "");
 const dollars = (max: number, message: string) =>
   z
     .string(INVALID)
@@ -203,7 +205,7 @@ export const storeDetailsForm: z.ZodType<StoredStoreDetails> = z
       whatsapp: typed((s) => PHONE.test(s), MESSAGES.whatsapp),
       social: socialRows,
       legalName: text(),
-      deliveryDays: text(),
+      deliveryDays: text().transform((s) => (s && noEndStop(s)) || undefined),
       deliverySlots: slotRows,
       // One blank and one filled stores the filled one; the other reads its default.
       deliveryFee: dollars(MAX_FEE_CENTS, MESSAGES.fee),
@@ -227,7 +229,8 @@ const STORED: Record<StoreField, z.ZodType> = {
     .min(1)
     .max(MAX_SOCIAL_LINKS),
   legalName: storedText,
-  deliveryDays: storedText,
+  // A value saved before the full stop was taken off reads without it.
+  deliveryDays: z.string().transform(noEndStop).pipe(storedText),
   deliverySlots: z
     .array(z.string().refine((s) => normaliseSlot(s) === s))
     .min(1)
@@ -259,7 +262,7 @@ export function withDefaults(stored: StoredStoreDetails): StoreDetails {
     whatsapp: stored.whatsapp ?? store.whatsapp,
     social: (stored.social ?? store.social).map((s) => ({ ...s })),
     legalName: stored.legalName ?? store.legalName,
-    deliveryDays: stored.deliveryDays ?? null,
+    deliveryDays: (stored.deliveryDays && noEndStop(stored.deliveryDays)) || null,
     deliverySlots: [...(stored.deliverySlots ?? fulfilment.deliverySlots)],
     deliveryFee: {
       feeCents: stored.deliveryFeeCents ?? fulfilment.deliveryFee.feeCents,
@@ -302,6 +305,16 @@ export function toForm(stored: StoredStoreDetails): StoreDetailsFormValues {
 }
 
 // ── The shop's words ──
+
+/**
+ * The footer's WhatsApp link. wa.me wants digits only, with the country code: an 8-digit number starting with 8 or 9
+ * and no country code is a Singapore mobile, so it gets 65 in front; anything else keeps its digits as typed.
+ */
+export function whatsappLink(number: string): string {
+  const digits = number.replace(/\D/g, "");
+  const local = !number.trim().startsWith("+") && /^[89]\d{7}$/.test(digits);
+  return `https://wa.me/${local ? `65${digits}` : digits}`;
+}
 
 /** "S$15, free from S$200"; "S$15" when free-from is 0 (never free); "free" when the fee is 0. */
 export function deliveryFeeText(fee: DeliveryFee): string {

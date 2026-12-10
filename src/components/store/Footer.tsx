@@ -2,7 +2,7 @@ import Link from "next/link";
 import { groupLabel, groupShown, type ShopGroup } from "@/lib/shop-groups";
 import { storeAddressLines, storeHoursLines, type OutletFacts } from "@/lib/stores";
 import { LogoBubbles } from "@/components/motion/LogoBubbles";
-import type { StoreDetails } from "@/modules/store-details/rules";
+import { whatsappLink, type StoreDetails } from "@/modules/store-details/rules";
 
 type Col = { title: string; links: [string, string][] };
 
@@ -46,9 +46,6 @@ function columnsFor(groups: ShopGroup[]): Col[] {
   return cols.filter((c): c is Col => c !== false);
 }
 
-/** wa.me wants the number as digits only, with the country code and no "+". */
-const whatsappHref = (number: string) => `https://wa.me/${number.replace(/\D/g, "")}`;
-
 /**
  * Compact actinic footer: small type, hairline dividers, the logo with its bubbles. The phone, WhatsApp and social links
  * are the Owner's Store details; WhatsApp and the social links show only once saved.
@@ -63,7 +60,7 @@ export function Footer({
   contact: Pick<StoreDetails, "phone" | "whatsapp" | "social">;
 }) {
   const cols = columnsFor(groups);
-  const links = [...(contact.whatsapp ? [{ label: "WhatsApp", href: whatsappHref(contact.whatsapp) }] : []), ...contact.social];
+  const links = [...(contact.whatsapp ? [{ label: "WhatsApp", href: whatsappLink(contact.whatsapp) }] : []), ...contact.social];
   return (
     <footer className="border-t border-line bg-surface text-[12px] leading-[1.35] text-fg-2">
       <div className="container-wide py-10">

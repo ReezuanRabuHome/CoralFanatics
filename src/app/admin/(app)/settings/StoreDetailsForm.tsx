@@ -112,7 +112,7 @@ export function StoreDetailsForm({ initial }: { initial: StoreDetailsFormValues 
           <Field id="store-email" label="Email">
             <Input {...text("email")} type="email" autoCapitalize="none" spellCheck={false} placeholder={D.email} />
           </Field>
-          <Field id="store-whatsapp" label="WhatsApp number" hint="Leave it empty to hide WhatsApp on the shop.">
+          <Field id="store-whatsapp" label="WhatsApp number" hint="Include +65, e.g. +65 9123 4567. Leave it empty to hide WhatsApp on the shop.">
             <Input {...text("whatsapp")} type="tel" autoComplete="off" placeholder="Not shown" aria-describedby="store-whatsapp-hint" />
           </Field>
           <Field id="store-legalName" label="Legal name">
