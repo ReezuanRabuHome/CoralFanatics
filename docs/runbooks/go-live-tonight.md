@@ -68,7 +68,7 @@ Then:
 
 ```bash
 sed -i 's|^CF_IMAGE_TAG=.*|CF_IMAGE_TAG=<TAG>|' deploy/.env
-dc run --rm worker npx prisma migrate deploy      # adds the memberships tables; must end without an error
+dc run --rm worker npx prisma migrate deploy      # adds the memberships tables and the catalogue delete rule; must end without an error
 dc up -d                                           # starts the new version
 dc ps                                              # app "healthy" after a minute, worker running
 curl -fsS https://staging.coralfanatics.com.sg/api/health
@@ -118,7 +118,8 @@ If any of 1 to 5 fails, stop and fix it before going on. To go back to the old v
 
 - Real products and corals entered, with real photos; stock and corals at the right outlet (**Move to outlet**, **Move** on Inventory).
 - Current members entered, each with their real code (**Customers > Members**).
-- The owner has read the policy pages and the contact details on the shop and accepts what customers will see tonight (anything still "to be confirmed" shows to shoppers).
+- The owner enters the shop's phone, email, WhatsApp, social links, legal name, delivery days and times, and the policy blanks in **Settings → Store details**, then checks the footer, a policy page and the checkout's delivery line.
+- The owner has read the policy pages and the contact details on the shop and accepts what customers will see tonight (anything left empty in Store details still shows "to be confirmed" to shoppers).
 - The owner writes down any test order they want to remember: every test order is cleared at the switch.
 
 ## Part 6. Live HitPay (with the owner, in the live HitPay dashboard)

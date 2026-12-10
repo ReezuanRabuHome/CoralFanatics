@@ -877,6 +877,67 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     await p.close();
   });
 
+  // ── Deleting (owner controls, 10 Dec): Owner and Developer only; anything an order or a hold points at stays ──
+  const deleter = await fresh(ipad);
+  await signIn(deleter, "owner@e2e.test");
+
+  await check("The Owner deletes a never-ordered product from its editor, and deletes one size of another", async () => {
+    // One size of the journey's product (never ordered; its stock and history go with it).
+    await go(deleter, needUrl());
+    await size(deleter, 2).getByLabel("Size name").waitFor();
+    const sizeName = await size(deleter, 2).getByLabel("Size name").inputValue();
+    await size(deleter, 2).getByRole("button", { name: "Delete size" }).click();
+    const sizeDialog = deleter.getByRole("dialog", { name: `Delete ${sizeName}?` });
+    await sizeDialog.getByRole("button", { name: "Delete size" }).click();
+    await sizeDialog.waitFor({ state: "detached" });
+    await size(deleter, 2).waitFor({ state: "detached" });
+    await go(deleter, needUrl());
+    expect((await deleter.getByRole("group", { name: "Size 2", exact: true }).count()) === 0, "the deleted size came back after a reload");
+    // The last size can't go (delete the product instead), so it offers no Delete size.
+    expect((await size(deleter, 1).getByRole("button", { name: "Delete size" }).count()) === 0, "the last size offers Delete size");
+    // Then a whole product: Tuxedo Urchin was never ordered.
+    await go(deleter, BASE + "/admin/products?status=ALL&view=table&q=Tuxedo");
+    await deleter.locator("tr[data-product-id] td:nth-child(3) a", { hasText: "Tuxedo Urchin" }).click();
+    await deleter.getByRole("heading", { level: 1, name: "Tuxedo Urchin" }).waitFor();
+    await deleter.waitForFunction(() => document.querySelector('[data-hydrates][data-ready="true"]'));
+    await deleter.getByRole("button", { name: "Delete product" }).click();
+    const dialog = deleter.getByRole("dialog", { name: "Delete Tuxedo Urchin?" });
+    await dialog.getByRole("button", { name: "Delete product" }).click();
+    await deleter.waitForURL(/\/admin\/products$/);
+    await go(deleter, BASE + "/admin/products?status=ALL&view=table");
+    expect(!(await shownNames(deleter)).includes("Tuxedo Urchin"), "the deleted product is still listed");
+    // An ordered product says why it stays instead of offering the button.
+    await go(deleter, BASE + "/admin/products?status=ALL&view=table&q=Emerald");
+    await deleter.locator("tr[data-product-id] td:nth-child(3) a", { hasText: "Emerald Crab" }).click();
+    await deleter.getByRole("heading", { level: 1, name: "Emerald Crab" }).waitFor();
+    await deleter.getByText(/^In \d+ orders?, so it can only be archived\.$/).waitFor();
+    expect((await deleter.getByRole("button", { name: "Delete product" }).count()) === 0, "an ordered product offers Delete product");
+    await noSidewaysScroll(deleter, "product editor with its Danger section on iPad");
+  });
+
+  await check("Bulk delete deletes the allowed products and lists the ones kept, with why", async () => {
+    const p = await fresh(phone);
+    await signIn(p, "owner@e2e.test");
+    await go(p, BASE + "/admin/products?status=ALL&view=table");
+    // Six-line Wrasse and Skunk Cleaner Shrimp were never ordered; Regal Blue Tang was.
+    for (const n of ["Six-line Wrasse", "Skunk Cleaner Shrimp", "Regal Blue Tang"]) await p.getByRole("checkbox", { name: `Select ${n}`, exact: true }).check();
+    const bar = p.getByRole("region", { name: "Bulk actions" });
+    await bar.getByText("3 selected").waitFor();
+    await bar.getByRole("button", { name: "Delete", exact: true }).click();
+    const confirm = p.getByRole("dialog", { name: "Delete 3 products?" });
+    await confirm.getByText("Products that were ordered or are held stay, and you'll see which.").waitFor();
+    await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+    await bar.getByText("2 products deleted.").waitFor();
+    await bar.getByText("1 skipped:").waitFor();
+    // The summary uses its short words for each reason, as bulk Publish does ("No photo").
+    await bar.getByText("Regal Blue Tang: In orders", { exact: true }).waitFor();
+    await p.getByRole("checkbox", { name: "Select Six-line Wrasse", exact: true }).waitFor({ state: "detached" });
+    const names = await shownNames(p);
+    expect(!names.includes("Six-line Wrasse") && !names.includes("Skunk Cleaner Shrimp"), "a deleted product is still listed");
+    expect(names.includes("Regal Blue Tang"), "the ordered product was deleted");
+    await noSidewaysScroll(p, "bulk delete summary on a phone");
+  });
+
   await check("No JavaScript errors during the product journeys", async () => {
     const all = [...errors, ...strayLoadFailed()];
     expect(all.length === 0, all.slice(0, 3).join(" | "));

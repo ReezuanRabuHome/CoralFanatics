@@ -43,6 +43,8 @@ Equipment, additives, food, and fish and invertebrates sold by quantity are prod
 
 Stock at the other outlet is added with **Receive stock** (see "Receiving a delivery").
 
+Only the Owner deletes. To take something off the shop, archive a product or hide a category; the Owner can delete it later if nothing depends on it.
+
 ## Photo inbox
 
 Use the inbox to put many photos on the site first and turn them into corals and products later. Everyone who adds items sees the same inbox, so the Owner can upload on a phone and Staff can name the photos later on the shop computer. Inbox photos are never shown on the shop.

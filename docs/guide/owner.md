@@ -45,7 +45,7 @@ Also on Settings:
 
 - **Notifications:** the email addresses that get the shop's "New order" and "Order … needs a look" emails, one per line, up to 5. **Save at least one before taking real orders**; until then those emails go nowhere.
 - **Payments:** whether HitPay is "Live" or "Sandbox", and whether the key and salt are set (never their values), with the last webhook received.
-- **Store details, fulfilment and policies:** read-only for now. The two stores' addresses and opening hours are **Confirmed**. Anything marked **To be confirmed** is still waiting for your answer, including which store handles collections.
+- **Store details:** the shop's phone, email, links, delivery and policy blanks (see "Store details" below). Under **Not changed here** are the facts set elsewhere: the shop name and website, each outlet (change it in **Outlets**) and the checkout hold.
 
 ## Outlets
 
@@ -55,7 +55,19 @@ Also on Settings:
 - **Edit:** change any of these. Opening hours set the collection times shoppers can choose: each open day is split in two at about its middle (12pm to 8pm gives 12:00 – 16:00 and 16:00 – 20:00), and same-day collection closes 2 hours before a time ends.
 - **Close outlet:** shoppers stop seeing it and can't collect there; its history stays. It can only be closed once it holds no corals and no stock and has no collections waiting: the message says what is still there, so Staff can move it first. **Reopen** brings it back.
 
-Every change is in the audit log. The delivery fee is set in the code (S$15, free from S$200 of items), not here.
+Every change is in the audit log. The delivery fee is in **Store details** (next section), not here.
+
+## Store details
+
+**Settings > Store details** holds what the shop, checkout, emails and policy pages say about the shop. Only the Owner sees it. Each box shows in grey what the shop shows while it is empty, so a box you leave empty keeps saying "to be confirmed" on the shop, exactly as today.
+
+- **Shop:** the **Phone** (in the footer, on the order confirmation, in the order emails and on the policy pages) and the **Email** (on the confirmation, in the emails and on the policy pages; it is also where the shop's own new-order emails go until you save addresses under **Notifications**); the **WhatsApp number** and up to 5 **Social links** (a name such as Instagram and an address starting with `https://`), which show in the footer only once saved; and the **Legal name** used in the terms of sale.
+- **Delivery:** the **Delivery days** in words (for example "Tuesdays and Fridays"; the checkout still offers the next six days), the **Delivery times** shoppers choose from, the **Delivery fee** and **Free delivery from**. A free-from of 0 means delivery is never free; a fee of 0 means delivery is always free.
+- **Policy blanks:** the values the draft policies leave open: how long a paid order waits for collection, the livestock report window and remedy, the returns window, how long records are kept, and the Data Protection Officer. The policy wording itself stays as drafted; a saved value shows without "(to be confirmed)".
+
+Press **Save store details**. The shop shows the change within a few seconds. A fee change applies to orders placed after it: an order already waiting for payment keeps the fee it was given. Every save is in the audit log with what changed.
+
+After saving, open the shop and check the footer, a policy page and the checkout's delivery line.
 
 ## Memberships
 
@@ -72,6 +84,21 @@ Members and how Staff add, renew and end them are in the daily guide ("Members")
 Every change to a membership is in the audit log, with which details changed but not the details themselves.
 
 The Sales by section report shows member discounts in its **Discounts** row and counts the **Orders with a member code**. The Orders export has each order's **Discount** and **Member code**.
+
+## Deleting from the catalogue
+
+Only the Owner (and the Developer) can delete. Staff archive products and hide categories instead, and you can delete later. A delete is for good: it can't be undone, and it is in the audit log with what went.
+
+Anything an order points at can only be archived, so past orders, receipts and the reports always read the same. What can go:
+
+- **A category** with nothing in it (no sub-categories, no products or corals): the bin next to it on **Categories**. Otherwise it says how many items to move or delete first. The four groups (Corals, Marine life, Equipment, Additives) can't be deleted: **Rename** one, or hide it with the eye button, and the shop's menu follows.
+- **A brand** no product uses: **Delete** on **Brands**. A used brand's Delete is greyed out and says how many products use it.
+- **A species** with no corals and no orders: **Danger** at the bottom of the species page. Otherwise it says how many corals to delete or move first.
+- **A product** never ordered and not in a checkout right now: **Danger** at the bottom of the product's page, which removes its sizes, its stock at every outlet, its stock history and its photos. Save any changes first. On the **Products** list you can also tick several and press **Delete**: the ones that can go are deleted, and the summary lists the ones kept, with why.
+- **A size** never ordered and not in a checkout: **Delete size** on that size. A product's last size can't go: delete the product instead.
+- **A coral or unique piece** that isn't in an order, isn't held in a checkout and wasn't sold in store (a sale in store stays as its record; a lost piece can go): **Danger** on its page. A draft that was never published is discarded with **Discard draft** as before.
+
+A deleted coral's ID is never used again: the next coral gets the next number.
 
 ## Refunds and cancellations
 

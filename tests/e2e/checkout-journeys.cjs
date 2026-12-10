@@ -895,6 +895,41 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     }
   });
 
+  /* ───────── Store details (owner controls): the Owner's delivery fee is what checkout shows and charges ───────── */
+  await check("A delivery fee saved in Store details is what checkout shows and charges", async () => {
+    // As the Owner's Settings save would store it: S$12, free from S$300. The shop reads it through a 5-second cache.
+    await q(`INSERT INTO "Setting" (key, value, "updatedAt") VALUES ('store', $1::jsonb, now())`, [
+      JSON.stringify({ deliveryFeeCents: 1200, freeFromCents: 30000 }),
+    ]);
+    try {
+      await sleep(6000);
+      const p = await fresh(desktop);
+      await addToBag(p, "/equipment/alkalinity-test-kit", { name: "Alkalinity Test Kit" });
+      await toCheckout(p);
+      await p.getByText("Deliver to me").click();
+      expect((await p.getByText("S$12, free from S$300").count()) === 1, "the delivery choice doesn't show the saved fee rule");
+      const delivery = p.locator("form aside dl > div").filter({ has: p.locator("dt", { hasText: /^Delivery$/ }) });
+      expect((await delivery.locator("dd").innerText()).trim() === money(1200), `the Delivery line says ${await delivery.locator("dd").innerText()}`);
+      await p.getByTestId("free-delivery").getByText("Free delivery from S$300").waitFor();
+      await fillContact(p, { email: "storefee@example.com", name: "Lim Hui Min" });
+      await p.fill("#postal", "018956");
+      await p.fill("#street", "10 Bayfront Avenue");
+      await p.getByRole("button", { name: `Pay ${money(3600 + 1200)}` }).waitFor();
+      const { panel, number } = await placeOrder(p);
+      expect((await panel.innerText()).includes(money(3600 + 1200)), `the hold panel's total isn't ${money(3600 + 1200)}`);
+      const o = (await q(`SELECT "deliveryFeeCents" AS fee, "totalCents" AS total FROM "Order" WHERE number = $1`, [number]))[0];
+      expect(o.fee === 1200 && o.total === 4800, `the order was priced with a fee of ${o.fee} and a total of ${o.total}`);
+      // Give the test kit back for the checks that follow.
+      await panel.getByRole("button", { name: "Cancel and return to checkout" }).click();
+      await panel.waitFor({ state: "detached" });
+      await p.close();
+    } finally {
+      await q(`DELETE FROM "Setting" WHERE key = 'store'`);
+    }
+    // The code's fee again once the cache has let the row go (the real-time journeys below start straight after).
+    await sleep(6000);
+  });
+
   /* ───────── The three real-time journeys, run together after the others ─────────
      They wait out real minutes (a held webhook, a one-minute hold, the page's one-minute HitPay check). Run alongside
      the other checks they starved a busy CI runner on WebKit, and a different check timed out on each run; run here,

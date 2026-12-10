@@ -405,6 +405,54 @@ async function noSidewaysScroll(page, label) {
     await anon.close();
   });
 
+  // ── Deleting (owner controls, 10 Dec): Owner and Developer only; an ID is never used again ──
+  await check("The Owner deletes a coral; the next coral gets a new ID", async () => {
+    // CF-LPS-0091 is the coral the first check added: never ordered, so it can go.
+    await go(owner, BASE + "/admin/livestock/CF-LPS-0091");
+    await owner.getByRole("button", { name: "Delete coral" }).click();
+    const dialog = owner.getByRole("dialog", { name: "Delete CF-LPS-0091?" });
+    await dialog.getByText("Its ID is never used again.", { exact: false }).waitFor();
+    await dialog.getByRole("button", { name: "Delete coral" }).click();
+    await owner.waitForURL(/\/admin\/livestock$/);
+    const res = await owner.goto(BASE + "/admin/livestock/CF-LPS-0091");
+    expect(res.status() === 404, `the deleted coral's page returned ${res.status()}`);
+    // The next LPS coral takes the next number, not the deleted one's.
+    await go(owner, BASE + "/admin/livestock/new");
+    await owner.getByLabel("Choose from library").setInputFiles("public/photos/hammer-green.jpg");
+    await owner.getByText("Smaller than recommended for zoom").first().waitFor();
+    await owner.getByLabel("Species").fill("Hammer");
+    await owner.getByRole("option", { name: /Hammer Coral/ }).click();
+    await owner.getByLabel("Price (S$)").fill("95");
+    await owner.getByRole("button", { name: "Save as draft" }).click();
+    await owner.waitForURL(/\/admin\/livestock\/CF-LPS-\d{4}$/);
+    expect(owner.url().endsWith("/CF-LPS-0092"), `the next coral is ${owner.url().split("/").pop()}, not CF-LPS-0092`);
+    // A coral in a checkout says why it stays instead of offering the button.
+    await go(owner, BASE + "/admin/livestock/CF-SPS-0139");
+    await owner.getByText("Held in a checkout right now, so it can't be deleted.").waitFor();
+    expect((await owner.getByRole("button", { name: "Delete coral" }).count()) === 0, "a held coral offers Delete coral");
+  });
+
+  await check("The Owner deletes an empty species; one with corals says Delete or move its N corals first", async () => {
+    await go(owner, BASE + "/admin/species/new");
+    await owner.getByLabel("Species name").fill("Journey Empty Species");
+    await owner.getByLabel("Category").selectOption({ label: "Soft corals › Mushrooms" });
+    await owner.getByRole("button", { name: "Create species" }).click();
+    await owner.waitForURL(/\/admin\/species\/(?!new$)[^/]+$/);
+    await owner.getByRole("button", { name: "Delete species" }).click();
+    const dialog = owner.getByRole("dialog", { name: "Delete Journey Empty Species?" });
+    await dialog.getByRole("button", { name: "Delete species" }).click();
+    await owner.waitForURL(/\/admin\/species$/);
+    await owner.getByRole("heading", { level: 1, name: "Species" }).waitFor();
+    expect((await owner.getByRole("link", { name: "Journey Empty Species", exact: true }).count()) === 0, "the deleted species is still listed");
+    // Hammer Coral has corals: its Danger section says what to do first.
+    await go(owner, BASE + "/admin/species?q=Hammer");
+    await owner.getByRole("link", { name: "Hammer Coral", exact: true }).click();
+    await owner.waitForURL(/\/admin\/species\/(?!new$)[^/]+$/);
+    await owner.getByText(/^Delete or move its \d+ corals? first\.$/).waitFor();
+    expect((await owner.getByRole("button", { name: "Delete species" }).count()) === 0, "a species with corals offers Delete species");
+    await noSidewaysScroll(owner, "species page with its Danger section on iPad");
+  });
+
   await check("No JavaScript errors during the coral journeys", async () => {
     const all = [...errors, ...strayLoadFailed()];
     expect(all.length === 0, all.slice(0, 3).join(" | "));

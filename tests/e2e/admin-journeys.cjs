@@ -445,6 +445,157 @@ async function signIn(page, email, { code } = {}) {
     expect(entry && entry.after.rows === 2 && entry.after.filters.includes("action"), "the export isn't in the audit log");
   });
 
+  // ── Owner controls (10 Dec): Store details, deletes, the groups ──
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** The shop reads Store details through a 5-second cache: wait it out before reading the shop. */
+  const cacheGone = () => sleep(6000);
+
+  await check(
+    "Store details: the Owner saves a phone and a delivery fee; the shop footer and the delivery policy show them; clearing the phone shows 'Phone to be confirmed' again",
+    async () => {
+      const form = ownerPage.locator("form[data-store-details]");
+      const save = async () => {
+        await form.getByRole("button", { name: "Save store details" }).click();
+        await form.getByText("Saved. The shop shows it within a few seconds.").waitFor();
+      };
+      await ownerPage.goto(BASE + "/admin/settings");
+      await ownerPage.locator('form[data-store-details][data-ready="true"]').waitFor();
+      await form.getByLabel("Phone", { exact: true }).fill("+65 6123 4567");
+      await form.getByLabel("Delivery fee", { exact: true }).fill("12");
+      await save();
+      const entry = audit().find((a) => a.action === "settings.store_details_changed");
+      expect(entry && entry.after.phone === "+65 6123 4567" && entry.after.deliveryFeeCents === 1200, "the change isn't in the audit log with the new values");
+      await cacheGone();
+      const shop = await ownerPage.context().newPage();
+      try {
+        await shop.goto(BASE + "/our-story", { waitUntil: "load" });
+        await shop.locator("footer").getByText("+65 6123 4567", { exact: true }).waitFor();
+        await shop.goto(BASE + "/policies/delivery", { waitUntil: "load" });
+        const policy = await shop.locator("main").innerText();
+        expect(
+          policy.includes("Delivery costs S$12 an order. It's free when the items in your order total S$200 or more"),
+          "the delivery policy doesn't show the new fee",
+        );
+        // Cleared again: the shop falls back to the code's words, "to be confirmed" included.
+        await form.getByLabel("Phone", { exact: true }).fill("");
+        await form.getByLabel("Delivery fee", { exact: true }).fill("");
+        await save();
+        await cacheGone();
+        await shop.goto(BASE + "/our-story", { waitUntil: "load" });
+        await shop.locator("footer").getByText("Phone to be confirmed", { exact: true }).waitFor();
+        expect((await shop.locator("footer").getByText("+65 6123 4567").count()) === 0, "the cleared phone is still in the footer");
+        await shop.goto(BASE + "/policies/delivery", { waitUntil: "load" });
+        expect((await shop.locator("main").innerText()).includes("Delivery costs S$15 an order."), "the delivery policy didn't go back to S$15");
+      } finally {
+        await shop.close();
+      }
+    },
+  );
+
+  await check("Staff see no Store details, and no delete buttons on Categories or Brands", async () => {
+    const res = await staffPage.goto(BASE + "/admin/settings");
+    expect(res.status() === 404, `/admin/settings returned ${res.status()} to Staff`);
+    expect((await staffPage.locator("form[data-store-details]").count()) === 0, "Staff were shown the Store details form");
+    for (const path of ["/admin/categories", "/admin/brands"]) {
+      await staffPage.goto(BASE + path);
+      await staffPage.getByRole("heading", { level: 1 }).first().waitFor();
+      // Staff still rename and hide (the buttons are there), they just can't delete.
+      expect((await staffPage.getByRole("button", { name: /Rename/ }).count()) > 0, `${path}: no Rename buttons, so the page didn't load its list`);
+      const deletes = await staffPage.getByRole("button", { name: /^Delete / }).count();
+      expect(deletes === 0, `${path}: ${deletes} delete buttons shown to Staff`);
+    }
+  });
+
+  await check("Categories: the Owner deletes an empty category; a full one says why; Equipment is renamed and hidden, and the shop menu follows", async () => {
+    const status = (text) => ownerPage.getByRole("status").filter({ hasText: text });
+    await ownerPage.goto(BASE + "/admin/categories");
+    await ownerPage.getByRole("heading", { level: 1 }).waitFor();
+    await ownerPage.locator("main h2", { hasText: "Equipment" }).waitFor();
+    // Wait for React: the page's buttons are client-side.
+    await ownerPage.waitForLoadState("networkidle");
+    const groupHead = (name) => ownerPage.getByRole("heading", { level: 2, name, exact: true }).locator("xpath=..");
+    // An empty category goes.
+    await groupHead("Equipment").getByRole("button", { name: "Category", exact: true }).click();
+    const add = ownerPage.getByRole("dialog", { name: "Add to Equipment" });
+    await add.getByLabel("Name").fill("Journey Shelf");
+    await add.getByRole("button", { name: "Save" }).click();
+    await status("Added Journey Shelf.").waitFor();
+    await ownerPage.getByRole("button", { name: "Delete Journey Shelf", exact: true }).click();
+    const del = ownerPage.getByRole("dialog", { name: "Delete Journey Shelf?" });
+    await del.getByRole("button", { name: "Delete category" }).click();
+    await status("Deleted Journey Shelf.").waitFor();
+    await ownerPage.getByRole("button", { name: "Delete Journey Shelf", exact: true }).waitFor({ state: "detached" });
+    const gone = audit().find((a) => a.action === "category.deleted");
+    expect(gone && gone.before.name === "Journey Shelf", "the delete isn't in the audit log");
+    // A category with products says why it stays, with no delete button.
+    await ownerPage.getByRole("button", { name: "Delete Tangs", exact: true }).click();
+    const full = ownerPage.getByRole("dialog", { name: "Delete Tangs?" });
+    await full.getByText(/^Move or delete its \d+ items? first\.$/).waitFor();
+    expect((await full.getByRole("button", { name: "Delete category" }).count()) === 0, "a category with products offers Delete");
+    await full.getByRole("button", { name: "Close", exact: true }).first().click();
+    await full.waitFor({ state: "detached" });
+    // The four groups are renamed and hidden, never deleted.
+    expect((await ownerPage.getByRole("button", { name: "Delete Equipment", exact: true }).count()) === 0, "a group offers Delete");
+    const shop = await ownerPage.context().newPage();
+    const menu = () => shop.getByRole("navigation", { name: "Main" });
+    const rename = async (from, to) => {
+      await groupHead(from).getByRole("button", { name: "Rename" }).click();
+      const dialog = ownerPage.getByRole("dialog", { name: `Rename ${from}` });
+      await dialog.getByLabel("Name").fill(to);
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await dialog.waitFor({ state: "detached" });
+      await ownerPage.getByRole("heading", { level: 2, name: to, exact: true }).waitFor();
+    };
+    try {
+      await rename("Equipment", "Reef equipment");
+      await shop.goto(BASE + "/our-story", { waitUntil: "load" });
+      await menu().getByRole("link", { name: "Reef equipment", exact: true }).waitFor();
+      expect((await menu().getByRole("link", { name: "Equipment", exact: true }).count()) === 0, "the menu still says Equipment after the rename");
+      await ownerPage.getByRole("button", { name: "Hide Reef equipment", exact: true }).click();
+      await ownerPage.getByRole("button", { name: "Show Reef equipment", exact: true }).waitFor();
+      await shop.reload({ waitUntil: "load" });
+      await menu().getByRole("link", { name: "Corals", exact: true }).waitFor();
+      expect(
+        (await menu()
+          .getByRole("link", { name: /equipment/i })
+          .count()) === 0,
+        "the menu still shows the hidden group",
+      );
+    } finally {
+      // Back as it was, for the checks that follow.
+      if ((await ownerPage.getByRole("button", { name: "Show Reef equipment", exact: true }).count()) > 0) {
+        await ownerPage.getByRole("button", { name: "Show Reef equipment", exact: true }).click();
+        await ownerPage.getByRole("button", { name: "Hide Reef equipment", exact: true }).waitFor();
+      }
+      if ((await ownerPage.getByRole("heading", { level: 2, name: "Reef equipment", exact: true }).count()) > 0) await rename("Reef equipment", "Equipment");
+    }
+    await shop.reload({ waitUntil: "load" });
+    await menu().getByRole("link", { name: "Equipment", exact: true }).waitFor();
+    await shop.close();
+  });
+
+  await check("Brands: the Owner deletes an unused brand; a used one says Used by N products", async () => {
+    await ownerPage.goto(BASE + "/admin/brands");
+    await ownerPage.getByRole("heading", { level: 1 }).waitFor();
+    await ownerPage.waitForLoadState("networkidle");
+    await ownerPage.getByLabel("Brand name").fill("Journey Unused Brand");
+    await ownerPage.getByRole("button", { name: "Add brand" }).click();
+    const row = ownerPage.getByRole("listitem").filter({ hasText: "Journey Unused Brand" });
+    await row.waitFor();
+    await ownerPage.getByRole("button", { name: "Delete Journey Unused Brand", exact: true }).click();
+    const dialog = ownerPage.getByRole("dialog", { name: "Delete Journey Unused Brand?" });
+    await dialog.getByRole("button", { name: "Delete brand" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await row.waitFor({ state: "detached" });
+    const gone = audit().find((a) => a.action === "brand.deleted");
+    expect(gone && gone.before.name === "Journey Unused Brand", "the delete isn't in the audit log");
+    // Sample Brand is on the TEST products: its Delete is off and says why.
+    const used = ownerPage.getByRole("button", { name: "Delete Sample Brand", exact: true });
+    expect(await used.isDisabled(), "a used brand can be deleted");
+    const why = await used.getAttribute("title");
+    expect(/^Used by \d+ products\.$/.test(why || ""), `the used brand says "${why}"`);
+  });
+
   // ── Customers › Members (memberships design, Task 5) ──
   const sgToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date());
   const yearLessADay = (day) => {
