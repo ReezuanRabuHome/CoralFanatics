@@ -592,8 +592,14 @@ async function signIn(page, email, { code } = {}) {
     // Sample Brand is on the TEST products: its Delete is off and says why.
     const used = ownerPage.getByRole("button", { name: "Delete Sample Brand", exact: true });
     expect(await used.isDisabled(), "a used brand can be deleted");
-    const why = await used.getAttribute("title");
+    // The reason is visible text beside it (a phone or iPad never shows a tooltip).
+    const why = await ownerPage
+      .getByRole("listitem")
+      .filter({ hasText: "Sample Brand" })
+      .getByText(/^Used by \d+ products\.$/)
+      .textContent();
     expect(/^Used by \d+ products\.$/.test(why || ""), `the used brand says "${why}"`);
+    expect(await used.getAttribute("aria-describedby"), "the greyed-out Delete isn't tied to its reason");
   });
 
   // ── Customers › Members (memberships design, Task 5) ──

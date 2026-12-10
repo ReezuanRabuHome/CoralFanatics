@@ -65,36 +65,48 @@ export function BrandList({ brands, canDelete = false }: { brands: Brand[]; canD
         <p className="mt-6 text-fg-2">No brands yet.</p>
       ) : (
         <ul className="mt-4 divide-y divide-line rounded-[10px] border border-line bg-surface-2">
-          {brands.map((b) => (
-            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
-              <div className="min-w-0">
-                <p className="truncate font-semibold">{b.name}</p>
-                <p className="text-[13px] text-fg-2">
-                  {b.productCount} product{b.productCount === 1 ? "" : "s"}
-                </p>
-              </div>
-              <div className="flex gap-1">
-                <Button type="button" variant="ghost" className="h-11" aria-label={`Rename ${b.name}`} onClick={() => (setError(undefined), setRename(b))}>
-                  <Pencil aria-hidden />
-                  Rename
-                </Button>
-                {canDelete && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-11"
-                    aria-label={`Delete ${b.name}`}
-                    disabled={b.productCount > 0}
-                    title={brandDeleteBlock(b) ?? undefined}
-                    onClick={() => (setError(undefined), setRemove(b))}
-                  >
-                    <Trash2 aria-hidden />
-                    Delete
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
+          {brands.map((b) => {
+            const block = canDelete ? brandDeleteBlock(b) : null;
+            return (
+              <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{b.name}</p>
+                  <p className="text-[13px] text-fg-2">
+                    {b.productCount} product{b.productCount === 1 ? "" : "s"}
+                  </p>
+                </div>
+                <div className="flex flex-col items-end">
+                  <div className="flex gap-1">
+                    <Button type="button" variant="ghost" className="h-11" aria-label={`Rename ${b.name}`} onClick={() => (setError(undefined), setRename(b))}>
+                      <Pencil aria-hidden />
+                      Rename
+                    </Button>
+                    {canDelete && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-11"
+                        aria-label={`Delete ${b.name}`}
+                        aria-describedby={block ? `brand-${b.id}-why` : undefined}
+                        disabled={!!block}
+                        title={block ?? undefined}
+                        onClick={() => (setError(undefined), setRemove(b))}
+                      >
+                        <Trash2 aria-hidden />
+                        Delete
+                      </Button>
+                    )}
+                  </div>
+                  {/* Visible, not only the tooltip: a phone or iPad never shows a title. */}
+                  {block && (
+                    <p id={`brand-${b.id}-why`} className="text-[13px] text-fg-2">
+                      {block}
+                    </p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 
