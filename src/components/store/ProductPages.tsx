@@ -15,10 +15,10 @@ import { DetailTabs, Gallery } from "@/components/store/pdp";
 import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
 import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
-import { fulfilment } from "@/config/placeholders";
 import { JsonLd } from "@/components/store/JsonLd";
 import { livestockTermsText } from "@/modules/policies/content";
 import { getStoreDetails } from "@/modules/store-details/read";
+import { fulfilmentTexts } from "@/modules/store-details/rules";
 import { breadcrumbJsonLd, pageMetadata, productDescription, productJsonLd } from "@/modules/storefront/seo";
 import type { Metadata } from "next";
 
@@ -118,12 +118,14 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
     ] as [string, string | undefined][]
   ).filter((r): r is [string, string] => Boolean(r[1]));
 
+  const shop = await getStoreDetails();
+  const texts = fulfilmentTexts(shop);
   const fulfilmentTab = (delivery: string, extra?: string) => ({
     id: "fulfilment",
     label: "Collection and delivery",
     content: (
       <div className="space-y-3">
-        <p>{fulfilment.collection.detail}</p>
+        <p>{texts.collection.detail}</p>
         <p>{delivery}</p>
         {extra && <p className="text-fg-2">{extra}</p>}
         {extra && (
@@ -150,12 +152,12 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
               <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p>
             ),
         },
-        fulfilmentTab(fulfilment.delivery.detail, livestockTermsText(await getStoreDetails())),
+        fulfilmentTab(texts.delivery.detail, livestockTermsText(shop)),
       ]
     : [
         ...(description ? [{ id: "desc", label: "Overview", content: description }] : []),
         ...(p.specs.length > 0 ? [{ id: "specs", label: "Tech specs", content: <FactsGrid facts={p.specs} /> }] : []),
-        fulfilmentTab(fulfilment.deliveryDryGoods.detail),
+        fulfilmentTab(texts.deliveryDryGoods.detail),
       ];
 
   return (
@@ -199,7 +201,7 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
               <BuyBox p={p} />
             </div>
             <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6">
-              <FulfilmentSummary livestock={p.isLivestock} />
+              <FulfilmentSummary livestock={p.isLivestock} texts={texts} />
             </div>
             {p.isLivestock && p.specs.length > 0 && (
               <div className="mt-10">

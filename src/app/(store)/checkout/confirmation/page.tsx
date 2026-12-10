@@ -6,9 +6,10 @@ import { Check, ChevronRight } from "lucide-react";
 import { StorePhoto } from "@/components/store/StorePhoto";
 import { StatusFlip } from "@/components/motion/StatusFlip";
 import { formatPrice } from "@/lib/money";
-import { fulfilment, store } from "@/config/placeholders";
 import { confirmationView } from "@/modules/checkout/order-access";
 import { ORDER_COOKIE } from "@/modules/checkout/service";
+import { getStoreDetails } from "@/modules/store-details/read";
+import { fulfilmentTexts } from "@/modules/store-details/rules";
 import { NotOnThisDevice } from "../NotOnThisDevice";
 import { ClearPaidLines } from "./ClearPaidLines";
 
@@ -30,6 +31,8 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
   if (!order) return <NotOnThisDevice />;
   if (order.state === "waiting" || order.state === "confirming" || order.state === "failed")
     redirect(`/checkout/return?order=${encodeURIComponent(order.number)}`);
+  // The shop's phone and email as the Owner saved them in Store details (or the code defaults).
+  const shop = await getStoreDetails();
 
   if (order.state === "expired")
     return (
@@ -57,7 +60,7 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
             sold. We&rsquo;ll refund your payment and send the details to {order.email}.
           </p>
           <p className="t-small mt-4 text-fg-2">
-            Questions? Call {store.phone} or email {store.email}.
+            Questions? Call {shop.phone} or email {shop.email}.
           </p>
         </div>
       </div>
@@ -92,7 +95,7 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
                   At {order.collectFrom.name}, {order.collectFrom.address}. {order.collectFrom.hours}.
                 </p>
               ) : (
-                <p className="t-small mt-1 text-fg-2">{collection ? fulfilment.collection.detail : order.address}</p>
+                <p className="t-small mt-1 text-fg-2">{collection ? fulfilmentTexts(shop).collection.detail : order.address}</p>
               )}
             </div>
             <div>
@@ -141,7 +144,7 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
             </div>
           </dl>
           <p className="t-small mt-6 border-t border-line pt-4 text-fg-2">
-            Questions? Call {store.phone} or email {store.email}.
+            Questions? Call {shop.phone} or email {shop.email}.
           </p>
         </div>
 

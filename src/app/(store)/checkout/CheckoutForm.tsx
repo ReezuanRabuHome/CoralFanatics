@@ -21,7 +21,7 @@ import { policies } from "@/config/placeholders";
 import { cancelOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
 import { isPostalCode, normalisePhone, PHONE_MESSAGE, POSTAL_MESSAGE } from "@/modules/checkout/contact";
 import { deliveryFeeFor, freeDeliveryShortfall, type DeliveryFee } from "@/modules/checkout/fees";
-import { TERMS_CHANGED } from "@/modules/policies/content";
+import { TERMS_CHANGED } from "@/modules/policies/messages";
 import { deliveryFeeText } from "@/modules/store-details/rules";
 import type { HeldOrderView } from "@/modules/checkout/order-access";
 import { MemberCode, type AppliedCode } from "./MemberCode";

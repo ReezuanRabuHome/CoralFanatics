@@ -138,10 +138,10 @@ export function productJsonLd(p: ProductView, path: string) {
 
 /**
  * One Store per branch (Store is a kind of LocalBusiness), with its postal address and opening hours: days with the
- * same hours share one OpeningHoursSpecification. Unconfirmed facts (phone, email) are left out, not published as
- * placeholders.
+ * same hours share one OpeningHoursSpecification. The phone and email are added only when given: the caller passes
+ * only values the Owner saved in Store details, so a "to be confirmed" default is never published.
  */
-export function storesJsonLd(outlets: readonly (OutletFacts & { slug: string })[]) {
+export function storesJsonLd(outlets: readonly (OutletFacts & { slug: string })[], contact: { telephone?: string; email?: string } = {}) {
   return outlets.map((s) => {
     const specs = new Map<string, string[]>();
     for (const d of DAYS) {
@@ -163,6 +163,8 @@ export function storesJsonLd(outlets: readonly (OutletFacts & { slug: string })[
         postalCode: s.postalCode,
         addressCountry: "SG",
       },
+      ...(contact.telephone ? { telephone: contact.telephone } : {}),
+      ...(contact.email ? { email: contact.email } : {}),
       openingHoursSpecification: [...specs].map(([key, dayOfWeek]) => {
         const [opens, closes] = key.split("-");
         return { "@type": "OpeningHoursSpecification", dayOfWeek, opens, closes };

@@ -1,7 +1,8 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { livestockTermsAccepted, TERMS_CHANGED } from "@/modules/policies/content";
+import { livestockTermsAccepted } from "@/modules/policies/content";
+import { TERMS_CHANGED } from "@/modules/policies/messages";
 import { env } from "@/env";
 import { Prisma, type ActorType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";

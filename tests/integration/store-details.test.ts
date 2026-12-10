@@ -8,8 +8,13 @@ const PAGE = vi.hoisted(() => ({ actor: null as unknown as Actor }));
 vi.mock("@/modules/auth/session", async (real) => ({ ...(await real<object>()), requirePermission: async () => PAGE.actor }));
 // The form uses the router; there is none when rendering to a string here.
 vi.mock("next/navigation", async (real) => ({ ...(await real<object>()), useRouter: () => ({ refresh() {}, push() {}, replace() {}, prefetch() {} }) }));
+// Shop pages wait for a request with connection(); there is none when rendering to a string here.
+vi.mock("next/server", async (real) => ({ ...(await real<object>()), connection: async () => {} }));
 
 import SettingsPage from "@/app/admin/(app)/settings/page";
+import PolicyPage from "@/app/(store)/policies/[slug]/page";
+import { livestockTermsAccepted, livestockTermsText } from "@/modules/policies/content";
+import { notificationRecipients, shopAddresses } from "@/modules/settings/notifications";
 import { NO_SETTINGS } from "@/modules/settings/service";
 import { getStoreDetails, readStoreDetails } from "@/modules/store-details/read";
 import { DEFAULT_STORE_DETAILS, STORE_KEY, toForm } from "@/modules/store-details/rules";
@@ -147,5 +152,33 @@ describe("Store details", () => {
     expect(page).toContain("Checkout hold");
     // With no Notifications recipients saved, the note names the shop email from Store details.
     expect(page).toContain("go to the shop email in Store details (“orders@example.com”).");
+  });
+
+  test("the shop's own emails go to the saved email when no recipients are saved", async () => {
+    await updateStoreDetails(actorOf(owner), { ...blankForm, email: "shop@example.com" });
+    expect(await notificationRecipients()).toEqual(["shop@example.com"]);
+    expect(await shopAddresses()).toContain("shop@example.com");
+    // Inside a transaction (the webhook's), the read is in it.
+    expect(await db.$transaction((tx) => notificationRecipients(tx))).toEqual(["shop@example.com"]);
+  });
+
+  test("the livestock policy page shows the saved values, the same terms Pay hashes", async () => {
+    await updateStoreDetails(actorOf(owner), { ...blankForm, email: "shop@example.com", livestockReportWindow: "24 hours" });
+    const html = renderToStaticMarkup((await PolicyPage({ params: Promise.resolve({ slug: "livestock" }) })) as React.ReactElement);
+    expect(html).toContain("within <strong>24 hours</strong> of delivery");
+    expect(html).toContain("Send it to <strong>shop@example.com</strong>");
+    expect(html).not.toContain("2 hours");
+    // The contact line: the saved email in bold, the phone (not saved) still marked to be confirmed.
+    expect(html).toMatch(/Questions\? Email <strong>shop@example.com<\/strong> or call <span data-tbc="[^"]*"[^>]*>Phone to be confirmed<\/span>/);
+    // Every line of what Pay hashes (livestockTermsAccepted) after the summary is on the page.
+    const d = await readStoreDetails();
+    const [summary, ...page] = livestockTermsAccepted(d).split("\n");
+    expect(summary).toBe(livestockTermsText(d));
+    const text = html
+      .replace(/<[^>]+>/g, "")
+      .replace(/&#x27;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&");
+    for (const line of page) expect(text).toContain(line);
   });
 });

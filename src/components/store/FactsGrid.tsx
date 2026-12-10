@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Store, Truck } from "lucide-react";
-import { fulfilment } from "@/config/placeholders";
+import type { fulfilmentTexts } from "@/modules/store-details/rules";
 
 /** Key facts as simple rows: label left, value right. */
 export function FactsGrid({ facts }: { facts: [string, string][] }) {
@@ -16,10 +16,11 @@ export function FactsGrid({ facts }: { facts: [string, string][] }) {
   );
 }
 
-export function FulfilmentSummary({ livestock }: { livestock: boolean; lines?: string[] }) {
+/** Collection and delivery in two rows; the texts follow the Owner's Store details (fulfilmentTexts). */
+export function FulfilmentSummary({ livestock, texts }: { livestock: boolean; texts: ReturnType<typeof fulfilmentTexts> }) {
   const rows = [
-    { icon: Store, ...fulfilment.collection },
-    { icon: Truck, ...(livestock ? fulfilment.delivery : fulfilment.deliveryDryGoods) },
+    { icon: Store, ...texts.collection },
+    { icon: Truck, ...(livestock ? texts.delivery : texts.deliveryDryGoods) },
   ];
   return (
     <ul className="space-y-4">

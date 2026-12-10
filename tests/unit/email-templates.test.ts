@@ -3,12 +3,16 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { store } from "@/config/placeholders";
 import { storeAddress, storeSummary } from "@/lib/stores";
 import { FOUNDING as stores } from "./outlet-fixtures";
 import type { OrderEmailPayload } from "@/modules/checkout/order-email";
-import { isEmailTemplate, renderEmail, renderOutboxEmail } from "@/modules/email/templates";
+import { isEmailTemplate, renderEmail as render, renderOutboxEmail as renderOutbox, type ShopContact } from "@/modules/email/templates";
 import { isValidRecipient, logTransport, logTransportWarning, resendTransport } from "@/modules/email/transport";
+
+/** The shop's phone and email come from the Store details (owner-controls Task 7); the worker passes them in. */
+const CONTACT: ShopContact = { phone: "+65 6123 4567", email: "shop@example.com" };
+const renderEmail = (t: Parameters<typeof render>[0], p: OrderEmailPayload) => render(t, p, CONTACT);
+const renderOutboxEmail = (t: string, p: unknown) => renderOutbox(t, p, CONTACT);
 
 const payload = (over: Partial<OrderEmailPayload> = {}): OrderEmailPayload => ({
   number: "CF-10043",
@@ -58,9 +62,9 @@ describe("email templates", () => {
         expect(part.replace("<!doctype html>", "")).not.toContain("!");
       }
     expect(c.html).not.toMatch(/<img|<script|<link/i);
-    // The customer email shows the shop's contact details, with unconfirmed ones still marked.
-    expect(c.text).toContain(store.phone);
-    expect(c.text).toContain(store.email);
+    // The customer email shows the shop's phone and email it was given (the Store details).
+    expect(c.text).toContain("Phone: +65 6123 4567");
+    expect(c.text).toContain("Email: shop@example.com");
 
     const collect = renderEmail(
       "order-confirmation",
@@ -116,7 +120,7 @@ describe("email templates", () => {
     expect(o.html).not.toContain("pre-wrap");
     expect(o.text).toContain("Sam <b>Tan</b>\nsam@example.com\n8123 4567");
     const c = renderEmail("order-confirmation", payload());
-    expect(c.html).toContain(`Phone: ${store.phone}<br>Email: ${store.email}`);
+    expect(c.html).toContain(`Phone: ${CONTACT.phone}<br>Email: ${CONTACT.email}`);
   });
 
   test("the review reason shows in the owner email only", () => {
@@ -158,7 +162,7 @@ describe("email templates", () => {
     expect(late.text).toContain("We received your payment of S$225.00 for order CF-10043 after its hold had ended");
     expect(late.text).toContain("some of its items had sold");
     expect(late.text).toContain("We'll refund your payment.");
-    expect(late.text).toContain(store.email);
+    expect(late.text).toContain(CONTACT.email);
     expect(late.html + late.text).not.toContain("refund needed");
     expect(late.html).toContain("We&#39;ll refund your payment.");
   });
@@ -172,7 +176,7 @@ describe("email templates", () => {
       expect(part).toContain("3 Dec 2026");
       for (const s of stores) expect(part).toContain(storeAddress(s));
       expect(part).toContain("Monday to Saturday, 12pm to 7pm");
-      expect(part).toContain(store.phone);
+      expect(part).toContain(CONTACT.phone);
     }
     expect(m.text).toContain("Hi Sam Tan,");
     expect(m.html).not.toContain("<b>side door</b>");
@@ -195,7 +199,7 @@ describe("email templates", () => {
     expect(paid.subject).toBe("Your order CF-10043 has been cancelled");
     expect(paid.text).toContain("We have cancelled your order CF-10043.");
     expect(paid.text).toContain("We'll refund the S$225.00 you paid");
-    expect(paid.text).toContain(store.phone);
+    expect(paid.text).toContain(CONTACT.phone);
     // Queued before refundableCents existed: nothing refunded yet.
     expect(renderEmail("order-cancelled", payload({ paidCents: 22_500 })).text).toContain("We'll refund the S$225.00 you paid");
     const unpaid = renderEmail("order-cancelled", payload({ paidCents: 0, refundableCents: 0 }));

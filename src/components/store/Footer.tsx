@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { store } from "@/config/placeholders";
 import { groupLabel, groupShown, type ShopGroup } from "@/lib/shop-groups";
 import { storeAddressLines, storeHoursLines, type OutletFacts } from "@/lib/stores";
 import { LogoBubbles } from "@/components/motion/LogoBubbles";
+import type { StoreDetails } from "@/modules/store-details/rules";
 
 type Col = { title: string; links: [string, string][] };
 
@@ -46,9 +46,24 @@ function columnsFor(groups: ShopGroup[]): Col[] {
   return cols.filter((c): c is Col => c !== false);
 }
 
-/** Compact actinic footer: small type, hairline dividers, the logo with its bubbles. */
-export function Footer({ outlets, groups }: { outlets: (OutletFacts & { id: string })[]; groups: ShopGroup[] }) {
+/** wa.me wants the number as digits only, with the country code and no "+". */
+const whatsappHref = (number: string) => `https://wa.me/${number.replace(/\D/g, "")}`;
+
+/**
+ * Compact actinic footer: small type, hairline dividers, the logo with its bubbles. The phone, WhatsApp and social links
+ * are the Owner's Store details; WhatsApp and the social links show only once saved.
+ */
+export function Footer({
+  outlets,
+  groups,
+  contact,
+}: {
+  outlets: (OutletFacts & { id: string })[];
+  groups: ShopGroup[];
+  contact: Pick<StoreDetails, "phone" | "whatsapp" | "social">;
+}) {
   const cols = columnsFor(groups);
+  const links = [...(contact.whatsapp ? [{ label: "WhatsApp", href: whatsappHref(contact.whatsapp) }] : []), ...contact.social];
   return (
     <footer className="border-t border-line bg-surface text-[12px] leading-[1.35] text-fg-2">
       <div className="container-wide py-10">
@@ -81,7 +96,18 @@ export function Footer({ outlets, groups }: { outlets: (OutletFacts & { id: stri
                   ))}
                 </address>
               ))}
-              <p>{store.phone}</p>
+              <p>{contact.phone}</p>
+              {links.length > 0 && (
+                <ul className="space-y-2.5">
+                  {links.map((l) => (
+                    <li key={`${l.label} ${l.href}`}>
+                      <a href={l.href} rel="noopener" target="_blank" className="hover:text-fg hover:underline">
+                        {l.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </div>

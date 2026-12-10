@@ -1,6 +1,9 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
@@ -26,7 +29,8 @@ import { sendDueEmails } from "@/modules/worker/outbox";
 import { clearEndedHoldKeys, pruneBadSignatureEvents, pruneLoginFailures, pruneRequestLimits } from "@/modules/worker/prune";
 import { withWorkerLock } from "@/modules/worker/lock";
 import { HEARTBEAT_KEY, readHeartbeat, recordHeartbeat, workerState } from "@/modules/worker/heartbeat";
-import type { EmailMessage, EmailTransport } from "@/modules/email/transport";
+import { logTransport, type EmailMessage, type EmailTransport } from "@/modules/email/transport";
+import { STORE_KEY } from "@/modules/store-details/rules";
 import { ORDER_CONFIRMATION_TEMPLATE, type OrderEmailPayload } from "@/modules/checkout/order-email";
 
 const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
@@ -361,6 +365,18 @@ describe("email outbox", () => {
     expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "SENT", attempts: 0, lastError: null, sentAt: now });
     expect(await db.emailOutbox.findUniqueOrThrow({ where: { id: future.id } })).toMatchObject({ status: "PENDING" });
     expect(await sendDueEmails(now, transport)).toEqual({ sent: 0, failed: 0, retrying: 0, cancelled: 0 });
+  });
+
+  test("order emails carry the saved phone", async () => {
+    // The Owner's Store details (owner-controls Task 7): the worker reads them once a run and puts them in each email.
+    await db.setting.create({ data: { key: STORE_KEY, value: { phone: "+65 6123 4567" } } });
+    await queue();
+    const dir = mkdtempSync(join(tmpdir(), "cf-worker-emails-"));
+    expect(await sendDueEmails(new Date(), logTransport({ dir }))).toEqual({ sent: 1, failed: 0, retrying: 0, cancelled: 0 });
+    const [file] = readdirSync(dir).filter((n) => n.endsWith(".txt"));
+    const text = readFileSync(join(dir, file!), "utf8");
+    expect(text).toContain("Phone: +65 6123 4567");
+    expect(text).toContain("Email: Email to be confirmed");
   });
 
   test("emails retry with backoff and stop at five", async () => {

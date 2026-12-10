@@ -10,7 +10,7 @@ import { SpecimenFacts } from "@/components/store/SpecimenFacts";
 import { Shelf, SpecimenCard } from "@/components/store/cards";
 import { WordsIn } from "@/components/motion/Text";
 import { StatusFlip } from "@/components/motion/StatusFlip";
-import { fulfilment, policies } from "@/config/placeholders";
+import { policies } from "@/config/placeholders";
 import { coralSiblings, getCoral, getCoralType, moreCorals } from "@/modules/storefront/corals";
 import { resolveCoralPage } from "@/modules/storefront/coral-page";
 import { coralNavLabel, specimenHref } from "@/modules/storefront/map";
@@ -19,6 +19,7 @@ import { breadcrumbJsonLd, coralDescription, coralJsonLd, pageMetadata } from "@
 import { DescriptionBlocks } from "@/components/store/DescriptionBlocks";
 import { livestockTermsText } from "@/modules/policies/content";
 import { getStoreDetails } from "@/modules/store-details/read";
+import { fulfilmentTexts } from "@/modules/store-details/rules";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
 
@@ -52,6 +53,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
   if (page.kind === "redirect") permanentRedirect(page.href);
   const s = page.coral;
   const [siblings, more, shop] = await Promise.all([coralSiblings(s.code), moreCorals(s.type, s.code), getStoreDetails()]);
+  const texts = fulfilmentTexts(shop);
   // Rows the shop hasn't filled in are left out.
   const facts = (
     [
@@ -159,7 +161,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
             </div>
 
             <div className="mt-10 rounded-[10px] border border-line bg-surface-2 p-6">
-              <FulfilmentSummary livestock />
+              <FulfilmentSummary livestock texts={texts} />
             </div>
 
             <div className="mt-10">
@@ -204,8 +206,8 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                 label: "Collection and delivery",
                 content: (
                   <div className="space-y-3">
-                    <p>{fulfilment.collection.detail}</p>
-                    <p>{fulfilment.delivery.detail}</p>
+                    <p>{texts.collection.detail}</p>
+                    <p>{texts.delivery.detail}</p>
                     <p className="text-fg-2">{livestockTermsText(shop)}</p>
                     <p>
                       <Link href="/policies/livestock" className="link">

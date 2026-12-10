@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { livestockTermsAccepted, TERMS_CHANGED } from "@/modules/policies/content";
+import { livestockTermsAccepted } from "@/modules/policies/content";
+import { TERMS_CHANGED } from "@/modules/policies/messages";
 import { actorOf, createUser, db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**

@@ -32,6 +32,7 @@ import type { OrderQuery } from "@/modules/orders/query";
 import { anonymiseCustomer } from "@/modules/customers/service";
 import { needsAttention } from "@/modules/overview/service";
 import { renderEmail } from "@/modules/email/templates";
+import { DEFAULT_STORE_DETAILS } from "@/modules/store-details/rules";
 import type { OrderEmailPayload } from "@/modules/checkout/order-email";
 
 const CHANGED = "This order changed. Refresh and try again.";
@@ -581,7 +582,7 @@ describe("collection at a chosen outlet (outlets design, decision 5)", () => {
   test("the confirmation email names the outlet, its address and hours; no 'to be confirmed'", async () => {
     const p = await atYishun();
     const [mail] = await db.emailOutbox.findMany({ where: { template: ORDER_CONFIRMATION_TEMPLATE } });
-    const r = renderEmail(ORDER_CONFIRMATION_TEMPLATE, mail!.payload as never);
+    const r = renderEmail(ORDER_CONFIRMATION_TEMPLATE, mail!.payload as never, DEFAULT_STORE_DETAILS);
     for (const part of [r.text, r.html]) {
       expect(part).toContain("Yishun");
       expect(part).toContain("236 Yishun Ring Road, Singapore 760236");
@@ -1131,7 +1132,7 @@ async function secondRequest(p: Placed, id = `req_second_${randomUUID().slice(0,
 /** The customer's cancelled email for an order, rendered as the worker would. */
 async function cancelledText(number: string) {
   const row = (await emails("order-cancelled")).find((m) => (m.payload as { number: string }).number === number)!;
-  return renderEmail("order-cancelled", row.payload as unknown as OrderEmailPayload).text;
+  return renderEmail("order-cancelled", row.payload as unknown as OrderEmailPayload, DEFAULT_STORE_DETAILS).text;
 }
 
 const fakeRequests = async () => ((await (await fetch(server.url + "/test/requests")).json()) as { requests: { method: string; path: string }[] }).requests;

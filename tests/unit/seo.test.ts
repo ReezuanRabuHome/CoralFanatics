@@ -15,8 +15,10 @@ import {
   productJsonLd,
   robotsFor,
   robotsMetadata,
+  storesJsonLd,
 } from "@/modules/storefront/seo";
 import type { ProductView, SpecimenView } from "@/modules/storefront/types";
+import { FOUNDING } from "./outlet-fixtures";
 
 const photo = { keyBase: "uploads/abc", width: 2400, height: 1800, alt: "Lime Acropora, top-down" };
 
@@ -223,5 +225,21 @@ describe("indexing setting", () => {
       expect(await headersWith("true")).not.toContain("X-Robots-Tag");
       expect(await headersWith("true")).toContain("Content-Security-Policy");
     });
+  });
+});
+
+describe("the outlets' JSON-LD contact", () => {
+  test("leaves the phone and email out unless given (only values the Owner saved are passed)", () => {
+    for (const s of storesJsonLd(FOUNDING)) {
+      expect(s).not.toHaveProperty("telephone");
+      expect(s).not.toHaveProperty("email");
+    }
+    const withPhone = storesJsonLd(FOUNDING, { telephone: "+65 6123 4567" });
+    expect(withPhone).toHaveLength(FOUNDING.length);
+    for (const s of withPhone) {
+      expect(s).toHaveProperty("telephone", "+65 6123 4567");
+      expect(s).not.toHaveProperty("email");
+    }
+    for (const s of storesJsonLd(FOUNDING, { telephone: "+65 6123 4567", email: "shop@example.com" })) expect(s).toHaveProperty("email", "shop@example.com");
   });
 });

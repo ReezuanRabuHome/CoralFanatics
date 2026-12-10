@@ -14,13 +14,13 @@ import { featuredProduct, listProducts } from "@/modules/storefront/products";
 import { loadCategoryTree } from "@/modules/storefront/visibility";
 import { fromPrice, listedChildren, productHref } from "@/modules/storefront/map";
 import { formatPriceShort } from "@/lib/money";
-import { fulfilment, store } from "@/config/placeholders";
 import { activeOutlets } from "@/modules/outlets/read";
 import { storeAddressLines, storeHoursLines } from "@/lib/stores";
 import { JsonLd } from "@/components/store/JsonLd";
 import { pageMetadata, storesJsonLd } from "@/modules/storefront/seo";
 import { groupsIfAvailable } from "@/modules/storefront/groups";
 import { groupShown } from "@/lib/shop-groups";
+import { getStoreDetails } from "@/modules/store-details/read";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +42,7 @@ const depthCopy: Record<string, { line: string; photo: string }> = {
 export default async function HomePage() {
   // Homepage only features pieces with real photographs: the newest on sale, newest first.
   const now = new Date();
-  const [rail, coralTypes, fish, featured, tree, outlets, newCoralCount, groups] = await Promise.all([
+  const [rail, coralTypes, fish, featured, tree, outlets, newCoralCount, groups, details] = await Promise.all([
     newCorals({ availableOnly: true, withPhoto: true, take: 12 }),
     listCoralTypes(),
     listProducts("fish"),
@@ -52,9 +52,12 @@ export default async function HomePage() {
     activeOutlets(),
     countCoralsListedSince(listedSince(now)),
     groupsIfAvailable(),
+    getStoreDetails(),
   ]);
   // The "today" strip: only the shop's own facts (corals listed this week, each outlet's hours today, the delivery rule).
-  const facts = todayFacts({ now, newCoralCount, outlets, deliveryFee: fulfilment.deliveryFee });
+  const facts = todayFacts({ now, newCoralCount, outlets, deliveryFee: details.deliveryFee });
+  // Search engines get the phone and email only once the Owner has saved them, never a "to be confirmed" default.
+  const saved = (f: "phone" | "email") => (details.saved.includes(f) ? details[f] : undefined);
   const heroPiece = rail[0] ?? null;
 
   // Ordered by the light each group needs, from the bright top of the tank down.
@@ -100,7 +103,7 @@ export default async function HomePage() {
 
   return (
     <>
-      <JsonLd data={storesJsonLd(outlets)} />
+      <JsonLd data={storesJsonLd(outlets, { telephone: saved("phone"), email: saved("email") })} />
       <LightsOnHero piece={heroPiece} shopHref={coralTypes[0] ? `/corals/${coralTypes[0].slug}` : "/new-arrivals"} />
       <TodayStrip facts={facts} />
 
@@ -192,7 +195,7 @@ export default async function HomePage() {
             ))}
             <div>
               <dt className="eyebrow">Contact</dt>
-              <dd className="mt-1 text-[17px]">{store.phone}</dd>
+              <dd className="mt-1 text-[17px]">{details.phone}</dd>
             </div>
           </Reveal>
         </div>

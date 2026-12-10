@@ -28,10 +28,17 @@ export type PolicyBlock =
 
 export type PolicyPage = { title: string; intro: string; blocks: PolicyBlock[] };
 
+/**
+ * A Store details value made safe to put in the markup: the markup's own characters (* ` [ ]) are dropped and line
+ * breaks become spaces, so text the Owner typed can't end the bold early or make a link. The code defaults hold none of
+ * them, so the default pages (and the default terms version) read as before.
+ */
+const safe = (text: string) => text.replace(/[*`[\]]/g, "").replace(/\s*[\r\n]+\s*/g, " ");
 /** Marks a value still to be confirmed. */
 const tbc = (value: string) => `[[${value}]]`;
-/** A Store details value: bold when the Owner saved it, else marked to be confirmed (its code default). */
-const val = (d: StoreDetails, field: StoreField, text: string) => (d.saved.includes(field) ? `**${text}**` : tbc(text));
+/** A Store details value as markup: bold when the Owner saved it, else marked to be confirmed (its code default). */
+export const storeValue = (d: StoreDetails, field: StoreField, text: string) => (d.saved.includes(field) ? `**${safe(text)}**` : tbc(safe(text)));
+const val = storeValue;
 
 export const DRAFT_NOTICE = "Draft: to be confirmed by Coral Fanatics";
 
@@ -302,7 +309,8 @@ export type PolicyInline =
   /** A value still to be confirmed; `suffix` is false when the value already says "to be confirmed". */
   | { type: "tbc"; text: string; suffix: boolean };
 
-const INLINE = /\[\[([^\]\n]+)\]\]|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((\/[^)\s]*)\)/g;
+/** Links go only to a path on this site: one "/" not followed by another "/" or a backslash (browsers read either as another host). */
+const INLINE = /\[\[([^\]\n]+)\]\]|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((\/(?![/\\])[^)\s]*)\)/g;
 
 export function parseInline(src: string): PolicyInline[] {
   const out: PolicyInline[] = [];
@@ -333,7 +341,8 @@ const plain = (src: string) =>
  * text, shown as a paragraph: the report window reads "2 hours (to be confirmed)" until the Owner saves one.
  */
 export function livestockTermsText(d: StoreDetails): string {
-  const window = d.saved.includes("livestockReportWindow") ? d.policy.livestockReportWindow : `${d.policy.livestockReportWindow} (to be confirmed)`;
+  const saved = safe(d.policy.livestockReportWindow);
+  const window = d.saved.includes("livestockReportWindow") ? saved : `${saved} (to be confirmed)`;
   return `Draft: to be confirmed by Coral Fanatics. Delivered corals, fish and invertebrates are guaranteed to arrive alive. If one arrives dead, send us a photo or video within ${window} of delivery. Livestock you collect is checked with you at the counter. Losses after acclimatisation, or caused by tank conditions, aren't covered.`;
 }
 
@@ -350,9 +359,6 @@ export const livestockTermsAccepted = (d: StoreDetails): string => {
     ...page.blocks.flatMap((b) => ("h" in b ? [b.h] : "p" in b ? [plain(b.p)] : "ul" in b ? b.ul.map(plain) : "ol" in b ? b.ol.map(plain) : [])),
   ].join("\n");
 };
-
-/** Pay's answer when the terms changed after the page was shown (a saved blank): the shopper reads and ticks again. */
-export const TERMS_CHANGED = "The livestock terms were just updated. Please read them again and tick the box.";
 
 // ── Markdown for the owner (docs/policies-draft.md) ──
 

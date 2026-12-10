@@ -85,4 +85,33 @@ describe("draft policies", () => {
     const free = blockTexts(policyPagesFor(withDefaults({ deliveryFeeCents: 0 })).delivery).join("\n");
     expect(free).toContain("Delivery is free.");
   });
+
+  test("saved text can't break the bold or make a link: its markup characters are dropped", () => {
+    const d = withDefaults({
+      legalName: "Reef **Co** [click](//evil.example)",
+      dpo: "A. Tan]] `x`",
+      livestockReportWindow: "24 **hours**",
+    });
+    const terms = blockTexts(policyPagesFor(d).terms).flatMap((t) => parseInline(t));
+    expect(terms).toContainEqual({ type: "strong", text: "Reef Co click(//evil.example)" });
+    expect(terms.some((n) => n.type === "link" && !n.href.startsWith("/policies/"))).toBe(false);
+    const privacy = blockTexts(policyPagesFor(d).privacy).flatMap((t) => parseInline(t));
+    expect(privacy).toContainEqual({ type: "strong", text: "A. Tan x" });
+    for (const n of [...terms, ...privacy]) if (n.type === "text") expect(n.text).not.toMatch(/\[|\]|\*|`/);
+    // The summary at checkout reads the window the same way as the page.
+    expect(livestockTermsText(d)).toContain("within 24 hours of delivery");
+    expect(blockTexts(policyPagesFor(d).livestock).flatMap((t) => parseInline(t))).toContainEqual({ type: "strong", text: "24 hours" });
+    // The code defaults hold none of these characters, so the default pages (and terms version) are unchanged.
+    for (const v of [DEFAULT_STORE_DETAILS.phone, DEFAULT_STORE_DETAILS.email, DEFAULT_STORE_DETAILS.legalName, ...Object.values(DEFAULT_STORE_DETAILS.policy)])
+      expect(v).not.toMatch(/[*`[\]]/);
+  });
+
+  test("a link goes only to a path on this site, never to another host", () => {
+    expect(parseInline("[a](/policies/terms)")).toEqual([{ type: "link", text: "a", href: "/policies/terms" }]);
+    for (const src of ["[a](//evil.example)", "[a](/\\evil.example)", "[a](https://evil.example)", "[a](javascript:alert(1))"])
+      expect(
+        parseInline(src).some((n) => n.type === "link"),
+        src,
+      ).toBe(false);
+  });
 });

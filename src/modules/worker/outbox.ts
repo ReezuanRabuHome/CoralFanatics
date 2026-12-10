@@ -4,6 +4,7 @@ import { ANONYMISED_NAME, ANONYMISED_VALUE } from "@/modules/customers/anonymise
 import { isEmailTemplate, renderOutboxEmail } from "@/modules/email/templates";
 import { SIGN_IN_ALERT_TEMPLATE } from "@/modules/email/account-email";
 import { isValidRecipient, type EmailTransport } from "@/modules/email/transport";
+import { getStoreDetails } from "@/modules/store-details/read";
 
 /**
  * Sends the queued emails (Phase 5 spec, decision 8).
@@ -82,6 +83,11 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
   );
 
   const run: OutboxRun = { sent: 0, failed: 0, retrying: 0, cancelled: 0 };
+  if (rows.length === 0) return run;
+  // The shop's phone and email for the customer emails: the Owner's Store details, read once for the batch.
+  const shop = await getStoreDetails();
+  const contact = { phone: shop.phone, email: shop.email };
+
   for (const row of rows) {
     let payload = row.payload as OrderEmailPayload;
     // The order number for file names and log lines; the security email is about an account, not an order.
@@ -114,7 +120,7 @@ export async function sendDueEmails(now: Date, transport: EmailTransport): Promi
     let message;
     try {
       if (!isEmailTemplate(row.template)) throw new Error("Unknown template");
-      const mail = renderOutboxEmail(row.template, payload);
+      const mail = renderOutboxEmail(row.template, payload, contact);
       message = { id: row.id, to: row.to, template: row.template, order, ...mail };
     } catch (e) {
       await fail(`Can't render: ${describe(e)}`);
