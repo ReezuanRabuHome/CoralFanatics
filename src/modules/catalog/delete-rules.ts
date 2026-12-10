@@ -8,6 +8,7 @@ export const GROUP_KEPT = "The four groups can't be deleted. Rename or hide it i
 export const HELD = "Held in a checkout right now, so it can't be deleted.";
 export const LAST_SIZE = "A product needs at least one size. Delete the product instead.";
 export const SOLD_KEPT = "Sold in store, so it stays as the record of the sale.";
+export const LOST_KEPT = "Marked lost, so it stays as the record of the loss.";
 export const IN_ORDER_CORAL = "In an order, so it can't be deleted. Use its statuses instead.";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -41,8 +42,10 @@ export function sizeDeleteBlock(v: { orderCount: number; held: boolean; lastSize
   return v.lastSize ? LAST_SIZE : null;
 }
 
-export function coralDeleteBlock(c: { orderCount: number; status: string; reservedOrderId: string | null }): string | null {
+/** In-store sales and losses are counted from the coral itself by the Livestock report, so those corals stay. */
+export function coralDeleteBlock(c: { orderCount: number; status: string; reservedOrderId: string | null; unavailableReason: string | null }): string | null {
   if (c.status === "RESERVED" || c.reservedOrderId) return HELD;
   if (c.orderCount > 0) return IN_ORDER_CORAL;
-  return c.status === "SOLD" ? SOLD_KEPT : null;
+  if (c.status === "SOLD") return SOLD_KEPT;
+  return c.status === "UNAVAILABLE" && c.unavailableReason === "LOST" ? LOST_KEPT : null;
 }

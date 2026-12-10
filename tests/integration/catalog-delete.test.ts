@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from "vitest";
 const { seed } = await import("../../prisma/seed");
 const { createCategory, deleteCategory, listCategoryTree, renameCategory, setCategoryHidden } = await import("@/modules/catalog/categories");
 const { createSpecies, deleteSpecies, getSpecies } = await import("@/modules/catalog/species");
-const { GROUP_KEPT, HELD, IN_ORDER_CORAL, LAST_SIZE, NO_DELETE, SOLD_KEPT } = await import("@/modules/catalog/delete-rules");
+const { GROUP_KEPT, HELD, IN_ORDER_CORAL, LAST_SIZE, LOST_KEPT, NO_DELETE, SOLD_KEPT } = await import("@/modules/catalog/delete-rules");
 const products = await import("@/modules/catalog/products");
 const livestock = await import("@/modules/livestock/service");
 const { receiveStock, transferStock } = await import("@/modules/inventory/service");
@@ -443,11 +443,12 @@ describe("corals", () => {
     expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: false, error: SOLD_KEPT });
   });
 
-  test("a lost coral can go", async () => {
+  test("a lost coral stays as the record of the loss; the page shows why", async () => {
     const { code } = await newCoral();
     ok(await livestock.changeCoralStatus(actorOf(owner), { code, action: "markUnavailable", reason: "LOST" }));
-    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: true });
-    expect(await db.specimen.findUnique({ where: { code } })).toBeNull();
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: false, error: LOST_KEPT });
+    expect(await db.specimen.findUnique({ where: { code } })).not.toBeNull();
+    expect(ok(await livestock.getCoral(actorOf(owner), code)).coral.deleteBlock).toBe(LOST_KEPT);
   });
 
   test("Staff are refused; deleting twice says it no longer exists", async () => {

@@ -30,7 +30,7 @@ The admin lets the Owner add and edit nearly everything but remove almost nothin
 |---|---|---|
 | Product (counted, any status) | none of its sizes or the product is on any `OrderItem` and none of its stock is held (`reserved = 0` everywhere) | Archive (as today); the Delete button is replaced by a line: "In N orders, so it can only be archived." |
 | Size of a product | not on any `OrderItem`, nothing held | Archive the size (as today) |
-| Coral or unique piece (`Specimen`) | not on any `OrderItem`, not `RESERVED`, no `reservedOrderId` | Its statuses (as today) |
+| Coral or unique piece (`Specimen`) | not on any `OrderItem`, not `RESERVED`, no `reservedOrderId`, not sold in store, not marked lost (the Livestock report counts those from the coral) | Its statuses (as today) |
 | Species (the product a coral belongs to) | no corals left under it and not on any `OrderItem` | Message: "Delete or move its N corals first." |
 | Brand | no product uses it | Message: "Used by N products." |
 | Category (any level, incl. coral categories) | no sub-categories, no products, no species, no corals in it | Message: "Move or delete its N items first." Hide (as today) still works. A coral category whose code a coral has used can still be deleted once empty; its code stays in the counter table, so it can't be reused for a different category. |

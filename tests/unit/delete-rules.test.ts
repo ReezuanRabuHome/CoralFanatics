@@ -6,6 +6,7 @@ import {
   GROUP_KEPT,
   HELD,
   LAST_SIZE,
+  LOST_KEPT,
   NO_DELETE,
   ordered,
   productDeleteBlock,
@@ -60,10 +61,18 @@ describe("delete rules", () => {
   });
 
   test("coralDeleteBlock", () => {
-    expect(coralDeleteBlock({ orderCount: 1, status: "RESERVED", reservedOrderId: null })).toBe(HELD);
-    expect(coralDeleteBlock({ orderCount: 0, status: "AVAILABLE", reservedOrderId: "o1" })).toBe("Held in a checkout right now, so it can't be deleted.");
-    expect(coralDeleteBlock({ orderCount: 1, status: "SOLD", reservedOrderId: null })).toBe("In an order, so it can't be deleted. Use its statuses instead.");
-    expect(coralDeleteBlock({ orderCount: 0, status: "SOLD", reservedOrderId: null })).toBe("Sold in store, so it stays as the record of the sale.");
-    expect(coralDeleteBlock({ orderCount: 0, status: "AVAILABLE", reservedOrderId: null })).toBeNull();
+    const c = { orderCount: 0, status: "AVAILABLE", reservedOrderId: null, unavailableReason: null };
+    expect(coralDeleteBlock({ ...c, orderCount: 1, status: "RESERVED" })).toBe(HELD);
+    expect(coralDeleteBlock({ ...c, reservedOrderId: "o1" })).toBe("Held in a checkout right now, so it can't be deleted.");
+    expect(coralDeleteBlock({ ...c, orderCount: 1, status: "SOLD" })).toBe("In an order, so it can't be deleted. Use its statuses instead.");
+    expect(coralDeleteBlock({ ...c, status: "SOLD" })).toBe("Sold in store, so it stays as the record of the sale.");
+    expect(coralDeleteBlock(c)).toBeNull();
+  });
+
+  test("a lost coral stays as the record of the loss; other unavailable reasons may go", () => {
+    const c = { orderCount: 0, status: "UNAVAILABLE", reservedOrderId: null };
+    expect(coralDeleteBlock({ ...c, unavailableReason: "LOST" })).toBe(LOST_KEPT);
+    expect(LOST_KEPT).toBe("Marked lost, so it stays as the record of the loss.");
+    expect(coralDeleteBlock({ ...c, unavailableReason: "QUARANTINE" })).toBeNull();
   });
 });

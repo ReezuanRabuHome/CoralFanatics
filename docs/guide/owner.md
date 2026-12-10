@@ -61,7 +61,7 @@ Every change is in the audit log. The delivery fee is in **Store details** (next
 
 **Settings > Store details** holds what the shop, checkout, emails and policy pages say about the shop. Only the Owner sees it. Each box shows in grey what the shop shows while it is empty, so a box you leave empty keeps saying "to be confirmed" on the shop, exactly as today.
 
-- **Shop:** the **Phone** (in the footer, on the order confirmation, in the order emails and on the policy pages) and the **Email** (on the confirmation, in the emails and on the policy pages; it is also where the shop's own new-order emails go until you save addresses under **Notifications**); the **WhatsApp number** and up to 5 **Social links** (a name such as Instagram and an address starting with `https://`), which show in the footer only once saved; and the **Legal name** used in the terms of sale.
+- **Shop:** the **Phone** (in the footer, on the order confirmation, in the order emails and on the policy pages) and the **Email** (on the confirmation, in the emails and on the policy pages; it is also where the shop's own new-order emails go until you save addresses under **Notifications**); the **WhatsApp number** (best with +65, for example +65 9123 4567; an 8-digit number starting with 8 or 9 is taken as Singapore) and up to 5 **Social links** (a name such as Instagram and an address starting with `https://`), which show in the footer only once saved; and the **Legal name** used in the terms of sale.
 - **Delivery:** the **Delivery days** in words (for example "Tuesdays and Fridays"; the checkout still offers the next six days), the **Delivery times** shoppers choose from, the **Delivery fee** and **Free delivery from**. A free-from of 0 means delivery is never free; a fee of 0 means delivery is always free.
 - **Policy blanks:** the values the draft policies leave open: how long a paid order waits for collection, the livestock report window and remedy, the returns window, how long records are kept, and the Data Protection Officer. The policy wording itself stays as drafted; a saved value shows without "(to be confirmed)".
 
@@ -96,9 +96,9 @@ Anything an order points at can only be archived, so past orders, receipts and t
 - **A species** with no corals and no orders: **Danger** at the bottom of the species page. Otherwise it says how many corals to delete or move first.
 - **A product** never ordered and not in a checkout right now: **Danger** at the bottom of the product's page, which removes its sizes, its stock at every outlet, its stock history and its photos. Save any changes first. On the **Products** list you can also tick several and press **Delete**: the ones that can go are deleted, and the summary lists the ones kept, with why.
 - **A size** never ordered and not in a checkout: **Delete size** on that size. A product's last size can't go: delete the product instead.
-- **A coral or unique piece** that isn't in an order, isn't held in a checkout and wasn't sold in store (a sale in store stays as its record; a lost piece can go): **Danger** on its page. A draft that was never published is discarded with **Discard draft** as before.
+- **A coral or unique piece** that isn't in an order, isn't held in a checkout, wasn't sold in store and wasn't marked lost (a sale in store or a loss stays as its record for the Livestock report): **Danger** on its page. Otherwise the Danger section says why it stays. A draft that was never published is discarded with **Discard draft** as before.
 
-A deleted coral's ID is never used again: the next coral gets the next number.
+A deleted coral's ID is never used again: the next coral gets the next number. A deleted coral also leaves the Livestock report, so delete only test or mistaken corals; use its statuses for the rest.
 
 ## Refunds and cancellations
 

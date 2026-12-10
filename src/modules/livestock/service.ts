@@ -421,6 +421,7 @@ export function deleteCoral(actor: Actor, input: unknown): Promise<Result> {
         orderCount: await tx.orderItem.count({ where: { specimenId: s.id } }),
         status: s.status,
         reservedOrderId: s.reservedOrderId,
+        unavailableReason: s.unavailableReason,
       });
       if (block) refuse(block);
       const images = await tx.productImage.findMany({ where: { specimenId: s.id }, select: { r2KeyBase: true } });
@@ -851,6 +852,7 @@ export function getCoral(actor: Actor, coralCode: string) {
       orderCount: await prisma.orderItem.count({ where: { specimenId: s.id } }),
       status: s.status,
       reservedOrderId: s.reservedOrderId,
+      unavailableReason: s.unavailableReason,
     });
     const users = new Map(
       (
