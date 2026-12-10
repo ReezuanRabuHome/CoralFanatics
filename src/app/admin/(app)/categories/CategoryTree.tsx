@@ -2,25 +2,36 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, Lock, Pencil, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, Lock, Pencil, Plus, Trash2 } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ACTION_FAILED } from "@/lib/action-failed";
 import { cn } from "@/lib/cn";
 import type { CategoryNode } from "@/modules/catalog/categories";
-import { createCategoryAction, moveCategoryAction, renameCategoryAction, setCategoryCodeAction, setCategoryHiddenAction } from "@/modules/catalog/actions";
+import {
+  createCategoryAction,
+  deleteCategoryAction,
+  moveCategoryAction,
+  renameCategoryAction,
+  setCategoryCodeAction,
+  setCategoryHiddenAction,
+} from "@/modules/catalog/actions";
 
-type Edit = { kind: "add"; parent: CategoryNode; coral: boolean } | { kind: "rename"; node: CategoryNode } | { kind: "code"; node: CategoryNode };
+type Edit =
+  | { kind: "add"; parent: CategoryNode; coral: boolean }
+  | { kind: "rename"; node: CategoryNode }
+  | { kind: "code"; node: CategoryNode }
+  | { kind: "delete"; node: CategoryNode };
 
 /** Suggested in the code field's placeholder for the two marine categories that can take a code. */
 const SUGGESTED_CODE: Record<string, string> = { fish: "FSH", invertebrates: "INV" };
 const codeHelp = "Three capital letters, used in IDs such as CF-SFT-0007. It locks once a piece uses it.";
 
-export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
+export function CategoryTree({ groups, canDelete }: { groups: CategoryNode[]; canDelete: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -56,6 +67,21 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
     if (edit.kind === "rename") run(() => renameCategoryAction({ id: edit.node.id, name }), "Renamed.", close);
     if (edit.kind === "code") run(() => setCategoryCodeAction({ id: edit.node.id, code }), "Code saved.", close);
   }
+
+  const toggleHidden = (node: CategoryNode) =>
+    run(() => setCategoryHiddenAction({ id: node.id, hidden: node.status !== "HIDDEN" }), node.status === "HIDDEN" ? "Shown." : "Hidden.");
+
+  const HideButton = ({ node }: { node: CategoryNode }) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={node.status === "HIDDEN" ? `Show ${node.name}` : `Hide ${node.name}`}
+      disabled={pending}
+      onClick={() => toggleHidden(node)}
+    >
+      {node.status === "HIDDEN" ? <Eye aria-hidden /> : <EyeOff aria-hidden />}
+    </Button>
+  );
 
   const Row = ({
     node,
@@ -136,17 +162,12 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
               Sub-category
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={node.status === "HIDDEN" ? `Show ${node.name}` : `Hide ${node.name}`}
-            disabled={pending}
-            onClick={() =>
-              run(() => setCategoryHiddenAction({ id: node.id, hidden: node.status !== "HIDDEN" }), node.status === "HIDDEN" ? "Shown." : "Hidden.")
-            }
-          >
-            {node.status === "HIDDEN" ? <Eye aria-hidden /> : <EyeOff aria-hidden />}
-          </Button>
+          <HideButton node={node} />
+          {canDelete && !node.isGroup && (
+            <Button variant="ghost" size="sm" aria-label={`Delete ${node.name}`} disabled={pending} onClick={() => setEdit({ kind: "delete", node })}>
+              <Trash2 aria-hidden />
+            </Button>
+          )}
         </div>
       </div>
       {node.children.length > 0 && (
@@ -171,12 +192,22 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
       </div>
       {groups.map((g) => (
         <Card key={g.id} className="mt-5">
-          <div className="flex items-center justify-between border-b border-line px-4 py-3">
-            <h2 className="font-heading text-[20px] font-medium">{g.name}</h2>
-            <Button size="sm" disabled={pending} onClick={() => setEdit({ kind: "add", parent: g, coral: g.slug === "corals" })}>
-              <Plus aria-hidden />
-              {g.slug === "corals" ? "Coral category" : "Category"}
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
+            <h2 className={cn("font-heading text-[20px] font-medium", g.status === "HIDDEN" && "text-fg-3")}>
+              {g.name}
+              {g.status === "HIDDEN" && <span className="ml-2 text-[12px] font-normal">(hidden)</span>}
+            </h2>
+            <div className="flex flex-wrap gap-1.5">
+              <Button variant="outline" size="sm" disabled={pending} onClick={() => setEdit({ kind: "rename", node: g })}>
+                <Pencil aria-hidden />
+                Rename
+              </Button>
+              <HideButton node={g} />
+              <Button size="sm" disabled={pending} onClick={() => setEdit({ kind: "add", parent: g, coral: g.slug === "corals" })}>
+                <Plus aria-hidden />
+                {g.slug === "corals" ? "Coral category" : "Category"}
+              </Button>
+            </div>
           </div>
           <ul>
             {g.children.map((c, i) => (
@@ -194,7 +225,43 @@ export function CategoryTree({ groups }: { groups: CategoryNode[] }) {
       ))}
 
       <Dialog open={!!edit} onOpenChange={(o) => !o && setEdit(undefined)}>
-        {edit && (
+        {edit?.kind === "delete" && (
+          <DialogContent
+            title={`Delete ${edit.node.name}?`}
+            description={edit.node.deleteBlock ? undefined : "It comes off the Categories list for good. Nothing else is removed."}
+          >
+            <div className="space-y-4">
+              {error && <Alert>{error}</Alert>}
+              {edit.node.deleteBlock ? (
+                <>
+                  <p className="text-[13px] text-fg-2">{edit.node.deleteBlock}</p>
+                  <DialogClose asChild>
+                    <Button variant="outline" className="w-full">
+                      Close
+                    </Button>
+                  </DialogClose>
+                </>
+              ) : (
+                <Button
+                  variant="danger"
+                  className="w-full"
+                  disabled={pending}
+                  onClick={() =>
+                    run(
+                      () => deleteCategoryAction({ id: edit.node.id }),
+                      `Deleted ${edit.node.name}.`,
+                      () => setEdit(undefined),
+                    )
+                  }
+                >
+                  <Trash2 aria-hidden />
+                  Delete category
+                </Button>
+              )}
+            </div>
+          </DialogContent>
+        )}
+        {edit && edit.kind !== "delete" && (
           <DialogContent
             title={edit.kind === "add" ? `Add to ${edit.parent.name}` : edit.kind === "rename" ? `Rename ${edit.node.name}` : `ID code for ${edit.node.name}`}
             description={edit.kind === "code" || (edit.kind === "add" && edit.coral) ? codeHelp : undefined}

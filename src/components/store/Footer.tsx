@@ -1,45 +1,54 @@
 import Link from "next/link";
 import { store } from "@/config/placeholders";
+import { groupLabel, groupShown, type ShopGroup } from "@/lib/shop-groups";
 import { storeAddressLines, storeHoursLines, type OutletFacts } from "@/lib/stores";
 import { LogoBubbles } from "@/components/motion/LogoBubbles";
 
-const cols = [
-  {
-    title: "Shop",
-    links: [
-      ["New Arrivals", "/new-arrivals"],
-      ["SPS Corals", "/corals/sps"],
-      ["LPS Corals", "/corals/lps"],
-      ["Soft corals", "/corals/soft-corals"],
-    ],
-  },
-  {
-    title: "Marine Life",
-    links: [
-      ["Marine Fish", "/marine-life/fish"],
-      ["Invertebrates", "/marine-life/invertebrates"],
-    ],
-  },
-  {
-    title: "Equipment",
-    links: [
-      ["Equipment", "/equipment"],
-      ["Additives", "/additives"],
-    ],
-  },
-  {
-    title: "Help",
-    links: [
-      ["Collection & Delivery", "/policies/delivery"],
-      ["Livestock Guarantee", "/policies/livestock"],
-      ["Order Status", "/order-lookup"],
-      ["Contact Us", "/#visit"],
-    ],
-  },
-] as const;
+type Col = { title: string; links: [string, string][] };
+
+/**
+ * The link columns, with the groups applied: the coral links drop when Corals is hidden, the Marine life column takes
+ * its group's name and drops when hidden, and Equipment and Additives each drop when hidden (the column with both).
+ */
+function columnsFor(groups: ShopGroup[]): Col[] {
+  const equipment: [string, string][] = [
+    ...(groupShown(groups, "equipment") ? [[groupLabel(groups, "equipment", "Equipment"), "/equipment"] as [string, string]] : []),
+    ...(groupShown(groups, "additives") ? [[groupLabel(groups, "additives", "Additives"), "/additives"] as [string, string]] : []),
+  ];
+  const cols: (Col | false)[] = [
+    groupShown(groups, "corals") && {
+      title: "Shop",
+      links: [
+        ["New Arrivals", "/new-arrivals"],
+        ["SPS Corals", "/corals/sps"],
+        ["LPS Corals", "/corals/lps"],
+        ["Soft corals", "/corals/soft-corals"],
+      ],
+    },
+    groupShown(groups, "marine-life") && {
+      title: groupLabel(groups, "marine-life", "Marine Life"),
+      links: [
+        ["Marine Fish", "/marine-life/fish"],
+        ["Invertebrates", "/marine-life/invertebrates"],
+      ],
+    },
+    equipment.length > 0 && { title: "Equipment", links: equipment },
+    {
+      title: "Help",
+      links: [
+        ["Collection & Delivery", "/policies/delivery"],
+        ["Livestock Guarantee", "/policies/livestock"],
+        ["Order Status", "/order-lookup"],
+        ["Contact Us", "/#visit"],
+      ],
+    },
+  ];
+  return cols.filter((c): c is Col => c !== false);
+}
 
 /** Compact actinic footer: small type, hairline dividers, the logo with its bubbles. */
-export function Footer({ outlets }: { outlets: (OutletFacts & { id: string })[] }) {
+export function Footer({ outlets, groups }: { outlets: (OutletFacts & { id: string })[]; groups: ShopGroup[] }) {
+  const cols = columnsFor(groups);
   return (
     <footer className="border-t border-line bg-surface text-[12px] leading-[1.35] text-fg-2">
       <div className="container-wide py-10">

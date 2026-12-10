@@ -6,16 +6,21 @@ import { useEffect, useState } from "react";
 import { Search, ShoppingBag } from "lucide-react";
 import { Badge } from "@/components/brand/Badge";
 import { useBag } from "@/components/store/bag";
+import { groupLabel, groupShown, type GroupSlug, type ShopGroup } from "@/lib/shop-groups";
 import { storeAddress, storeHoursLines, type OutletFacts } from "@/lib/stores";
 
-/** Top menu. The words are gold on every page (client request, 30 Nov). */
-export const navItems = [
+/** Top menu. The words are gold on every page (client request, 30 Nov). A group's item follows its name and hidden state. */
+export const navItems: { label: string; href: string; group?: GroupSlug }[] = [
   { label: "New Arrivals", href: "/new-arrivals" },
-  { label: "Corals", href: "/corals/sps" },
-  { label: "Marine Life", href: "/marine-life/fish" },
-  { label: "Equipment", href: "/equipment" },
+  { label: "Corals", href: "/corals/sps", group: "corals" },
+  { label: "Marine Life", href: "/marine-life/fish", group: "marine-life" },
+  { label: "Equipment", href: "/equipment", group: "equipment" },
   { label: "Our Story", href: "/our-story" },
 ];
+
+/** The menu items with the groups applied: a hidden group's item drops, a renamed one shows its new name. */
+const menuFor = (groups: ShopGroup[]) =>
+  navItems.flatMap((n) => (!n.group ? [n] : groupShown(groups, n.group) ? [{ ...n, label: groupLabel(groups, n.group, n.label) }] : []));
 
 /** Routes whose pages sit on the light reading surface (checkout, order lookup, policies). */
 const readingRoutes = ["/checkout", "/order-lookup", "/policies"];
@@ -26,8 +31,9 @@ type Surface = "actinic" | "reading";
  * and switch instantly (a cross-fade passed through unreadable mid-tones):
  * the innermost [data-surface] region below the bar (actinic = dark, reading = light).
  */
-export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] }) {
+export function Header({ outlets, groups }: { outlets: (OutletFacts & { id: string })[]; groups: ShopGroup[] }) {
   const pathname = usePathname();
+  const items = menuFor(groups);
   // First paint guesses from the route, so reading pages never flash dark.
   const [surface, setSurface] = useState<Surface>(readingRoutes.some((r) => pathname.startsWith(r)) ? "reading" : "actinic");
   // The mobile menu remembers the page it was opened on, so it is closed on any other page: navigating closes it
@@ -66,7 +72,7 @@ export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] 
             <Badge size={34} href={null} priority />
           </Link>
           <nav aria-label="Main" className="hidden items-center gap-9 md:flex">
-            {navItems.map((n) => (
+            {items.map((n) => (
               <Link key={n.href} href={n.href} className="text-[14px] font-medium text-gold-text transition-opacity hover:opacity-80">
                 {n.label}
               </Link>
@@ -111,7 +117,7 @@ export function Header({ outlets }: { outlets: (OutletFacts & { id: string })[] 
       >
         {/* Remounts on open so the items arrive in sequence */}
         <nav key={String(menuOpen)} aria-label="Mobile" className="container-wide flex flex-col pt-6">
-          {navItems.map((n, i) => (
+          {items.map((n, i) => (
             <Link
               key={n.href}
               href={n.href}

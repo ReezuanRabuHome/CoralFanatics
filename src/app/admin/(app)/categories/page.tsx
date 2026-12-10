@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requirePermission } from "@/modules/auth/session";
+import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { listCategoryTree } from "@/modules/catalog/categories";
 import { CategoryTree } from "./CategoryTree";
 
@@ -16,7 +16,7 @@ export default async function CategoriesPage() {
         How the shop is organised. Coral categories, Fish and Invertebrates carry the three letters used in IDs, for example SPS in CF-SPS-0142. A code locks
         once a piece uses it, so IDs never change.
       </p>
-      <CategoryTree groups={r.groups} />
+      <CategoryTree groups={r.groups} canDelete={await isActorAllowed(actor, "catalog.delete")} />
     </div>
   );
 }

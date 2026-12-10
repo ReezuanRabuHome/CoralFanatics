@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
+import { categoryDeleteBlock, NO_DELETE } from "@/modules/catalog/delete-rules";
 import { isValidCategoryCode } from "@/modules/livestock/codes";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 
@@ -81,6 +82,10 @@ export type CategoryNode = {
   /** Products in this category and its sub-categories. */
   productCount: number;
   depth: number;
+  /** One of the four groups (no parent): renamed or hidden, never deleted. */
+  isGroup: boolean;
+  /** Why this row can't be deleted right now, or null when it can. */
+  deleteBlock: string | null;
   children: CategoryNode[];
 };
 
@@ -100,6 +105,7 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
           const children = build(c.id, depth + 1);
           const specimenCount = (own.get(c.id) ?? 0) + children.reduce((n, k) => n + k.specimenCount, 0);
           const productCount = c._count.products + children.reduce((n, k) => n + k.productCount, 0);
+          const isGroup = c.parentId === null;
           return {
             id: c.id,
             name: c.name,
@@ -111,6 +117,8 @@ export function listCategoryTree(actor: Actor): Promise<Result<{ groups: Categor
             specimenCount,
             productCount,
             depth,
+            isGroup,
+            deleteBlock: categoryDeleteBlock({ isGroup, childCount: children.length, productCount: c._count.products }),
             children,
           };
         });
@@ -123,6 +131,9 @@ export function createCategory(actor: Actor, input: unknown): Promise<Result<{ i
     await requireCan(actor, "catalog.edit", NO_PERMISSION);
     const data = parse(z.object({ parentId: id, name, code: z.string().optional() }), input);
     return prisma.$transaction(async (tx) => {
+      // The parent can't be deleted under us: Category_parentId_fkey is ON DELETE SET NULL, so a child made during
+      // its parent's delete would otherwise become a top-level group.
+      await tx.$queryRaw`SELECT id FROM "Category" WHERE id = ${data.parentId} FOR SHARE`;
       const parent = (await tx.category.findUnique({ where: { id: data.parentId } })) ?? refuse("That parent category no longer exists.");
       if ((await depthOf(tx, parent.id)) >= MAX_DEPTH) refuse("Categories go at most three levels deep.");
       const coral = isCoralsGroup(parent);
@@ -208,5 +219,44 @@ export function setCategoryHidden(actor: Actor, input: unknown): Promise<Result>
       await audit(tx, actor, data.hidden ? "category.hidden" : "category.shown", c.id, { status: c.status }, { status });
       return {};
     });
+  });
+}
+
+const isForeignKeyBlock = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003";
+
+/**
+ * Deletes an empty category or sub-category (catalog.delete). The four groups stay; a category with sub-categories
+ * or products says how many to move or delete first. A coral code it carried stays spent: SpecimenSequence is never
+ * touched, so checkCode keeps refusing it.
+ */
+export function deleteCategory(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "catalog.delete", NO_DELETE);
+    const data = parse(z.object({ id }), input);
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Category" WHERE id = ${data.id} FOR UPDATE`;
+        const c = (await tx.category.findUnique({ where: { id: data.id } })) ?? refuse("That category no longer exists.");
+        const [childCount, productCount] = await Promise.all([
+          tx.category.count({ where: { parentId: c.id } }),
+          tx.product.count({ where: { categoryId: c.id } }),
+        ]);
+        const block = categoryDeleteBlock({ isGroup: c.parentId === null, childCount, productCount });
+        if (block) refuse(block);
+        await tx.category.delete({ where: { id: c.id } });
+        await audit(tx, actor, "category.deleted", c.id, {
+          name: c.name,
+          slug: c.slug,
+          parentId: c.parentId,
+          specimenCode: c.specimenCode,
+          status: c.status,
+        });
+        return {};
+      });
+    } catch (e) {
+      // A product moved in after the count: the foreign key keeps it, and the delete rolls back.
+      if (isForeignKeyBlock(e)) refuse("Move or delete its items first.");
+      throw e;
+    }
   });
 }

@@ -30,7 +30,8 @@ export type Permission =
   | "system.view"
   | "system.manage"
   | "members.manage"
-  | "members.coverage";
+  | "members.coverage"
+  | "catalog.delete";
 
 /**
  * The Staff cells §10 marks "configurable", stored in Setting['staffPermissions'], plus Manage members (memberships
@@ -70,6 +71,8 @@ const BASE: Record<Role, readonly Permission[]> = {
     "members.manage",
     // Choosing what a membership covers: the Owner's only, never a switch or a grant.
     "members.coverage",
+    // Deleting from the catalogue: the Owner's and the Developer's, never a Staff switch or a grant.
+    "catalog.delete",
   ],
   // No financial actions (cancelling a paid order, refunds), no settings, no customer export or PDPA tools; users only when the Owner grants it.
   DEVELOPER: [
@@ -89,6 +92,7 @@ const BASE: Record<Role, readonly Permission[]> = {
     "audit.view",
     "system.view",
     "system.manage",
+    "catalog.delete",
   ],
   STAFF: ["dashboard.view", "catalog.edit", "inventory.adjust", "livestock.status", "orders.view", "orders.fulfil", "customers.view"],
 };

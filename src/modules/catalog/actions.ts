@@ -43,6 +43,13 @@ export async function setCategoryHiddenAction(input: unknown) {
   return r;
 }
 
+export async function deleteCategoryAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await categories.deleteCategory(actor, input);
+  revalidatePath("/admin/categories");
+  return r;
+}
+
 export async function createSpeciesAction(input: unknown) {
   const actor = await requireActor();
   const r = await species.createSpecies(actor, input);

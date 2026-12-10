@@ -19,6 +19,8 @@ import { activeOutlets } from "@/modules/outlets/read";
 import { storeAddressLines, storeHoursLines } from "@/lib/stores";
 import { JsonLd } from "@/components/store/JsonLd";
 import { pageMetadata, storesJsonLd } from "@/modules/storefront/seo";
+import { groupsIfAvailable } from "@/modules/storefront/groups";
+import { groupShown } from "@/lib/shop-groups";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +42,7 @@ const depthCopy: Record<string, { line: string; photo: string }> = {
 export default async function HomePage() {
   // Homepage only features pieces with real photographs: the newest on sale, newest first.
   const now = new Date();
-  const [rail, coralTypes, fish, featured, tree, outlets, newCoralCount] = await Promise.all([
+  const [rail, coralTypes, fish, featured, tree, outlets, newCoralCount, groups] = await Promise.all([
     newCorals({ availableOnly: true, withPhoto: true, take: 12 }),
     listCoralTypes(),
     listProducts("fish"),
@@ -49,6 +51,7 @@ export default async function HomePage() {
     // The page is force-dynamic already, so no connection() wait is needed here.
     activeOutlets(),
     countCoralsListedSince(listedSince(now)),
+    groupsIfAvailable(),
   ]);
   // The "today" strip: only the shop's own facts (corals listed this week, each outlet's hours today, the delivery rule).
   const facts = todayFacts({ now, newCoralCount, outlets, deliveryFee: fulfilment.deliveryFee });
@@ -69,24 +72,29 @@ export default async function HomePage() {
       },
     ];
   });
+  // A hidden group's links drop from the homepage too (its listings are already empty).
   const stops: DepthStop[] = [
     ...coralStops,
-    {
-      title: "Marine life",
-      line: "Tangs, gobies and clownfish, plus hermit crabs, shrimp and snails for the clean-up crew.",
-      href: "/marine-life/fish",
-      photo: "/photos/blue-tangs.jpg",
-      count: fish.length,
-      cta: "Shop marine fish",
-      extra: { label: "Shop invertebrates", href: "/marine-life/invertebrates" },
-    },
+    ...(groupShown(groups, "marine-life")
+      ? [
+          {
+            title: "Marine life",
+            line: "Tangs, gobies and clownfish, plus hermit crabs, shrimp and snails for the clean-up crew.",
+            href: "/marine-life/fish",
+            photo: "/photos/blue-tangs.jpg",
+            count: fish.length,
+            cta: "Shop marine fish",
+            extra: { label: "Shop invertebrates", href: "/marine-life/invertebrates" },
+          },
+        ]
+      : []),
   ];
 
   // The equipment links follow the shop's own categories, in the admin's order, plus Additives.
   const equipmentRoot = tree.sectionRoot("equipment");
   const equipmentLinks: [string, string][] = [
     ...listedChildren(tree, equipmentRoot).map((c): [string, string] => [c.name, `/equipment?sub=${encodeURIComponent(c.name).replace(/%20/g, "+")}`]),
-    ["Additives", "/additives"],
+    ...(groupShown(groups, "additives") ? [["Additives", "/additives"] as [string, string]] : []),
   ];
   const skimmer = featured;
 

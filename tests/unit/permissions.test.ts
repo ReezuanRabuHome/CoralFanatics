@@ -37,6 +37,7 @@ const expected: Record<Permission, [boolean, boolean, boolean]> = {
   "system.manage": [true, false, false],
   "members.manage": [false, true, true],
   "members.coverage": [false, true, false],
+  "catalog.delete": [true, true, false],
 };
 
 describe("permission matrix", () => {
@@ -84,6 +85,13 @@ describe("permission matrix", () => {
     expect(can(user("STAFF"), "members.coverage", allOn)).toBe(false);
     expect(can(user("DEVELOPER"), "members.coverage", allOn)).toBe(false);
     expect(can(user("STAFF", { grantedPermissions: ["members.coverage"] }), "members.coverage", allOn)).toBe(false);
+  });
+
+  test("catalog.delete is never a Staff switch or a grant", () => {
+    expect(can(user("STAFF"), "catalog.delete", { viewRevenue: true, publish: true, changePrices: true, manageMembers: true })).toBe(false);
+    expect(can(user("STAFF", { grantedPermissions: ["catalog.delete"] }), "catalog.delete")).toBe(false);
+    expect(can(user("DEVELOPER", { grantedPermissions: ["catalog.delete"] }), "catalog.delete")).toBe(true);
+    expect(can(user("DEVELOPER", { status: "DISABLED" }), "catalog.delete")).toBe(false);
   });
 
   test("a disabled owner has no permissions", () => {
