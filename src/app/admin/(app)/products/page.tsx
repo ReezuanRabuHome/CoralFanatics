@@ -101,7 +101,11 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   if (sp.status === undefined) redirect(href({ ...query, status: DEFAULT_STATUS }));
   const r = await listProducts(actor, query);
   if (!r.ok) throw new Error(r.error);
-  const [canPublish, canArchive] = await Promise.all([isActorAllowed(actor, "catalog.publish"), isActorAllowed(actor, "catalog.archive")]);
+  const [canPublish, canArchive, canDelete] = await Promise.all([
+    isActorAllowed(actor, "catalog.publish"),
+    isActorAllowed(actor, "catalog.archive"),
+    isActorAllowed(actor, "catalog.delete"),
+  ]);
   const view = query.view;
   const total = r.counts.DRAFT + r.counts.PUBLISHED + r.counts.ARCHIVED;
   const single = query.status?.length === 1 ? query.status[0] : undefined;
@@ -379,7 +383,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
 
       <BulkBar
         shown={r.products.map((p) => ({ id: p.id, status: p.status }))}
-        can={{ publish: canPublish, archive: canArchive, edit: true }}
+        can={{ publish: canPublish, archive: canArchive, edit: true, delete: canDelete }}
         categories={moveTargets}
       />
     </div>

@@ -57,6 +57,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
           publish: await isActorAllowed(actor, "catalog.publish"),
           archive: await isActorAllowed(actor, "catalog.archive"),
           price: await isActorAllowed(actor, "catalog.price"),
+          delete: await isActorAllowed(actor, "catalog.delete"),
         }}
         outlets={(await activeOutlets()).map((o) => ({ id: o.id, name: o.name }))}
       />

@@ -1,9 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { Plus } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ACTION_FAILED } from "@/lib/action-failed";
 import { suggestSku } from "@/modules/catalog/sku";
 import { dollars, type EditorVariant } from "./types";
 
@@ -22,6 +26,8 @@ export type Row = {
   reserved: number;
   hasHistory: boolean;
   skuLocked: boolean;
+  /** A saved size: why it can't be deleted for good, or null. */
+  deleteBlock: string | null;
 };
 
 let seq = 0;
@@ -38,6 +44,7 @@ export const blankRow = (): Row => ({
   reserved: 0,
   hasHistory: false,
   skuLocked: false,
+  deleteBlock: null,
 });
 export const rowsFrom = (variants: EditorVariant[]): Row[] =>
   variants.map((v) => ({
@@ -54,13 +61,15 @@ export const rowsFrom = (variants: EditorVariant[]): Row[] =>
     reserved: v.reserved,
     hasHistory: v.hasHistory,
     skuLocked: v.skuLocked,
+    deleteBlock: v.deleteBlock,
   }));
 
 export const PRICE_NOTE = "Ask the Owner to change prices.";
 
 /**
  * The sizes of a product, one block per size (stacked, so they read the same on a phone and an iPad).
- * A size with stock, orders or carts is archived; one that was never used is removed.
+ * A size with stock, orders or carts is archived; one that was never used is removed. With catalog.delete, a saved size
+ * that was never ordered and isn't held can also be deleted for good, with its stock and history (the service checks again).
  */
 export function VariantRows({
   rows,
@@ -68,6 +77,8 @@ export function VariantRows({
   productName,
   priceLocked,
   canAdd,
+  onDeleteSize,
+  dirty = false,
 }: {
   rows: Row[];
   onChange: (rows: Row[]) => void;
@@ -76,7 +87,30 @@ export function VariantRows({
   priceLocked: boolean;
   /** Adding a size carries a price, so it follows the same rule. */
   canAdd: boolean;
+  /** A saved product, with catalog.delete: deletes one saved size for good. Resolves to the refusal, or null once it is gone. */
+  onDeleteSize?: (variantId: string) => Promise<string | null>;
+  /** Unsaved changes in the form: save them before deleting a size. */
+  dirty?: boolean;
 }) {
+  const [confirm, setConfirm] = useState<Row | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function deleteSize(r: Row) {
+    if (!onDeleteSize || !r.id) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const refused = await onDeleteSize(r.id);
+      if (refused) return setError(refused);
+      setConfirm(null);
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const set = (key: string, patch: Partial<Row>) => onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const taken = new Set(rows.map((r) => r.sku.toUpperCase()).filter(Boolean));
 
@@ -102,6 +136,11 @@ export function VariantRows({
                   {r.archived && <span className="ml-2 font-normal text-fg-2">Archived</span>}
                 </p>
                 <div className="flex items-center gap-2">
+                  {onDeleteSize && r.id && !r.deleteBlock && !dirty && (
+                    <Button type="button" variant="ghost" className="h-11" onClick={() => (setError(undefined), setConfirm(r))}>
+                      Delete size
+                    </Button>
+                  )}
                   {r.id && r.hasHistory ? (
                     r.archived ? (
                       <Button type="button" variant="outline" className="h-11" onClick={() => set(r.key, { archived: false })}>
@@ -211,6 +250,21 @@ export function VariantRows({
       ) : (
         <p className="mt-4 text-[13px] text-fg-2">{PRICE_NOTE}</p>
       )}
+      <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        {confirm && (
+          <DialogContent title={`Delete ${confirm.name}?`} description="Its stock and stock history go for good.">
+            {error && <Alert className="mb-3">{error}</Alert>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" className="h-11" onClick={() => setConfirm(null)}>
+                Cancel
+              </Button>
+              <Button type="button" variant="danger" className="h-11" disabled={busy} onClick={() => deleteSize(confirm)}>
+                {busy ? "Deleting…" : "Delete size"}
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

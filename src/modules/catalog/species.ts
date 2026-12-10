@@ -7,8 +7,8 @@ import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { deleteQuietly } from "@/modules/media/storage";
 import { slugify } from "./categories";
-import { NO_DELETE, speciesDeleteBlock } from "./delete-rules";
-import { TX, lockProduct } from "./product-common";
+import { HELD, NO_DELETE, speciesDeleteBlock } from "./delete-rules";
+import { TX, lockProduct, lockStockRows, removeSizes, stockHeld } from "./product-common";
 
 /**
  * A species is the template every coral of that kind inherits (name, Latin name, care, description).
@@ -267,32 +267,39 @@ export function archiveSpecies(actor: Actor, input: unknown): Promise<Result> {
 }
 
 /**
- * Deletes a species that has no corals and is on no order, with its photos. The product row is taken FOR UPDATE
- * first: a new coral takes it FOR SHARE, so it either waits for this delete or is counted. Files go after the commit.
+ * Deletes a species that has no corals and is on no order, with its photos, inside the caller's transaction. Returns
+ * the photo keys, for the caller to remove after the commit. The product row is taken FOR UPDATE first: a new coral
+ * takes it FOR SHARE, so it either waits for this delete or is counted. A product switched from counted to unique can
+ * still carry its old sizes and stock rows: they go too (their stock rows locked after the product, ADR 0006).
  */
+export async function applySpeciesDelete(tx: Tx, actor: Actor, id: string, extra: object = {}): Promise<string[]> {
+  await lockProduct(tx, id);
+  const p = (await tx.product.findFirst({ where: { id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
+  const itemIds = await lockStockRows(tx, { productId: id });
+  const [coralCount, orderCount] = await Promise.all([tx.specimen.count({ where: { productId: id } }), tx.orderItem.count({ where: { productId: id } })]);
+  const block = speciesDeleteBlock({ coralCount, orderCount }) ?? ((await stockHeld(tx, itemIds)) ? HELD : null);
+  if (block) refuse(block);
+  const images = await tx.productImage.findMany({ where: { productId: id }, select: { r2KeyBase: true } });
+  const variantIds = (await tx.productVariant.findMany({ where: { productId: id }, select: { id: true } })).map((v) => v.id);
+  await removeSizes(tx, variantIds, itemIds);
+  await tx.productImage.deleteMany({ where: { productId: id } });
+  await tx.product.delete({ where: { id } });
+  await audit(
+    tx,
+    actor,
+    "species.deleted",
+    id,
+    { name: p.name, scientificName: p.scientificName, categoryId: p.categoryId, photos: images.length, ...extra },
+    undefined,
+  );
+  return images.map((i) => i.r2KeyBase);
+}
+
 export function deleteSpecies(actor: Actor, input: unknown): Promise<Result> {
   return run(async () => {
     await requireCan(actor, "catalog.delete", NO_DELETE);
     const { id } = parse(z.object({ id: z.string().min(1) }), input);
-    const keys = await prisma.$transaction(async (tx) => {
-      await lockProduct(tx, id);
-      const p = (await tx.product.findFirst({ where: { id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
-      const [coralCount, orderCount] = await Promise.all([tx.specimen.count({ where: { productId: id } }), tx.orderItem.count({ where: { productId: id } })]);
-      const block = speciesDeleteBlock({ coralCount, orderCount });
-      if (block) refuse(block);
-      const images = await tx.productImage.findMany({ where: { productId: id }, select: { r2KeyBase: true } });
-      await tx.productImage.deleteMany({ where: { productId: id } });
-      await tx.product.delete({ where: { id } });
-      await audit(
-        tx,
-        actor,
-        "species.deleted",
-        id,
-        { name: p.name, scientificName: p.scientificName, categoryId: p.categoryId, photos: images.length },
-        undefined,
-      );
-      return images.map((i) => i.r2KeyBase);
-    }, TX);
+    const keys = await prisma.$transaction((tx) => applySpeciesDelete(tx, actor, id), TX);
     // After the commit: a storage failure is logged and leaves orphan files, never a failed delete.
     for (const key of keys) await deleteQuietly(key);
     return {};

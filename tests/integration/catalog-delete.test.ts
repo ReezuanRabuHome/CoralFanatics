@@ -3,8 +3,11 @@ import { afterAll, beforeEach, describe, expect, test } from "vitest";
 const { seed } = await import("../../prisma/seed");
 const { createCategory, deleteCategory, listCategoryTree, renameCategory, setCategoryHidden } = await import("@/modules/catalog/categories");
 const { createSpecies, deleteSpecies, getSpecies } = await import("@/modules/catalog/species");
-const { GROUP_KEPT, NO_DELETE } = await import("@/modules/catalog/delete-rules");
-const { actorOf, createUser, db, resetData } = await import("./helpers");
+const { GROUP_KEPT, HELD, LAST_SIZE, NO_DELETE } = await import("@/modules/catalog/delete-rules");
+const products = await import("@/modules/catalog/products");
+const { receiveStock, transferStock } = await import("@/modules/inventory/service");
+const { resolveBag } = await import("@/modules/storefront/bag");
+const { actorOf, CHANGI_ROAD, createUser, db, resetData, YISHUN } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
 let owner: U, staff: U, developer: U;
@@ -165,5 +168,195 @@ describe("brands and species", () => {
     ok(await deleteSpecies(actorOf(owner), { id }));
     expect(await deleteSpecies(actorOf(owner), { id })).toEqual({ ok: false, error: "That species no longer exists." });
     expect(await db.auditLog.count({ where: { action: "species.deleted" } })).toBe(1);
+  });
+});
+
+describe("products and sizes", () => {
+  const pump = async (name = "Test Pump", sizes: { name: string; priceCents: number; openingStock?: number }[] | null = null) => {
+    const equipment = await group("equipment");
+    const variants = (
+      sizes ?? [
+        { name: "Small", priceCents: 1500, openingStock: 5 },
+        { name: "Large", priceCents: 2500, openingStock: 8 },
+      ]
+    ).map((v) => ({ ...v, lowStockThreshold: 0, openingOutletId: CHANGI_ROAD }));
+    const { id } = ok(
+      await products.createProduct(actorOf(owner), {
+        categoryId: equipment.id,
+        name,
+        isLivestock: false,
+        inventoryModel: "QUANTITY",
+        collectionOnly: false,
+        highlights: [],
+        specs: [],
+        uploadIds: [],
+        variants,
+      }),
+    );
+    await db.productImage.create({ data: { productId: id, r2KeyBase: "test/p-photo", width: 800, height: 600, altText: "" } });
+    const sizeRows = await db.productVariant.findMany({ where: { productId: id }, orderBy: { sortOrder: "asc" }, include: { inventoryItems: true } });
+    ok(await receiveStock(actorOf(owner), { outletId: CHANGI_ROAD, lines: [{ variantId: sizeRows[0]!.id, quantity: 2 }] }));
+    return { id, sizes: sizeRows };
+  };
+  /** Outlets are data: the audit row names each by its name as stored. */
+  const outletName = async (id: string) => (await db.outlet.findUniqueOrThrow({ where: { id } })).name;
+  const orderedProduct = () => db.product.findFirstOrThrow({ where: { inventoryModel: "QUANTITY", orderItems: { some: {} } } });
+
+  test("a never-ordered product goes with its sizes, stock at every outlet, history, photos and cart lines", async () => {
+    const { id, sizes } = await pump();
+    const [small, large] = sizes;
+    ok(await transferStock(actorOf(owner), { inventoryItemId: small!.inventoryItems[0]!.id, toOutletId: YISHUN, quantity: 1 }));
+    const cart = await db.cart.create({ data: { token: "test-cart-token", expiresAt: new Date(Date.now() + 86_400_000) } });
+    await db.cartItem.create({ data: { cartId: cart.id, variantId: large!.id, quantity: 1 } });
+    const variantIds = sizes.map((s) => s.id);
+    const itemIds = (await db.inventoryItem.findMany({ where: { variantId: { in: variantIds } } })).map((i) => i.id);
+    expect(itemIds).toHaveLength(3);
+    const movementIds = (await db.inventoryMovement.findMany({ where: { inventoryItemId: { in: itemIds } } })).map((m) => m.id);
+    expect(movementIds.length).toBeGreaterThan(0);
+
+    expect(await products.deleteProduct(actorOf(owner), { id })).toEqual({ ok: true });
+    expect(await db.product.findUnique({ where: { id } })).toBeNull();
+    expect(await db.productVariant.count({ where: { id: { in: variantIds } } })).toBe(0);
+    expect(await db.inventoryItem.count({ where: { id: { in: itemIds } } })).toBe(0);
+    expect(await db.inventoryMovement.count({ where: { id: { in: movementIds } } })).toBe(0);
+    expect(await db.productImage.count({ where: { productId: id } })).toBe(0);
+    expect(await db.cartItem.count({ where: { variantId: { in: variantIds } } })).toBe(0);
+
+    const audits = await db.auditLog.findMany({ where: { action: "product.deleted" } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ entityType: "product", entityId: id, actorUserId: owner.id });
+    const [changi, yishun] = [await outletName(CHANGI_ROAD), await outletName(YISHUN)];
+    expect(audits[0]!.before).toMatchObject({
+      name: "Test Pump",
+      skus: [small!.sku, large!.sku],
+      stock: expect.arrayContaining([
+        { sku: small!.sku, outlet: changi, onHand: 6 },
+        { sku: small!.sku, outlet: yishun, onHand: 1 },
+        { sku: large!.sku, outlet: changi, onHand: 8 },
+      ]),
+      photos: 1,
+    });
+    expect(audits[0]!.after).toBeNull();
+  });
+
+  test("a product on any order can only be archived", async () => {
+    const p = await orderedProduct();
+    const n = await db.orderItem.count({ where: { productId: p.id } });
+    const sizes = await db.productVariant.count({ where: { productId: p.id } });
+    expect(await products.deleteProduct(actorOf(owner), { id: p.id })).toEqual({
+      ok: false,
+      error: `In ${n} order${n === 1 ? "" : "s"}, so it can only be archived.`,
+    });
+    expect(await db.product.findUnique({ where: { id: p.id } })).not.toBeNull();
+    expect(await db.productVariant.count({ where: { productId: p.id } })).toBe(sizes);
+    expect(await db.auditLog.count({ where: { action: "product.deleted" } })).toBe(0);
+  });
+
+  test("held stock blocks the delete", async () => {
+    const { id, sizes } = await pump();
+    await db.inventoryItem.update({ where: { id: sizes[1]!.inventoryItems[0]!.id }, data: { reserved: 1 } });
+    expect(await products.deleteProduct(actorOf(owner), { id })).toEqual({ ok: false, error: HELD });
+    expect(await db.product.findUnique({ where: { id } })).not.toBeNull();
+  });
+
+  test("Staff are refused; deleting twice says it no longer exists", async () => {
+    const { id } = await pump();
+    expect(await products.deleteProduct(actorOf(staff), { id })).toEqual({ ok: false, error: NO_DELETE });
+    expect(await db.product.findUnique({ where: { id } })).not.toBeNull();
+    ok(await products.deleteProduct(actorOf(owner), { id }));
+    expect(await products.deleteProduct(actorOf(owner), { id })).toEqual({ ok: false, error: "That product no longer exists." });
+    expect(await db.auditLog.count({ where: { action: "product.deleted" } })).toBe(1);
+  });
+
+  test("history stays append-only outside a delete", async () => {
+    await pump();
+    const m = await db.inventoryMovement.findFirstOrThrow({ where: { inventoryItemId: { not: null } } });
+    await expect(db.inventoryMovement.delete({ where: { id: m.id } })).rejects.toThrow(/inventory history is append-only/);
+  });
+
+  test("a deleted product's size drops out of a shopper's bag", async () => {
+    const { id, sizes } = await pump();
+    ok(await products.deleteProduct(actorOf(owner), { id }));
+    expect(await resolveBag([{ kind: "variant", variantId: sizes[0]!.id, qty: 1 }])).toEqual({ lines: [], removed: 1, capped: 0 });
+  });
+
+  test("a size with stock and history but no orders goes; the audit row names it", async () => {
+    const { id, sizes } = await pump();
+    const [small, large] = sizes;
+    expect(await products.deleteProductSize(actorOf(owner), { productId: id, variantId: small!.id })).toEqual({ ok: true });
+    expect(await db.productVariant.findUnique({ where: { id: small!.id } })).toBeNull();
+    expect(await db.inventoryItem.count({ where: { variantId: small!.id } })).toBe(0);
+    expect(await db.productVariant.findUnique({ where: { id: large!.id } })).not.toBeNull();
+    const audits = await db.auditLog.findMany({ where: { action: "product.size_deleted" } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ entityType: "product", entityId: id, actorUserId: owner.id });
+    expect(audits[0]!.before).toMatchObject({
+      size: "Small",
+      sku: small!.sku,
+      priceCents: 1500,
+      stock: [{ outlet: await outletName(CHANGI_ROAD), onHand: 7 }],
+    });
+    expect(audits[0]!.after).toBeNull();
+  });
+
+  test("the last size can't be deleted", async () => {
+    const { id, sizes } = await pump("Solo", [{ name: "One", priceCents: 900, openingStock: 1 }]);
+    expect(await products.deleteProductSize(actorOf(owner), { productId: id, variantId: sizes[0]!.id })).toEqual({ ok: false, error: LAST_SIZE });
+    expect(await db.productVariant.findUnique({ where: { id: sizes[0]!.id } })).not.toBeNull();
+  });
+
+  test("bulk delete deletes the allowed ones and reports the rest", async () => {
+    const fresh = (await pump()).id;
+    const ordered = (await orderedProduct()).id;
+    const sps = await db.category.findFirstOrThrow({ where: { slug: "sps", parentId: (await group("corals")).id } });
+    const emptySpecies = ok(await createSpecies(actorOf(owner), { name: "Bulk Acropora", categoryId: sps.id })).id;
+    const coralSpecies = (await db.product.findFirstOrThrow({ where: { inventoryModel: "SPECIMEN", specimens: { some: {} } } })).id;
+    const ids = [fresh, ordered, emptySpecies, coralSpecies];
+
+    expect(await products.bulkProducts(actorOf(staff), { ids, action: "delete" })).toEqual({ ok: false, error: NO_DELETE });
+
+    const r = ok(await products.bulkProducts(actorOf(owner), { ids, action: "delete" }));
+    expect(r.changed).toEqual([fresh, emptySpecies]);
+    expect(r.skipped.map((s) => [s.id, s.reason])).toEqual([
+      [ordered, "In orders"],
+      [coralSpecies, "Has corals"],
+    ]);
+    expect(await db.product.count({ where: { id: { in: [fresh, emptySpecies] } } })).toBe(0);
+    expect(await db.product.count({ where: { id: { in: [ordered, coralSpecies] } } })).toBe(2);
+    for (const [id, action] of [
+      [fresh, "product.deleted"],
+      [emptySpecies, "species.deleted"],
+    ] as const) {
+      const rows = await db.auditLog.findMany({ where: { entityId: id, action } });
+      expect(rows, action).toHaveLength(1);
+      expect(rows[0]!.after).toBeNull();
+      expect((rows[0]!.before as { bulk?: boolean }).bulk).toBe(true);
+    }
+  });
+
+  test("the editor shows each block", async () => {
+    const ordered = ok(await products.getProduct(actorOf(owner), (await orderedProduct()).id));
+    expect(ordered.product.deleteBlock).toMatch(/^In /);
+
+    const fresh = ok(await products.getProduct(actorOf(owner), (await pump()).id));
+    expect(fresh.product.deleteBlock).toBeNull();
+    expect(fresh.variants.map((v) => v.deleteBlock)).toEqual([null, null]);
+
+    const solo = ok(await products.getProduct(actorOf(owner), (await pump("Solo", [{ name: "One", priceCents: 900 }])).id));
+    expect(solo.variants.map((v) => v.deleteBlock)).toEqual([LAST_SIZE]);
+  });
+
+  test("a species with a leftover size and stock row deletes cleanly", async () => {
+    const sps = await db.category.findFirstOrThrow({ where: { slug: "sps", parentId: (await group("corals")).id } });
+    const id = ok(await createSpecies(actorOf(owner), { name: "Switched Acropora", categoryId: sps.id })).id;
+    const variant = await db.productVariant.create({ data: { productId: id, name: "Old size", sku: "TEST-SP-LEFT", priceCents: 1000, status: "ARCHIVED" } });
+    const item = await db.inventoryItem.create({ data: { variantId: variant.id, outletId: CHANGI_ROAD, onHand: 0 } });
+    await db.inventoryMovement.create({ data: { inventoryItemId: item.id, type: "RECEIVED", quantityDelta: 1, onHandAfter: 1, reason: "Opening stock" } });
+
+    expect(await deleteSpecies(actorOf(owner), { id })).toEqual({ ok: true });
+    expect(await db.product.findUnique({ where: { id } })).toBeNull();
+    expect(await db.productVariant.count({ where: { productId: id } })).toBe(0);
+    expect(await db.inventoryItem.count({ where: { id: item.id } })).toBe(0);
+    expect(await db.inventoryMovement.count({ where: { inventoryItemId: item.id } })).toBe(0);
   });
 });

@@ -10,9 +10,10 @@ import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { parseDollars } from "@/lib/money";
-import { createProductAction, setInventoryModelAction, updateProductAction } from "@/modules/catalog/actions";
+import { createProductAction, deleteProductSizeAction, setInventoryModelAction, updateProductAction } from "@/modules/catalog/actions";
 import { NewBrandDialog } from "./NewBrandDialog";
 import { CareFields, DescriptionFields, type Care, type Spec } from "./ProductDetailsFields";
+import { DangerZone } from "./DangerZone";
 import { ProductPhotos } from "./ProductPhotos";
 import { HistoryList, VisibilityPanel } from "./ProductStatusPanel";
 import {
@@ -142,6 +143,14 @@ export function ProductForm({
 
   const priceLocked = !!product?.firstPublishedAt && !can.price;
   const editRows = (next: Row[]) => (setRows(next), setDirty(true));
+
+  /** Deletes one saved size for good (the service checks the rules again); the saved rows come back from the server. */
+  async function deleteSize(variantId: string): Promise<string | null> {
+    const r = await deleteProductSizeAction({ productId: product!.id, variantId });
+    if (!r.ok) return r.error;
+    router.refresh();
+    return null;
+  }
 
   function chooseCategory(id: string) {
     setCategoryId(id);
@@ -279,7 +288,15 @@ export function ProductForm({
         </Section>
 
         <Section title="Sizes and options" hint="Most products have one size. Add more for different pack sizes or fish sizes.">
-          <VariantRows rows={rows} onChange={editRows} productName={name} priceLocked={priceLocked} canAdd={!priceLocked} />
+          <VariantRows
+            rows={rows}
+            onChange={editRows}
+            productName={name}
+            priceLocked={priceLocked}
+            canAdd={!priceLocked}
+            onDeleteSize={product && can.delete ? deleteSize : undefined}
+            dirty={dirty}
+          />
           {outlets.length > 1 && rows.some((r) => !r.id) && (
             <div className="mt-4 max-w-sm">
               <Label htmlFor="opening-outlet">Opening stock goes to</Label>
@@ -387,6 +404,7 @@ export function ProductForm({
           <Section title="History">
             <HistoryList history={history} />
           </Section>
+          {can.delete && <DangerZone product={product} dirty={dirty} />}
         </>
       )}
 

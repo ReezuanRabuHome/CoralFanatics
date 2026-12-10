@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { bulkProductsAction } from "@/modules/catalog/actions";
 
 /**
@@ -72,8 +73,14 @@ export function SelectAll({ ids }: { ids: string[] }) {
   );
 }
 
-type Action = "publish" | "unpublish" | "archive" | "restore" | "move";
-const DONE: Record<Exclude<Action, "move">, string> = { publish: "published", unpublish: "unpublished", archive: "archived", restore: "restored" };
+type Action = "publish" | "unpublish" | "archive" | "restore" | "move" | "delete";
+const DONE: Record<Exclude<Action, "move">, string> = {
+  publish: "published",
+  unpublish: "unpublished",
+  archive: "archived",
+  restore: "restored",
+  delete: "deleted",
+};
 type Summary = { text: string; skipped: { id: string; name: string; reason: string }[] } | { error: string };
 
 export function BulkBar({
@@ -83,7 +90,7 @@ export function BulkBar({
 }: {
   /** The rows on the page: id and status, so the bar only offers what applies and drops ticks for rows no longer shown. */
   shown: { id: string; status: "DRAFT" | "PUBLISHED" | "ARCHIVED" }[];
-  can: { publish: boolean; archive: boolean; edit: boolean };
+  can: { publish: boolean; archive: boolean; edit: boolean; delete: boolean };
   /** Where products can move to (anything outside Corals). */
   categories: { id: string; name: string; depth: number }[];
 }) {
@@ -91,6 +98,7 @@ export function BulkBar({
   const sel = useSelected();
   const [busy, setBusy] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [target, setTarget] = useState("");
   const [summary, setSummary] = useState<Summary | null>(null);
 
@@ -116,6 +124,7 @@ export function BulkBar({
   const anyArchived = chosen.some((s) => s.status === "ARCHIVED");
 
   async function run(action: Action) {
+    setConfirmDelete(false);
     setBusy(true);
     setSummary(null);
     let r: Awaited<ReturnType<typeof bulkProductsAction>>;
@@ -203,6 +212,11 @@ export function BulkBar({
               )}
             </>
           )}
+          {can.delete && (
+            <Button variant="danger" className="h-11" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              Delete
+            </Button>
+          )}
           {can.edit && !moving && (
             <Button variant="outline" className="h-11" disabled={busy} onClick={() => setMoving(true)}>
               Move to…
@@ -237,6 +251,21 @@ export function BulkBar({
           </Button>
         </div>
       )}
+      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <DialogContent
+          title={`Delete ${n} ${n === 1 ? "product" : "products"}?`}
+          description="Products that were ordered or are held stay, and you'll see which."
+        >
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" className="h-11" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="danger" className="h-11" disabled={busy} onClick={() => run("delete")}>
+              Delete
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

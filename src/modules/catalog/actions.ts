@@ -148,6 +148,22 @@ export async function restoreProductAction(input: unknown) {
   return r;
 }
 
+export async function deleteProductAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await products.deleteProduct(actor, input);
+  revalidatePath("/admin/products");
+  return r;
+}
+
+export async function deleteProductSizeAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await products.deleteProductSize(actor, input);
+  revalidatePath("/admin/products");
+  const id = (input as { productId?: unknown } | null)?.productId;
+  if (typeof id === "string") revalidatePath(`/admin/products/${id}`);
+  return r;
+}
+
 export async function addProductPhotosAction(input: unknown) {
   const actor = await requireActor();
   const r = await products.addProductPhotos(actor, input);

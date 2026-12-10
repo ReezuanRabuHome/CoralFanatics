@@ -6,11 +6,26 @@ import type { Actor } from "@/modules/auth/session";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, Refusal, requireCan, run, type Result } from "@/modules/shared/service";
 import { slugify } from "./categories";
-import { audit, CHANGED, CORALS_ELSEWHERE, UNIQUE_ELSEWHERE, loadProductLocked, lockProduct, NO_EDIT, TX, type Tx } from "./product-common";
+import {
+  audit,
+  CHANGED,
+  CORALS_ELSEWHERE,
+  UNIQUE_ELSEWHERE,
+  loadProductLocked,
+  lockProduct,
+  lockStockRows,
+  NO_EDIT,
+  removeSizes,
+  stockHeld,
+  TX,
+  type Tx,
+} from "./product-common";
+import { HELD, NO_DELETE, productDeleteBlock, sizeDeleteBlock } from "./delete-rules";
+import { deleteQuietly } from "@/modules/media/storage";
 import { combineRows, rollUpStock, type StockState } from "@/modules/inventory/stock";
 import { lockOpenOutlet } from "@/modules/outlets/service";
 import type { ProductQuery, ProductSortKey, ProductType } from "./product-query";
-import { requireCodedCategory, requireSameGroup, uniqueCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
+import { applySpeciesDelete, requireCodedCategory, requireSameGroup, uniqueCategoryPath, sameJson, uniqueProductSlug, CARE_OPTIONS } from "./species";
 import { suggestSku } from "./sku";
 
 /**
@@ -265,7 +280,12 @@ async function usage(tx: Tx | typeof prisma, variantId: string, onHand: number) 
   const reservations = await tx.stockReservation.count({ where: { inventoryItem: { variantId } } });
   const orders = await tx.orderItem.count({ where: { variantId } });
   const carts = await tx.cartItem.count({ where: { variantId } });
-  return { skuLocked: movements > 0 || orders > 0, hasHistory: movements > 0 || reservations > 0 || orders > 0 || carts > 0 || onHand > 0 };
+  return {
+    orders,
+    reservations,
+    skuLocked: movements > 0 || orders > 0,
+    hasHistory: movements > 0 || reservations > 0 || orders > 0 || carts > 0 || onHand > 0,
+  };
 }
 
 type Change<T> = { from: T; to: T };
@@ -584,6 +604,102 @@ export const unpublishProduct = (actor: Actor, input: unknown) => step("unpublis
 export const archiveProduct = (actor: Actor, input: unknown) => step("archive", actor, input);
 export const restoreProduct = (actor: Actor, input: unknown) => step("restore", actor, input);
 
+// ── Delete (owner controls) ──
+
+const PRODUCT_GONE = "That product no longer exists.";
+const SIZE_GONE = "That size no longer exists.";
+
+/** Each stock row of these sizes, by outlet name, for the delete's audit row. */
+const stockOf = (variants: { sku: string; inventoryItems: { onHand: number; outlet: { name: string } }[] }[]) =>
+  variants.flatMap((v) => v.inventoryItems.map((i) => ({ sku: v.sku, outlet: i.outlet.name, onHand: i.onHand })));
+const withStock = { inventoryItems: { orderBy: { id: "asc" as const }, select: { onHand: true, outlet: { select: { name: true } } } } };
+
+/**
+ * Deletes a never-ordered, unheld counted product with its sizes, stock rows at every outlet, their history, cart lines
+ * and photos, inside the caller's transaction. Returns the photo keys, for the caller to remove after the commit.
+ * Locks (ADR 0006, catalogue edit): the product FOR UPDATE, then its stock rows FOR UPDATE ascending; counts are read
+ * only after both, so a checkout or stock writer either waits for this delete or is seen by it.
+ */
+async function applyProductDelete(tx: Tx, actor: Actor, id: string, extra: object = {}): Promise<string[]> {
+  await lockProduct(tx, id);
+  const p = (await tx.product.findUnique({ where: { id } })) ?? refuse(PRODUCT_GONE);
+  if (p.inventoryModel === "SPECIMEN") refuse(UNIQUE_ELSEWHERE);
+  const itemIds = await lockStockRows(tx, { productId: id });
+  const block = productDeleteBlock({ orderCount: await tx.orderItem.count({ where: { productId: id } }), held: await stockHeld(tx, itemIds) });
+  if (block) refuse(block);
+  const variants = await tx.productVariant.findMany({ where: { productId: id }, orderBy: { sortOrder: "asc" }, include: withStock });
+  const images = await tx.productImage.findMany({ where: { productId: id }, select: { r2KeyBase: true } });
+  const before = {
+    name: p.name,
+    slug: p.slug,
+    status: p.status,
+    categoryId: p.categoryId,
+    brandId: p.brandId,
+    skus: variants.map((v) => v.sku),
+    stock: stockOf(variants),
+    photos: images.length,
+    ...extra,
+  };
+  await removeSizes(
+    tx,
+    variants.map((v) => v.id),
+    itemIds,
+  );
+  await tx.productImage.deleteMany({ where: { productId: id } });
+  await tx.product.delete({ where: { id } });
+  await audit(tx, actor, "product.deleted", id, before, undefined);
+  return images.map((i) => i.r2KeyBase);
+}
+
+/** One delete from the bulk bar: a counted product or an empty species, whichever it is under its lock. */
+async function applyDelete(tx: Tx, actor: Actor, id: string, extra: object = {}): Promise<string[]> {
+  await lockProduct(tx, id);
+  const p = (await tx.product.findUnique({ where: { id }, select: { inventoryModel: true } })) ?? refuse(PRODUCT_GONE);
+  return p.inventoryModel === "SPECIMEN" ? applySpeciesDelete(tx, actor, id, extra) : applyProductDelete(tx, actor, id, extra);
+}
+
+/** Removes photo files after the commit: a storage failure is logged and leaves orphan files, never a failed delete. */
+async function removeFiles(keys: string[]) {
+  for (const key of keys) await deleteQuietly(key);
+}
+
+export function deleteProduct(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "catalog.delete", NO_DELETE);
+    const { id } = parse(z.object({ id: z.string().min(1) }), input);
+    await removeFiles(await prisma.$transaction((tx) => applyProductDelete(tx, actor, id), TX));
+    return {};
+  });
+}
+
+/** Deletes one never-ordered, unheld size with its stock rows, their history and cart lines. A product keeps at least one size. */
+export function deleteProductSize(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "catalog.delete", NO_DELETE);
+    const d = parse(z.object({ productId: z.string().min(1), variantId: z.string().min(1) }), input);
+    await prisma.$transaction(async (tx) => {
+      const p = await loadProductLocked(tx, d.productId);
+      const v = (await tx.productVariant.findFirst({ where: { id: d.variantId, productId: p.id } })) ?? refuse(SIZE_GONE);
+      const itemIds = await lockStockRows(tx, { variantId: v.id });
+      const block = sizeDeleteBlock({
+        orderCount: await tx.orderItem.count({ where: { variantId: v.id } }),
+        held: await stockHeld(tx, itemIds),
+        lastSize: (await tx.productVariant.count({ where: { productId: p.id } })) === 1,
+      });
+      if (block) refuse(block);
+      const stock = (await tx.inventoryItem.findMany({ where: { id: { in: itemIds } }, orderBy: { id: "asc" }, select: withStock.inventoryItems.select })).map(
+        (i) => ({ outlet: i.outlet.name, onHand: i.onHand }),
+      );
+      await removeSizes(tx, [v.id], itemIds);
+      if (p.status === "PUBLISHED" && !(await tx.productVariant.count({ where: { productId: p.id, status: "ACTIVE" } }))) {
+        refuse("A published product needs at least one active size.");
+      }
+      await audit(tx, actor, "product.size_deleted", p.id, { size: v.name, sku: v.sku, priceCents: v.priceCents, stock }, undefined);
+    }, TX);
+    return {};
+  });
+}
+
 // ── Reading ──
 
 export function getProduct(actor: Actor, id: string) {
@@ -603,6 +719,10 @@ export function getProduct(actor: Actor, id: string) {
         },
       })) ?? refuse("That product no longer exists.");
     if (p.inventoryModel === "SPECIMEN") refuse(UNIQUE_ELSEWHERE);
+    // The delete blocks are a preview, read without locks: the delete re-checks under its locks.
+    const usages = new Map(await Promise.all(p.variants.map(async (v) => [v.id, await usage(prisma, v.id, combineRows(v.inventoryItems).onHand)] as const)));
+    const heldSize = (v: (typeof p.variants)[number]) => v.inventoryItems.some((i) => i.reserved > 0) || usages.get(v.id)!.reservations > 0;
+    const deleteBlock = productDeleteBlock({ orderCount: await prisma.orderItem.count({ where: { productId: id } }), held: p.variants.some(heldSize) });
     const rows = await prisma.auditLog.findMany({
       where: { entityType: "product", entityId: id },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -631,12 +751,14 @@ export function getProduct(actor: Actor, id: string) {
         publishedAt: p.publishedAt,
         firstPublishedAt: p.firstPublishedAt,
         updatedAt: p.updatedAt,
+        /** Why it can't be deleted (ordered, held), or null. */
+        deleteBlock,
       },
       variants: await Promise.all(
         p.variants.map(async (v) => {
           const all = combineRows(v.inventoryItems);
           const { onHand, reserved } = all;
-          const u = await usage(prisma, v.id, onHand);
+          const u = usages.get(v.id)!;
           return {
             id: v.id,
             name: v.name,
@@ -665,6 +787,8 @@ export function getProduct(actor: Actor, id: string) {
             hasHistory: u.hasHistory,
             /** True once a movement or order uses the SKU: it can't change. */
             skuLocked: u.skuLocked,
+            /** Why this size can't be deleted (ordered, held, the last one), or null. */
+            deleteBlock: sizeDeleteBlock({ orderCount: u.orders, held: heldSize(v), lastSize: p.variants.length === 1 }),
           };
         }),
       ),
@@ -893,7 +1017,7 @@ export function listProducts(actor: Actor, query: Omit<ProductQuery, "view"> & {
 
 // ── Bulk actions ──
 
-const BULK_ACTIONS = ["publish", "unpublish", "archive", "restore", "move"] as const;
+const BULK_ACTIONS = ["publish", "unpublish", "archive", "restore", "move", "delete"] as const;
 const bulkSchema = z.object({
   ids: z.array(z.string().min(1)).min(1, "Choose at least one product.").max(200, "Choose up to 200 products at a time."),
   action: z.enum(BULK_ACTIONS),
@@ -911,7 +1035,15 @@ const SHORT_REASON: Record<string, string> = {
   [STEPS.publish.wrong.PUBLISHED!]: "Already published",
   [STEPS.publish.wrong.ARCHIVED!]: "Archived",
   [STEPS.unpublish.wrong.ARCHIVED!]: "Archived",
+  [HELD]: "Held in a checkout",
 };
+/** The short words for a refusal; the delete messages that carry a count are matched by their words around it. */
+function shortReason(message: string): string {
+  if (SHORT_REASON[message]) return SHORT_REASON[message];
+  if (message.startsWith("In ") && message.endsWith("can only be archived.")) return "In orders";
+  if (message.startsWith("Delete or move its ")) return "Has corals";
+  return message;
+}
 
 /** Moves one product to another category, inside the caller's transaction. Counted products keep the single-product rule (never into Corals). */
 async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): Promise<void> {
@@ -962,23 +1094,29 @@ async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): 
 export function bulkProducts(actor: Actor, input: unknown): Promise<Result<BulkProductsResult>> {
   return run(async () => {
     const d = parse(bulkSchema, input);
-    if (d.action === "move") await requireCan(actor, "catalog.edit", NO_EDIT);
-    else await requireCan(actor, STEPS[d.action].perm, STEPS[d.action].denied);
+    const action = d.action;
+    if (action === "move") await requireCan(actor, "catalog.edit", NO_EDIT);
+    else if (action === "delete") await requireCan(actor, "catalog.delete", NO_DELETE);
+    else await requireCan(actor, STEPS[action].perm, STEPS[action].denied);
     if (d.action === "move" && !d.categoryId) refuse("Choose a category.");
     const ids = [...new Set(d.ids)];
     const names = new Map((await prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
     const result: BulkProductsResult = { changed: [], skipped: [] };
     for (const id of ids) {
       try {
-        await prisma.$transaction(
-          (tx) => (d.action === "move" ? applyMove(tx, actor, id, d.categoryId!) : applyStep(tx, actor, d.action, id, { bulk: true })),
-          TX,
-        );
+        if (action === "delete") {
+          await removeFiles(await prisma.$transaction((tx) => applyDelete(tx, actor, id, { bulk: true }), TX));
+        } else {
+          await prisma.$transaction(
+            (tx) => (action === "move" ? applyMove(tx, actor, id, d.categoryId!) : applyStep(tx, actor, action, id, { bulk: true })),
+            TX,
+          );
+        }
         result.changed.push(id);
       } catch (e) {
         const name = names.get(id) ?? "(removed)";
         if (e instanceof Refusal) {
-          result.skipped.push({ id, name, reason: SHORT_REASON[e.message] ?? e.message });
+          result.skipped.push({ id, name, reason: shortReason(e.message) });
         } else {
           // Not a rule: report this product as not changed and carry on with the rest.
           console.error("bulkProducts: unexpected error", id, e);

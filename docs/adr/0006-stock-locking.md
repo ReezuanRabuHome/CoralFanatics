@@ -21,6 +21,7 @@ Without one fixed order, two of these can deadlock, or one can act on a state th
 
    Product and size state (archived, unique) is read **after** the locks, never before.
 2. **Catalogue edits** that change what a stock row means take the product row `FOR UPDATE`. Before changing a size's SKU, the edit also locks that size's stock row `FOR UPDATE`, then checks it has no movements or order lines. Every stock writer updates that row, so a first sale can't slip in between.
+   **Deletes (10 Dec 2026, owner controls).** A product or size delete takes the product `FOR UPDATE`, then its stock rows `FOR UPDATE` in ascending id, and only then counts order lines and holds; a coral delete takes its species `FOR SHARE` then the coral `FOR UPDATE`; a category delete takes the category `FOR UPDATE`, and a new sub-category takes its parent `FOR SHARE`. Stock history rows go only inside a delete, which sets `cf.catalogue_delete` for its own transaction.
 3. **Unique pieces** (corals, unique fish and inverts) are guarded the same way:
    - the species row is taken `FOR SHARE`;
    - the coded category is taken `FOR SHARE` while an ID is created; the code change itself takes it `FOR UPDATE`;

@@ -31,6 +31,8 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
           publish: await isActorAllowed(actor, "catalog.publish"),
           archive: await isActorAllowed(actor, "catalog.archive"),
           price: await isActorAllowed(actor, "catalog.price"),
+          // Nothing to delete until it is saved.
+          delete: false,
         }}
         outlets={(await activeOutlets()).map((o) => ({ id: o.id, name: o.name }))}
         inbox={inbox}
