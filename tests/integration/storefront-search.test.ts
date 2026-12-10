@@ -1,12 +1,15 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { seed } from "../../prisma/seed";
 import { newCorals } from "@/modules/storefront/corals";
 import { search } from "@/modules/storefront/search";
 import { BagProvider } from "@/components/store/bag";
 import HomePage from "@/app/(store)/page";
 import { db, resetData, CHANGI_ROAD } from "./helpers";
+
+// The home page renders outside a request here; connection() only waits for one in a real request.
+vi.mock("next/server", () => ({ connection: async () => {} }));
 
 beforeEach(async () => {
   await resetData();

@@ -19,7 +19,10 @@ const ok = <T extends { ok: boolean }>(r: T) => {
 function menuLinks(): string[] {
   const header = readFileSync("src/components/store/Header.tsx", "utf8");
   const footer = readFileSync("src/components/store/Footer.tsx", "utf8");
-  return [...[...header.matchAll(/href: "([^"]+)"/g)].map((m) => m[1]!), ...[...footer.matchAll(/\["[^"]+", "(\/[^"]*)"\]/g)].map((m) => m[1]!)];
+  return [
+    ...[...header.matchAll(/href: "([^"]+)"/g)].map((m) => m[1]!),
+    ...[...footer.matchAll(/, "(\/[^"]*)"(?: as \[string, string\])?\]/g)].map((m) => m[1]!),
+  ];
 }
 
 const snapshot = () =>
