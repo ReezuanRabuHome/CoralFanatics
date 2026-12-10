@@ -5,6 +5,7 @@ import { MAX_BAG_LINES } from "@/modules/storefront/bag-lines";
 import { memberForCheckout } from "@/modules/memberships/checkout";
 import { appliedText, coversText, UNKNOWN_CODE } from "@/modules/memberships/rules";
 import { parse, Refusal } from "@/modules/shared/service";
+import { readStoreDetails } from "@/modules/store-details/read";
 import { lineSchema, priceOrder } from "./service";
 
 /**
@@ -32,7 +33,7 @@ export async function previewMemberCode(input: unknown): Promise<MemberCodePrevi
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       const member = await memberForCheckout(tx, code, now, { lock: false });
       // The method doesn't change the items or the discount (delivery is never discounted).
-      const priced = await priceOrder(tx, lines, "COLLECTION", member);
+      const priced = await priceOrder(tx, lines, "COLLECTION", member, (await readStoreDetails(tx)).deliveryFee);
       const covers = priced.memberCovers;
       return {
         ok: true as const,

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { fulfilment } from "@/config/placeholders";
+import { DEFAULT_STORE_DETAILS } from "@/modules/store-details/rules";
 import { deliveryFeeFor, freeDeliveryShortfall } from "@/modules/checkout/fees";
 import { CHANGI as CHANGI_FIXTURE, YISHUN as YISHUN_FIXTURE } from "./outlet-fixtures";
 import {
@@ -18,7 +18,9 @@ import {
 /** A moment given in Singapore time (UTC+8). */
 const sgt = (local: string) => new Date(`${local}+08:00`);
 const values = (d: { value: string }[]) => d.map((x) => x.value);
-const [EARLY, LATE] = fulfilment.deliverySlots as [string, string];
+const [EARLY, LATE] = DEFAULT_STORE_DETAILS.deliverySlots as [string, string];
+/** The delivery fee the owner confirmed on 2 Dec 2026: S$15, free from S$200 (the code default). */
+const FEE = { feeCents: 1500, freeFromCents: 20000 };
 /** Changi Road's hours (every day 12pm to 8pm): its windows are the same two as delivery's. */
 const CHANGI = CHANGI_FIXTURE.hours;
 const YISHUN = YISHUN_FIXTURE.hours;
@@ -70,10 +72,17 @@ describe("collection windows", () => {
 
   test("delivery has every window from tomorrow, never today", () => {
     const now = sgt("2026-12-01T09:00:00");
-    expect(windowsFor("DELIVERY", "2026-12-01", now)).toEqual([]);
-    expect(windowsFor("DELIVERY", "2026-12-02", now)).toEqual([EARLY, LATE]);
-    expect(windowsFor("DELIVERY", "2026-12-08", now)).toEqual([]);
+    const slots = DEFAULT_STORE_DETAILS.deliverySlots;
+    expect(windowsFor("DELIVERY", "2026-12-01", now, {}, slots)).toEqual([]);
+    expect(windowsFor("DELIVERY", "2026-12-02", now, {}, slots)).toEqual([EARLY, LATE]);
+    expect(windowsFor("DELIVERY", "2026-12-08", now, {}, slots)).toEqual([]);
     expect(windowsFor("COLLECTION", "2026-12-01", now, CHANGI)).toEqual([EARLY, LATE]);
+  });
+
+  test("delivery windows are the saved slots", () => {
+    const now = sgt("2026-12-01T09:00:00");
+    expect(windowsFor("DELIVERY", "2026-12-02", now, {}, ["11:00 – 15:00"])).toEqual(["11:00 – 15:00"]);
+    expect(windowsFor("DELIVERY", "2026-12-02", now)).toEqual([]);
   });
 });
 
@@ -112,38 +121,51 @@ describe("totals", () => {
       { unitCents: 12_000, qty: 1 },
       { unitCents: 2_550, qty: 3 },
     ];
-    expect(computeTotals(lines, "COLLECTION")).toEqual({ subtotalCents: 19_650, deliveryFeeCents: 0, gstCents: 0, totalCents: 19_650 });
-    expect(computeTotals(lines, "DELIVERY")).toEqual({ subtotalCents: 19_650, deliveryFeeCents: 1_500, gstCents: 0, totalCents: 21_150 });
+    expect(computeTotals(lines, "COLLECTION", FEE)).toEqual({ subtotalCents: 19_650, deliveryFeeCents: 0, gstCents: 0, totalCents: 19_650 });
+    expect(computeTotals(lines, "DELIVERY", FEE)).toEqual({ subtotalCents: 19_650, deliveryFeeCents: 1_500, gstCents: 0, totalCents: 21_150 });
   });
 
   test("totals stay whole cents", () => {
-    const t = computeTotals([{ unitCents: 1, qty: 99 }], "COLLECTION");
+    const t = computeTotals([{ unitCents: 1, qty: 99 }], "COLLECTION", FEE);
     expect(Number.isInteger(t.totalCents)).toBe(true);
     expect(t.totalCents).toBe(99);
   });
 });
 
 describe("delivery fee (owner, 2 Dec 2026)", () => {
-  test("the rule lives in the confirmed fulfilment facts: S$15, free from S$200", () => {
-    expect(fulfilment.deliveryFee).toEqual({ feeCents: 1_500, freeFromCents: 20_000 });
+  test("the default fee, until the Owner saves one, is the confirmed S$15, free from S$200", () => {
+    expect(DEFAULT_STORE_DETAILS.deliveryFee).toEqual(FEE);
   });
 
   test("S$15 below S$200 of items, free at S$200.00 exactly and above, nothing for collection", () => {
-    expect(deliveryFeeFor("DELIVERY", 19_999)).toBe(1_500);
-    expect(deliveryFeeFor("DELIVERY", 20_000)).toBe(0);
-    expect(deliveryFeeFor("DELIVERY", 50_000)).toBe(0);
-    expect(deliveryFeeFor("DELIVERY", 0)).toBe(1_500);
-    expect(deliveryFeeFor("COLLECTION", 19_999)).toBe(0);
-    expect(deliveryFeeFor("COLLECTION", 100)).toBe(0);
-    expect(computeTotals([{ unitCents: 19_999, qty: 1 }], "DELIVERY").deliveryFeeCents).toBe(1_500);
-    expect(computeTotals([{ unitCents: 10_000, qty: 2 }], "DELIVERY")).toEqual({ subtotalCents: 20_000, deliveryFeeCents: 0, gstCents: 0, totalCents: 20_000 });
+    expect(deliveryFeeFor("DELIVERY", 19_999, FEE)).toBe(1_500);
+    expect(deliveryFeeFor("DELIVERY", 20_000, FEE)).toBe(0);
+    expect(deliveryFeeFor("DELIVERY", 50_000, FEE)).toBe(0);
+    expect(deliveryFeeFor("DELIVERY", 0, FEE)).toBe(1_500);
+    expect(deliveryFeeFor("COLLECTION", 19_999, FEE)).toBe(0);
+    expect(deliveryFeeFor("COLLECTION", 100, FEE)).toBe(0);
+    expect(computeTotals([{ unitCents: 19_999, qty: 1 }], "DELIVERY", FEE).deliveryFeeCents).toBe(1_500);
+    expect(computeTotals([{ unitCents: 10_000, qty: 2 }], "DELIVERY", FEE)).toEqual({
+      subtotalCents: 20_000,
+      deliveryFeeCents: 0,
+      gstCents: 0,
+      totalCents: 20_000,
+    });
   });
 
   test("how much more is needed for free delivery", () => {
-    expect(freeDeliveryShortfall(19_999)).toBe(1);
-    expect(freeDeliveryShortfall(15_000)).toBe(5_000);
-    expect(freeDeliveryShortfall(20_000)).toBe(0);
-    expect(freeDeliveryShortfall(25_000)).toBe(0);
+    expect(freeDeliveryShortfall(19_999, FEE)).toBe(1);
+    expect(freeDeliveryShortfall(15_000, FEE)).toBe(5_000);
+    expect(freeDeliveryShortfall(20_000, FEE)).toBe(0);
+    expect(freeDeliveryShortfall(25_000, FEE)).toBe(0);
+  });
+
+  test("a free-from of 0 means never free", () => {
+    expect(deliveryFeeFor("DELIVERY", 1_000_000, { feeCents: 1500, freeFromCents: 0 })).toBe(1500);
+    expect(freeDeliveryShortfall(100, { feeCents: 1500, freeFromCents: 0 })).toBeNull();
+    // No fee: nothing to save up for either.
+    expect(deliveryFeeFor("DELIVERY", 100, { feeCents: 0, freeFromCents: 20000 })).toBe(0);
+    expect(freeDeliveryShortfall(100, { feeCents: 0, freeFromCents: 20000 })).toBeNull();
   });
 });
 
@@ -190,9 +212,9 @@ describe("the order cookie's Secure flag", () => {
 
 describe("totals with a member discount (memberships design)", () => {
   test("free delivery is judged before the member discount", () => {
-    expect(computeTotals([{ unitCents: 20_000, qty: 1 }], "DELIVERY", 2_000)).toMatchObject({ deliveryFeeCents: 0, totalCents: 18_000 });
-    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", 1_900)).toMatchObject({ deliveryFeeCents: 1_500, totalCents: 18_600 });
-    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", 1_900).subtotalCents).toBe(19_000);
-    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY")).toEqual(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", 0));
+    expect(computeTotals([{ unitCents: 20_000, qty: 1 }], "DELIVERY", FEE, 2_000)).toMatchObject({ deliveryFeeCents: 0, totalCents: 18_000 });
+    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", FEE, 1_900)).toMatchObject({ deliveryFeeCents: 1_500, totalCents: 18_600 });
+    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", FEE, 1_900).subtotalCents).toBe(19_000);
+    expect(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", FEE)).toEqual(computeTotals([{ unitCents: 19_000, qty: 1 }], "DELIVERY", FEE, 0));
   });
 });

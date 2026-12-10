@@ -5,9 +5,8 @@
  * choices against the same functions, so the page and the server can't disagree.
  */
 import { createHash } from "node:crypto";
-import { fulfilment } from "@/config/placeholders";
 import { DAYS, type Day, type OpeningHours } from "@/lib/stores";
-import { deliveryFeeFor } from "./fees";
+import { deliveryFeeFor, type DeliveryFee } from "./fees";
 
 export type Method = "COLLECTION" | "DELIVERY";
 export type CheckoutDate = { value: string; label: string };
@@ -93,7 +92,7 @@ const collectionOn = (day: number, now: Date, hours: OpeningHours) => openWindow
 /**
  * The days the shopper can choose. Collection: the next 6 days the outlet is open, from today while one of today's
  * windows is still open (until 2 hours before it ends); a closed day (Yishun's Sunday) is skipped. Delivery: the next
- * 6 days from tomorrow (its days are still to be confirmed, Q3).
+ * 6 days from tomorrow (its days are still to be confirmed, Q3; the Owner words them in Store details).
  */
 export function checkoutDates(now: Date, method: "DELIVERY"): CheckoutDate[];
 export function checkoutDates(now: Date, method: "COLLECTION", hours: OpeningHours): CheckoutDate[];
@@ -120,24 +119,29 @@ export function collectionWindowsFor(date: string, now: Date, hours: OpeningHour
   return collectionOn(day, now, hours);
 }
 
-/** The windows for either method. Collection needs the outlet's hours; delivery uses its own windows, on its own days. */
-export function windowsFor(method: Method, date: string, now: Date, hours: OpeningHours = {}): string[] {
+/**
+ * The windows for either method. Collection needs the outlet's hours; delivery offers the shop's delivery times (the
+ * Owner's Store details, `deliverySlots`) on its own days, and none when none are passed.
+ */
+export function windowsFor(method: Method, date: string, now: Date, hours: OpeningHours = {}, deliverySlots: readonly string[] = []): string[] {
   if (method === "COLLECTION") return collectionWindowsFor(date, now, hours);
-  return checkoutDates(now, "DELIVERY").some((d) => d.value === date) ? [...fulfilment.deliverySlots] : [];
+  return checkoutDates(now, "DELIVERY").some((d) => d.value === date) ? [...deliverySlots] : [];
 }
 
 /**
- * Integer cents. Collection is free; delivery adds the fee unless the items reach the free-delivery amount (./fees).
+ * Integer cents. Collection is free; delivery adds the fee unless the items reach the free-delivery amount (./fees,
+ * with the fee numbers from the Store details).
  * A member discount comes off the items; free delivery is judged on the items before it, so a member never loses free
  * delivery because of their discount (memberships design). No GST: the shop isn't GST-registered.
  */
 export function computeTotals(
   lines: { unitCents: number; qty: number }[],
   method: Method,
+  fee: DeliveryFee,
   discountCents = 0,
 ): { subtotalCents: number; deliveryFeeCents: number; gstCents: number; totalCents: number } {
   const subtotalCents = lines.reduce((sum, l) => sum + l.unitCents * l.qty, 0);
-  const deliveryFeeCents = deliveryFeeFor(method, subtotalCents);
+  const deliveryFeeCents = deliveryFeeFor(method, subtotalCents, fee);
   return { subtotalCents, deliveryFeeCents, gstCents: 0, totalCents: subtotalCents - discountCents + deliveryFeeCents };
 }
 

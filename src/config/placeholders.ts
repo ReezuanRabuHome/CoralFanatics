@@ -37,7 +37,8 @@ export const fulfilment = {
 
 /**
  * Values the draft policies (src/modules/policies/content.ts, docs/policies-draft.md) use while the owner decides
- * them (placeholders.md Q18–Q23). Each shows on the policy pages followed by "(to be confirmed)".
+ * them (placeholders.md Q18–Q23). Each shows on the policy pages followed by "(to be confirmed)" until the Owner saves a
+ * value in Settings → Store details (src/modules/store-details/), which replaces it.
  */
 export const policyDrafts = {
   /** Q18: how long a paid order waits for collection after the chosen day before the shop contacts the customer. */
@@ -59,12 +60,6 @@ export const policyDrafts = {
 };
 
 export const policies = {
-  /**
-   * The summary above the livestock checkbox at checkout (and on livestock pages), linking to /policies/livestock.
-   * The checkout records a hash of this text and of the guarantee page as the order's terms version
-   * (livestockTermsAccepted in src/modules/policies/content.ts), so any change to either is a new version.
-   */
-  livestockTerms: `Draft: to be confirmed by Coral Fanatics. Delivered corals, fish and invertebrates are guaranteed to arrive alive. If one arrives dead, send us a photo or video within ${policyDrafts.livestockReportWindow} (to be confirmed) of delivery. Livestock you collect is checked with you at the counter. Losses after acclimatisation, or caused by tank conditions, aren't covered.`,
   /** Q2 resolved 30 Nov 2026: Coral Fanatics is not GST-registered, so no GST is charged or shown. */
   gstRegistered: false,
   priceNote: "Coral Fanatics is not GST-registered, so no GST is charged.",

@@ -30,27 +30,20 @@ describe("the homepage's today strip", () => {
     expect(deliveryRule({ feeCents: 0, freeFromCents: 20000 })).toBe("Free delivery");
   });
 
-  test("the delivery rule says what checkout charges: free from S$0 means free delivery", () => {
-    // Checkout charges nothing when the items total at least the free-from amount, so a free-from of 0 is always free.
-    expect(deliveryRule({ feeCents: 1250, freeFromCents: 0 })).toBe("Free delivery");
+  test("the delivery rule: no fee is free delivery; free from S$0 is never free", () => {
+    expect(deliveryRule({ feeCents: 0, freeFromCents: 20000 })).toBe("Free delivery");
+    expect(deliveryRule({ feeCents: 1500, freeFromCents: 0 })).toBe("Delivery S$15");
     expect(deliveryRule({ feeCents: 0, freeFromCents: 0 })).toBe("Free delivery");
+    // Each sentence names what checkout charges (deliveryFeeAt): the fee below the free-from amount, nothing from it up.
     for (const fee of [
       { feeCents: 1500, freeFromCents: 20000 },
-      { feeCents: 1250, freeFromCents: 0 },
-      { feeCents: 0, freeFromCents: 20000 },
-      { feeCents: 0, freeFromCents: 0 },
       { feeCents: 990, freeFromCents: 1 },
     ]) {
-      const text = deliveryRule(fee);
-      if (deliveryFeeAt(fee, 0) === 0) {
-        expect(text).toBe("Free delivery");
-      } else {
-        // The fee it names is charged below the free-from amount it names, and nothing from there up.
-        expect(text).toMatch(/^Delivery S\$[\d.]+, free from S\$[\d.]+$/);
-        expect(deliveryFeeAt(fee, fee.freeFromCents - 1)).toBe(fee.feeCents);
-        expect(deliveryFeeAt(fee, fee.freeFromCents)).toBe(0);
-      }
+      expect(deliveryRule(fee)).toMatch(/^Delivery S\$[\d.]+, free from S\$[\d.]+$/);
+      expect(deliveryFeeAt(fee, fee.freeFromCents - 1)).toBe(fee.feeCents);
+      expect(deliveryFeeAt(fee, fee.freeFromCents)).toBe(0);
     }
+    expect(deliveryFeeAt({ feeCents: 1250, freeFromCents: 0 }, 1_000_000)).toBe(1250);
   });
 
   test("the facts: new corals (left out at 0), each outlet in order, then delivery", () => {

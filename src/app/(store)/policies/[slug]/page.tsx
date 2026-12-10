@@ -3,13 +3,16 @@ import { pageMetadata } from "@/modules/storefront/seo";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { store } from "@/config/placeholders";
-import { DRAFT_NOTICE, parseInline, policyPages, policySlugs, type PolicyBlock, type PolicyPage } from "@/modules/policies/content";
+import { DRAFT_NOTICE, parseInline, policyPagesFor, policySlugs, type PolicyBlock, type PolicyPage } from "@/modules/policies/content";
+import { DEFAULT_STORE_DETAILS } from "@/modules/store-details/rules";
 import { PolicyOutlets } from "@/components/store/PolicyOutlets";
 
 /**
  * Policy pages: drafts for the owner to edit (src/modules/policies/content.ts, docs/policies-draft.md). Each page says
  * at the top that it is a draft, and every value still to be confirmed is marked in the text.
  */
+// The code defaults until the page reads the saved store details (owner-controls plan, Task 7).
+const policyPages = policyPagesFor(DEFAULT_STORE_DETAILS);
 const pageOf = (slug: string): PolicyPage | undefined => (Object.hasOwn(policyPages, slug) ? policyPages[slug as keyof typeof policyPages] : undefined);
 
 export function generateStaticParams() {

@@ -16,11 +16,13 @@ import { Loader2, Lock, Store, Truck } from "lucide-react";
 import { HoldPanel, type HoldItem } from "@/components/store/HoldPanel";
 import { useBag, type ResolvedLine } from "@/components/store/bag";
 import { StorePhoto } from "@/components/store/StorePhoto";
-import { formatPrice } from "@/lib/money";
-import { fulfilment, policies } from "@/config/placeholders";
+import { formatPrice, formatPriceShort } from "@/lib/money";
+import { policies } from "@/config/placeholders";
 import { cancelOrderAction, placeOrderAction, retryPaymentAction } from "@/modules/checkout/actions";
 import { isPostalCode, normalisePhone, PHONE_MESSAGE, POSTAL_MESSAGE } from "@/modules/checkout/contact";
-import { deliveryFeeFor, freeDeliveryShortfall } from "@/modules/checkout/fees";
+import { deliveryFeeFor, freeDeliveryShortfall, type DeliveryFee } from "@/modules/checkout/fees";
+import { TERMS_CHANGED } from "@/modules/policies/content";
+import { deliveryFeeText } from "@/modules/store-details/rules";
 import type { HeldOrderView } from "@/modules/checkout/order-access";
 import { MemberCode, type AppliedCode } from "./MemberCode";
 
@@ -93,12 +95,20 @@ export function CheckoutForm({
   outlets,
   holdSeconds,
   held,
+  deliveryFee,
+  livestockTerms,
+  livestockTermsVersion,
 }: {
   /** Delivery's days, and each outlet's collection days by outlet id (from its opening hours). */
   days: { COLLECTION: Record<string, DayChoice[]>; DELIVERY: DayChoice[] };
   outlets: CollectOutlet[];
   holdSeconds: number;
   held: HeldOrderView | null;
+  /** The Store details' fee, for display: Pay prices the order on the server, and the hold panel shows its total. */
+  deliveryFee: DeliveryFee;
+  /** The livestock terms summary shown above the checkbox, and its version, sent with Pay. */
+  livestockTerms: string;
+  livestockTermsVersion: string;
 }) {
   const { lines, subtotalCents, containsLivestock, ready, status, refresh, remove, setQty } = useBag();
   const router = useRouter();
@@ -147,9 +157,11 @@ export function CheckoutForm({
   const day = choices.find((d) => d.value === date) ?? choices[0];
   const windows = day?.windows ?? [];
   const window_ = windows.includes(slot) ? slot : (windows[0] ?? "");
-  const deliveryCents = deliveryFeeFor(method, subtotalCents);
-  const shortfall = freeDeliveryShortfall(subtotalCents);
-  const freeFrom = formatPrice(fulfilment.deliveryFee.freeFromCents).replace(/\.00$/, "");
+  const deliveryCents = deliveryFeeFor(method, subtotalCents, deliveryFee);
+  // Null when there is nothing to save up for (never free, or no fee): the free-delivery lines are left out.
+  const shortfall = freeDeliveryShortfall(subtotalCents, deliveryFee);
+  const freeFrom = formatPriceShort(deliveryFee.freeFromCents);
+  const feeText = deliveryFeeText(deliveryFee);
   const discountCents = member?.discountCents ?? 0;
   // Free delivery is judged on the items before the member discount, as on the server (computeTotals).
   const total = subtotalCents - discountCents + deliveryCents;
@@ -237,6 +249,7 @@ export function CheckoutForm({
         ? { address: { postalCode: text("postal"), street: text("street"), unit: text("unit") || undefined, building: text("building") || undefined } }
         : {}),
       livestockTermsAccepted: containsLivestock && agreed,
+      ...(containsLivestock ? { livestockTermsVersion } : {}),
       idempotencyKey: attemptKey.current,
       ...(member ? { memberCode: member.code } : {}),
     };
@@ -262,6 +275,11 @@ export function CheckoutForm({
     if (!r.ok) {
       setPaying(false);
       setError(r.error);
+      if (r.error === TERMS_CHANGED) {
+        // The terms were saved again since this page loaded: the box is unticked and the page fetches the new text.
+        setAgreed(false);
+        router.refresh();
+      }
       if (r.gone) {
         // The bag drops what has gone and keeps what is left of the rest.
         for (const code of r.gone.codes) remove(`s:${code}`);
@@ -373,7 +391,7 @@ export function CheckoutForm({
                       icon: Truck,
                       title: "Deliver to me",
                       desc: "Singapore addresses only",
-                      price: `${formatPrice(fulfilment.deliveryFee.feeCents)}, free from ${formatPrice(fulfilment.deliveryFee.freeFromCents).replace(/\.00$/, "")}`,
+                      price: feeText.charAt(0).toUpperCase() + feeText.slice(1),
                     },
                   ] as const
                 ).map((o) => {
@@ -532,7 +550,7 @@ export function CheckoutForm({
 
             {containsLivestock && (
               <Step title="Livestock terms">
-                <p className="text-[17px] text-fg-2">{policies.livestockTerms}</p>
+                <p className="text-[17px] text-fg-2">{livestockTerms}</p>
                 <p className="mt-3 text-[17px]">
                   <Link href="/policies/livestock" target="_blank" className="link">
                     Read the livestock guarantee<span className="sr-only"> (opens in a new tab)</span>
@@ -596,7 +614,7 @@ export function CheckoutForm({
                   <dt className="text-fg-2">{method === "COLLECTION" ? "Collection" : "Delivery"}</dt>
                   <dd className="tabular">{deliveryCents ? formatPrice(deliveryCents) : "Free"}</dd>
                 </div>
-                {method === "DELIVERY" && (
+                {method === "DELIVERY" && shortfall !== null && (
                   <div className="t-small text-fg-2" data-testid="free-delivery">
                     <p>Free delivery from {freeFrom}</p>
                     {shortfall > 0 && <p>Add {formatPrice(shortfall)} more for free delivery</p>}

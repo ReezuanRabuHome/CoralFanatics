@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { livestockTermsAccepted } from "@/modules/policies/content";
+import { livestockTermsAccepted, TERMS_CHANGED } from "@/modules/policies/content";
 import { env } from "@/env";
 import { Prisma, type ActorType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -21,6 +21,8 @@ import { lockOpenOutlet } from "@/modules/outlets/service";
 import { memberDiscount } from "@/modules/memberships/discount";
 import { MemberCodeRefusal, memberForCheckout, type MemberTerms } from "@/modules/memberships/checkout";
 import { normaliseCode } from "@/modules/memberships/rules";
+import { getStoreDetails, readStoreDetails } from "@/modules/store-details/read";
+import type { DeliveryFee } from "./fees";
 import { checkoutDates, computeTotals, isPostalCode, normalisePhone, termsVersion, windowsFor, type Method } from "./rules";
 
 /**
@@ -127,6 +129,11 @@ const inputSchema = z.object({
     })
     .optional(),
   livestockTermsAccepted: z.boolean().optional().default(false),
+  /** The terms version the page showed (a hash of the text): refused with TERMS_CHANGED when the terms changed since. */
+  livestockTermsVersion: z
+    .string()
+    .regex(/^[0-9a-f]{12}$/, ITEM)
+    .optional(),
   idempotencyKey: z.string({ error: ITEM }).regex(/^[A-Za-z0-9_-]{16,100}$/, ITEM),
   note: z.string().trim().max(500, "Please keep the note under 500 characters.").optional(),
   /** A member code as typed (memberships design): checked and priced on the server; never a discount or a rate. */
@@ -140,8 +147,11 @@ type Details = z.output<typeof inputSchema> & { phone: string; collectAt: Collec
 export type CheckoutLine = z.output<typeof lineSchema>;
 type Line = CheckoutLine;
 
-/** Checks everything else against the same rules the page shows; a collection's days and windows are its outlet's. */
-function checkDetails(d: z.output<typeof inputSchema>, now: Date, collectAt: CollectAt | null): Details {
+/**
+ * Checks everything else against the same rules the page shows; a collection's days and windows are its outlet's, a
+ * delivery's times the Store details' (checked again inside the order's transaction).
+ */
+function checkDetails(d: z.output<typeof inputSchema>, now: Date, collectAt: CollectAt | null, deliverySlots: readonly string[]): Details {
   const phone = normalisePhone(d.phone) ?? refuse(PHONE);
   if (d.method === "DELIVERY") {
     if (!d.address || !isPostalCode(d.address.postalCode)) refuse(POSTAL_MESSAGE);
@@ -149,7 +159,7 @@ function checkDetails(d: z.output<typeof inputSchema>, now: Date, collectAt: Col
   }
   const hours = collectAt?.hours ?? {};
   if (!checkoutDates(now, d.method, hours).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
-  if (!windowsFor(d.method, d.date, now, hours).includes(d.window)) refuse("Please choose a time from the list.");
+  if (!windowsFor(d.method, d.date, now, hours, deliverySlots).includes(d.window)) refuse("Please choose a time from the list.");
   return { ...d, phone, collectAt: d.method === "COLLECTION" ? collectAt : null };
 }
 
@@ -283,13 +293,15 @@ export type MemberCovers = { all: true } | { all: false; sections: { id: string;
  * It uses the shop's own visibility rules, so checkout sells exactly what the shop shows.
  *
  * With a member's terms, the discount is the rate × the covered item lines (memberDiscount), one amount for the order;
- * free delivery is judged on the items before it (computeTotals). `uncovered` names the items it leaves out.
+ * free delivery is judged on the items before it (computeTotals). `uncovered` names the items it leaves out. `fee` is
+ * the Store details' delivery fee, read by the caller in the same transaction (readStoreDetails).
  */
 export async function priceOrder(
   tx: Tx,
   lines: Line[],
   method: Method,
-  member: MemberTerms | null = null,
+  member: MemberTerms | null,
+  fee: DeliveryFee,
 ): Promise<{
   items: PricedItem[];
   unavailable: GoneLine[];
@@ -405,6 +417,7 @@ export async function priceOrder(
   const totals = computeTotals(
     items.map((i) => ({ unitCents: i.unitCents, qty: i.qty })),
     method,
+    fee,
     discount.discountCents,
   );
   // The covered sections' names from the tree as it is now, in the tree's order (the snapshot and the words shown).
@@ -529,6 +542,10 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   // at Apply. Ended, changed, unknown or not started: refused with its words (MemberCodeRefusal), nothing held.
   const memberCode = memberCodeOf(d);
   const member = memberCode ? await memberForCheckout(tx, memberCode, now, { lock: true }) : null;
+  // The Store details as they are now, in this transaction (a plain read, no lock, so ADR 0006 is unchanged): the fee
+  // charged, the delivery times and the livestock terms are what is saved at Pay, whatever the page showed.
+  const shop = await readStoreDetails(tx);
+  if (d.method === "DELIVERY" && !windowsFor("DELIVERY", d.date, now, {}, shop.deliverySlots).includes(d.window)) refuse("Please choose a time from the list.");
 
   // 1. Product share locks, ascending, through the lines; then read product and size state.
   const { codes, qty } = mergeLines(d.lines);
@@ -539,7 +556,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       UNION SELECT s."productId" FROM "Specimen" s WHERE s.code = ANY(${codes}::text[])
     )
     ORDER BY p.id FOR SHARE OF p`;
-  const priced = await priceOrder(tx, d.lines, d.method, member);
+  const priced = await priceOrder(tx, d.lines, d.method, member, shop.deliveryFee);
+  const terms = priced.containsLivestock ? termsVersion(livestockTermsAccepted(shop)) : null;
 
   // Rules on what is in the order (only when every line is still for sale; a gone line is reported first).
   if (!priced.unavailable.length) {
@@ -549,6 +567,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       if (item.maxPerOrder !== null && n > item.maxPerOrder) refuse(`You can buy up to ${item.maxPerOrder} of ${item.productName} per order.`);
     if (priced.collectionOnly && d.method === "DELIVERY") refuse(COLLECTION_ONLY);
     if (priced.containsLivestock && !d.livestockTermsAccepted) refuse(TERMS_REQUIRED);
+    // The terms the shopper ticked must be the ones saved now: a blank saved since the page loaded is a new version.
+    if (terms && d.livestockTermsVersion && d.livestockTermsVersion !== terms) refuse(TERMS_CHANGED);
   }
 
   // 2. Order number, customer, order.
@@ -594,7 +614,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       gstCents: 0,
       totalCents: priced.totalCents,
       containsLivestock: priced.containsLivestock,
-      ...(priced.containsLivestock ? { livestockTermsVersion: termsVersion(livestockTermsAccepted()), termsAcceptedAt: now } : {}),
+      ...(terms ? { livestockTermsVersion: terms, termsAcceptedAt: now } : {}),
       reservationExpiresAt: holdEndsAt,
       customerNote: d.note || null,
       idempotencyKey: d.idempotencyKey,
@@ -757,7 +777,8 @@ export async function placeOrder(input: unknown, ctx: { ip: string; origin: stri
     // Only a request that will really check a member code uses up a check (the action's member-code limit): a
     // repeat answered above checks none, so Pay again after a lost answer is never refused for too many attempts.
     if (memberCodeOf(parsed) && ctx.allowCodeCheck && !(await ctx.allowCodeCheck())) return { ok: false, error: MEMBER_CODE_TOO_MANY, code: "TOO_MANY" };
-    const d = checkDetails(parsed, now, await collectionOutlet(parsed));
+    const shop = await getStoreDetails();
+    const d = checkDetails(parsed, now, await collectionOutlet(parsed), shop.deliverySlots);
 
     // Fail closed before holding anything: no order number used, nothing reserved, no cancelled order left behind.
     if (!env.HITPAY_API_KEY) {

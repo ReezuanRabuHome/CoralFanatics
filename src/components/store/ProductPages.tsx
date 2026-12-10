@@ -15,8 +15,10 @@ import { DetailTabs, Gallery } from "@/components/store/pdp";
 import { FactsGrid, FulfilmentSummary } from "@/components/store/FactsGrid";
 import { SubNav } from "@/components/store/SubNav";
 import { WordsIn } from "@/components/motion/Text";
-import { fulfilment, policies } from "@/config/placeholders";
+import { fulfilment } from "@/config/placeholders";
 import { JsonLd } from "@/components/store/JsonLd";
+import { livestockTermsText } from "@/modules/policies/content";
+import { getStoreDetails } from "@/modules/store-details/read";
 import { breadcrumbJsonLd, pageMetadata, productDescription, productJsonLd } from "@/modules/storefront/seo";
 import type { Metadata } from "next";
 
@@ -148,7 +150,7 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
               <p className="text-fg-2">Care, tankmate and feeding notes for {p.name} will be written by the shop.</p>
             ),
         },
-        fulfilmentTab(fulfilment.delivery.detail, policies.livestockTerms),
+        fulfilmentTab(fulfilment.delivery.detail, livestockTermsText(await getStoreDetails())),
       ]
     : [
         ...(description ? [{ id: "desc", label: "Overview", content: description }] : []),

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { livestockTermsAccepted } from "@/modules/policies/content";
+import { livestockTermsAccepted, TERMS_CHANGED } from "@/modules/policies/content";
 import { actorOf, createUser, db, resetData, CHANGI_ROAD, CHANGI_HOURS } from "./helpers";
 
 /**
@@ -41,6 +41,10 @@ import { checkMemberCodeAction, placeOrderAction } from "@/modules/checkout/acti
 import { previewMemberCode } from "@/modules/checkout/member-code";
 import { ENDED_CODE, UNKNOWN_CODE } from "@/modules/memberships/rules";
 import { changeMemberCode, endMember, setMemberCoverage, updateMember } from "@/modules/memberships/service";
+import { readStoreDetails } from "@/modules/store-details/read";
+import { DEFAULT_STORE_DETAILS, toForm, type StoreDetailsFormValues } from "@/modules/store-details/rules";
+import { updateStoreDetails } from "@/modules/store-details/service";
+import { termsVersion } from "@/modules/checkout/rules";
 
 const fake = createRequire(import.meta.url)("../fakes/hitpay-server.cjs") as {
   start(o: { port?: number; salt: string; apiKey: string }): Promise<{ url: string; close(): Promise<void> }>;
@@ -202,7 +206,8 @@ describe("placeOrder", () => {
 
   test("a coral's sellability and the reason it can't be had come from one read of its row", async () => {
     // Each state of the coral, priced on its own: the message follows the row as read.
-    const words = async () => (await db.$transaction((tx) => priceOrder(tx, [coralLine()], "COLLECTION"))).unavailable.map((u) => u.message);
+    const words = async () =>
+      (await db.$transaction((tx) => priceOrder(tx, [coralLine()], "COLLECTION", null, DEFAULT_STORE_DETAILS.deliveryFee))).unavailable.map((u) => u.message);
     expect(await words()).toEqual([]);
     const held = await placeOrder(order([coralLine()]), CTX);
     if (!held.ok) throw new Error(held.error);
@@ -280,7 +285,7 @@ describe("placeOrder", () => {
           });
         },
       }) as typeof tx;
-      return priceOrder(spied, [coralLine()], "COLLECTION");
+      return priceOrder(spied, [coralLine()], "COLLECTION", null, DEFAULT_STORE_DETAILS.deliveryFee);
     });
     expect(injected).toBe(true);
     expect(priced.unavailable.map((u) => u.message)).toEqual([]);
@@ -425,8 +430,74 @@ describe("placeOrder", () => {
     expect(live.ok).toBe(true);
     const o = await db.order.findUniqueOrThrow({ where: { number: "CF-10002" } });
     expect(o.containsLivestock).toBe(true);
-    expect(o.livestockTermsVersion).toBe(createHash("sha256").update(livestockTermsAccepted()).digest("hex").slice(0, 12));
+    expect(o.livestockTermsVersion).toBe(createHash("sha256").update(livestockTermsAccepted(DEFAULT_STORE_DETAILS)).digest("hex").slice(0, 12));
     expect(o.termsAcceptedAt).toBeInstanceOf(Date);
+  });
+
+  describe("with the Owner's saved store details (owner-controls design, Part 2)", () => {
+    const save = async (values: Partial<StoreDetailsFormValues>) => {
+      const owner = actorOf(await createUser({ email: "owner@example.test", role: "OWNER", name: "Olive Owner" }));
+      const r = await updateStoreDetails(owner, { ...toForm({}), ...values });
+      if (!r.ok) throw new Error(r.error);
+    };
+    const delivered = (lines: PlaceOrderInput["lines"], extra: Partial<PlaceOrderInput> = {}) =>
+      order(lines, { method: "DELIVERY", date: deliveryDay!.value, address: { postalCode: "018956", street: "10 Bayfront Avenue" }, ...extra });
+    const nothingHeld = async () => {
+      expect(await db.order.count()).toBe(0);
+      expect(await db.stockReservation.count()).toBe(0);
+      expect((await db.inventoryItem.findMany({ select: { reserved: true } })).every((i) => i.reserved === 0)).toBe(true);
+      expect(await db.specimen.findUniqueOrThrow({ where: { code: f.coral } })).toMatchObject({ status: "AVAILABLE", reservedOrderId: null });
+    };
+
+    test("a delivery fee saved after the page loaded is the fee charged, and the hold panel gets it", async () => {
+      await save({ deliveryFee: "18" });
+      const r = await placeOrder(delivered([variantLine(f.salt)]), CTX);
+      expect(r).toMatchObject({ ok: true, totalCents: 4_500 + 1_800 });
+      expect(await db.order.findFirstOrThrow()).toMatchObject({ subtotalCents: 4_500, deliveryFeeCents: 1_800, totalCents: 6_300 });
+      const [req] = await paymentRequests();
+      expect(req!.form).toMatchObject({ amount: "63.00" });
+    });
+
+    test("a saved free-from of 0 charges the fee on any order", async () => {
+      await save({ freeFrom: "0" });
+      await db.inventoryItem.update({ where: { id: f.saltItem }, data: { onHand: 10 } });
+      const r = await placeOrder(delivered([variantLine(f.salt, 5)]), CTX);
+      expect(r).toMatchObject({ ok: true, totalCents: 22_500 + 1_500 });
+      expect(await db.order.findFirstOrThrow()).toMatchObject({ subtotalCents: 22_500, deliveryFeeCents: 1_500, totalCents: 24_000 });
+    });
+
+    test("delivery times are the saved ones", async () => {
+      await save({ deliverySlots: ["11:00 – 15:00"] });
+      expect(await placeOrder(delivered([variantLine(f.salt)], { window: "12:00 – 16:00" }), CTX)).toEqual({
+        ok: false,
+        error: "Please choose a time from the list.",
+      });
+      await nothingHeld();
+      expect(await placeOrder(delivered([variantLine(f.salt)], { window: "11:00 – 15:00" }), CTX)).toMatchObject({ ok: true });
+      expect(await db.order.findFirstOrThrow()).toMatchObject({ fulfilmentMethod: "DELIVERY", scheduledWindow: "11:00 – 15:00" });
+    });
+
+    test("livestock terms changed since the page: refused, nothing held", async () => {
+      expect(await placeOrder(order([coralLine(), variantLine(f.fish)], { livestockTermsVersion: "000000000000" }), CTX)).toEqual({
+        ok: false,
+        error: TERMS_CHANGED,
+      });
+      await nothingHeld();
+      const version = termsVersion(livestockTermsAccepted(await readStoreDetails()));
+      expect(await placeOrder(order([coralLine(), variantLine(f.fish)], { livestockTermsVersion: version }), CTX)).toMatchObject({ ok: true });
+      expect((await db.order.findFirstOrThrow()).livestockTermsVersion).toBe(version);
+    });
+
+    test("a saved policy blank is a new terms version: a page shown before the save is refused", async () => {
+      const before = termsVersion(livestockTermsAccepted(await readStoreDetails()));
+      await save({ livestockReportWindow: "24 hours" });
+      expect(await placeOrder(order([coralLine()], { livestockTermsVersion: before }), CTX)).toEqual({ ok: false, error: TERMS_CHANGED });
+      await nothingHeld();
+      const after = termsVersion(livestockTermsAccepted(await readStoreDetails()));
+      expect(after).not.toBe(before);
+      expect(await placeOrder(order([coralLine()], { livestockTermsVersion: after }), CTX)).toMatchObject({ ok: true });
+      expect((await db.order.findFirstOrThrow()).livestockTermsVersion).toBe(after);
+    });
   });
 
   test("if HitPay can't be reached, the hold is released and nothing stays reserved", async () => {

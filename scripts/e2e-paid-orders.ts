@@ -6,6 +6,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { sgDay } from "@/modules/shared/table-query";
 import { deliveryFeeFor } from "@/modules/checkout/fees";
+import { readStoreDetails } from "@/modules/store-details/read";
 import { isTestDatabaseUrl } from "./test-db-guard";
 
 type Tx = Prisma.TransactionClient;
@@ -108,7 +109,7 @@ async function paidOrder(
   const customer = await tx.customer.upsert({ where: { email }, update: {}, create: { email, name: spec.name, phone: spec.phone } });
   const delivery = spec.method === "DELIVERY";
   const subtotal = corals.reduce((n, c) => n + c.priceCents, 0) + sizes.reduce((n, s) => n + s.qty * s.item.variant.priceCents, 0);
-  const fee = deliveryFeeFor(spec.method, subtotal);
+  const fee = deliveryFeeFor(spec.method, subtotal, (await readStoreDetails(tx)).deliveryFee);
   const review = "review" in spec ? spec.review : null;
   const collected = "collected" in spec && spec.collected;
   const order = await tx.order.create({

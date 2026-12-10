@@ -5,7 +5,7 @@
 import { formatPriceShort } from "@/lib/money";
 import { clockTime, type OpeningHours } from "@/lib/stores";
 import { singaporeClock } from "@/modules/checkout/rules";
-import { deliveryFeeAt, type DeliveryFee } from "@/modules/checkout/fees";
+import type { DeliveryFee } from "@/modules/checkout/fees";
 
 /** The strip counts the corals listed on this many Singapore days, today included. */
 export const NEW_CORAL_DAYS = 7;
@@ -36,12 +36,13 @@ export function outletToday(shortName: string, hours: OpeningHours, now: Date): 
 }
 
 /**
- * "Delivery S$15, free from S$200", or "Free delivery" when checkout would charge nothing for any order (no fee, or
- * free from S$0). Worded from checkout's own rule (deliveryFeeAt in src/modules/checkout/fees.ts), so the strip never
- * names a fee checkout doesn't charge.
+ * "Delivery S$15, free from S$200"; "Delivery S$15" when free-from is 0 (never free); "Free delivery" when there is
+ * no fee: the three cases of checkout's own rule (deliveryFeeAt in src/modules/checkout/fees.ts), so the strip never
+ * names a fee checkout doesn't charge (tests/unit/today-strip.test.ts checks the two agree).
  */
 export function deliveryRule(fee: DeliveryFee): string {
-  if (deliveryFeeAt(fee, 0) === 0) return "Free delivery";
+  if (fee.feeCents === 0) return "Free delivery";
+  if (fee.freeFromCents === 0) return `Delivery ${formatPriceShort(fee.feeCents)}`;
   return `Delivery ${formatPriceShort(fee.feeCents)}, free from ${formatPriceShort(fee.freeFromCents)}`;
 }
 

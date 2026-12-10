@@ -17,6 +17,8 @@ import { coralNavLabel, specimenHref } from "@/modules/storefront/map";
 import { JsonLd } from "@/components/store/JsonLd";
 import { breadcrumbJsonLd, coralDescription, coralJsonLd, pageMetadata } from "@/modules/storefront/seo";
 import { DescriptionBlocks } from "@/components/store/DescriptionBlocks";
+import { livestockTermsText } from "@/modules/policies/content";
+import { getStoreDetails } from "@/modules/store-details/read";
 
 type Params = Promise<{ type: string; species: string; code: string }>;
 
@@ -49,7 +51,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
   if (page.kind === "notFound") notFound();
   if (page.kind === "redirect") permanentRedirect(page.href);
   const s = page.coral;
-  const [siblings, more] = await Promise.all([coralSiblings(s.code), moreCorals(s.type, s.code)]);
+  const [siblings, more, shop] = await Promise.all([coralSiblings(s.code), moreCorals(s.type, s.code), getStoreDetails()]);
   // Rows the shop hasn't filled in are left out.
   const facts = (
     [
@@ -204,7 +206,7 @@ export default async function SpecimenPage({ params }: { params: Params }) {
                   <div className="space-y-3">
                     <p>{fulfilment.collection.detail}</p>
                     <p>{fulfilment.delivery.detail}</p>
-                    <p className="text-fg-2">{policies.livestockTerms}</p>
+                    <p className="text-fg-2">{livestockTermsText(shop)}</p>
                     <p>
                       <Link href="/policies/livestock" className="link">
                         Livestock guarantee
