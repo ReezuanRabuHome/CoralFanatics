@@ -27,7 +27,7 @@ const requireSettings = (actor: Actor) => requireCan(actor, "settings.manage", N
  * Saves of one setting take turns: a transaction-scoped advisory lock on a fixed key per setting, taken before the
  * "before" is read. A row lock can't do this for the first save, when the row doesn't exist yet.
  */
-const lockSetting = (tx: Prisma.TransactionClient, key: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`setting:${key}`}))`;
+export const lockSetting = (tx: Prisma.TransactionClient, key: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`setting:${key}`}))`;
 
 // ── Staff permissions ──
 

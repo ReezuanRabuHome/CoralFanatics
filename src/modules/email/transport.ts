@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@/env";
+import { isEmailAddress } from "@/modules/store-details/rules";
 
 /**
  * How an email leaves the server (Phase 5 spec, decision 8). `log` writes files for development and tests;
@@ -23,9 +24,9 @@ export interface EmailTransport {
   send(m: EmailMessage): Promise<void>;
 }
 
-/** A plain syntactic check: one "@", something on each side, a dot in the domain, no spaces or angle brackets. */
+/** A plain syntactic check (isEmailAddress, shared with the Store details form): one "@", something on each side, a dot in the domain, no spaces or angle brackets. */
 export function isValidRecipient(to: string): boolean {
-  return to.length <= 254 && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;.]+$/.test(to) && to.split("@").length === 2 && !to.includes("..");
+  return isEmailAddress(to);
 }
 
 const domainOf = (to: string) => to.slice(to.lastIndexOf("@") + 1);

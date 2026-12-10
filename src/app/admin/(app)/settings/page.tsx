@@ -2,50 +2,26 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import { fulfilment, policies, siteUrl, store } from "@/config/placeholders";
+import { policies, siteUrl } from "@/config/placeholders";
 import { DAYS, storeAddress, storeHoursLines } from "@/lib/stores";
 import { env } from "@/env";
 import { cn } from "@/lib/cn";
-import { formatPrice } from "@/lib/money";
 import { requirePermission } from "@/modules/auth/session";
 import { MAX_RECIPIENTS } from "@/modules/settings/notifications";
 import { notificationSettings, paymentsStatus, staffPermissions } from "@/modules/settings/service";
 import { allOutlets } from "@/modules/outlets/read";
+import { SHOP_NAME } from "@/modules/store-details/rules";
+import { storeDetailsForEdit } from "@/modules/store-details/service";
 import { windowsOfDay } from "@/modules/checkout/rules";
 import { placedAtLong } from "../orders/format";
 import { Notifications } from "./Notifications";
 import { StaffPermissions } from "./StaffPermissions";
+import { StoreDetailsForm } from "./StoreDetailsForm";
 
 export const metadata: Metadata = { title: "Settings" };
 
 /** A read-only fact and whether the owner has confirmed it ("to be confirmed" until then, Phase 8). */
 type Fact = { label: string; value: string; confirmed?: boolean; setting?: boolean; note?: string };
-
-const STORE_FACTS: Fact[] = [
-  { label: "Shop name", value: store.name, confirmed: true },
-  { label: "Website", value: siteUrl, confirmed: true },
-  { label: "Legal entity", value: store.legalName },
-  { label: "Phone", value: store.phone },
-  { label: "Email", value: store.email },
-  { label: "WhatsApp", value: store.whatsapp ?? "Not provided yet" },
-  { label: "Social links", value: store.social.length ? store.social.map((s) => s.label).join(", ") : "Not provided yet" },
-];
-
-const FULFILMENT: Fact[] = [
-  { label: fulfilment.collection.title, value: fulfilment.collection.detail, confirmed: true },
-  { label: fulfilment.delivery.title, value: fulfilment.delivery.detail },
-  { label: "Delivery times", value: fulfilment.deliverySlots.join(", ") },
-  {
-    label: "Delivery fee",
-    value: `${formatPrice(fulfilment.deliveryFee.feeCents)}, free when the items total ${formatPrice(fulfilment.deliveryFee.freeFromCents)} or more`,
-    confirmed: true,
-  },
-];
-
-const POLICIES: Fact[] = [
-  { label: "Livestock terms", value: policies.livestockTerms },
-  { label: "GST", value: policies.priceNote, confirmed: true },
-];
 
 function Facts({ facts }: { facts: Fact[] }) {
   return (
@@ -82,26 +58,48 @@ const sgTime = (d: Date) => `${placedAtLong(d)} (Singapore time)`;
 
 export default async function SettingsPage() {
   const actor = await requirePermission("settings.manage");
-  const [staff, notifications, payments, outlets] = await Promise.all([
+  const [staff, notifications, payments, outlets, storeDetails] = await Promise.all([
     staffPermissions(actor),
     notificationSettings(actor),
     paymentsStatus(actor),
     allOutlets(),
+    storeDetailsForEdit(actor),
   ]);
-  // The outlets come from Settings → Outlets (the founding two were confirmed by the owner on 2 Dec 2026).
-  const STORE: Fact[] = [
-    ...STORE_FACTS.slice(0, 3),
+  if (!staff.ok) throw new Error(staff.error);
+  if (!notifications.ok) throw new Error(notifications.error);
+  if (!payments.ok) throw new Error(payments.error);
+  if (!storeDetails.ok) throw new Error(storeDetails.error);
+  const { details } = storeDetails;
+  // What Store details doesn't change: the name and website are fixed, the outlets come from Settings → Outlets (the
+  // founding two were confirmed by the owner on 2 Dec 2026), the hold is a server setting.
+  const FIXED: Fact[] = [
+    { label: "Shop name", value: SHOP_NAME, confirmed: true },
+    { label: "Website", value: siteUrl, confirmed: true },
     ...outlets.map((s) => ({
       label: s.name,
       value: `${storeAddress(s)}. ${storeHoursLines(s).join(". ")}.${s.active ? "" : " Closed."}`,
       setting: true,
       note: "Change it in Outlets.",
     })),
-    ...STORE_FACTS.slice(3),
+    ...outlets
+      .filter((o) => o.active)
+      .map((o) => {
+        const day = DAYS.find((d) => o.hours[d]);
+        return {
+          label: `Collection times at ${o.shortName}`,
+          value: day ? `${windowsOfDay(o.hours, day).join(" and ")} on the days it is open` : "No open days",
+          setting: true,
+          note: "From the outlet's opening hours: each day is split in two. Same-day collection closes 2 hours before a time ends.",
+        };
+      }),
+    {
+      label: "Checkout hold",
+      value: `${env.HOLD_MINUTES} ${env.HOLD_MINUTES === 1 ? "minute" : "minutes"}`,
+      setting: true,
+      note: "Set on the server (HOLD_MINUTES).",
+    },
+    { label: "GST", value: policies.priceNote, confirmed: true },
   ];
-  if (!staff.ok) throw new Error(staff.error);
-  if (!notifications.ok) throw new Error(notifications.error);
-  if (!payments.ok) throw new Error(payments.error);
 
   return (
     <div className="mx-auto max-w-[880px]">
@@ -119,8 +117,8 @@ export default async function SettingsPage() {
       >
         {notifications.recipients.length === 0 && (
           <p className="mb-3 rounded-[6px] border border-line bg-surface-3 px-3 py-2.5 text-[14px]" data-default-recipient="">
-            None saved yet, so these emails go to the shop email in the placeholders file (“{store.email}”)
-            {store.email.includes("@") ? "." : ", which isn't an address yet: they can't be delivered until you save one here."}
+            None saved yet, so these emails go to the shop email in Store details (“{details.email}”)
+            {details.email.includes("@") ? "." : ", which isn't an address yet: they can't be delivered until you save one here."}
           </p>
         )}
         <Notifications recipients={notifications.recipients} max={MAX_RECIPIENTS} />
@@ -176,37 +174,13 @@ export default async function SettingsPage() {
       </Section>
 
       <Section
-        id="settings-store"
-        title="Store details, fulfilment and policies"
-        intro="Read-only for now. These come from the placeholders file until the owner confirms them; they become editable with the real content."
+        id="settings-store-details"
+        title="Store details"
+        intro="What the shop, checkout, emails and policy pages show. Leave a box empty to keep showing what it shows now."
       >
-        <h3 className="mt-1 font-semibold">Store details</h3>
-        <Facts facts={STORE} />
-        <h3 className="mt-4 font-semibold">Fulfilment</h3>
-        <Facts
-          facts={[
-            ...FULFILMENT,
-            ...outlets
-              .filter((o) => o.active)
-              .map((o) => {
-                const day = DAYS.find((d) => o.hours[d]);
-                return {
-                  label: `Collection times at ${o.shortName}`,
-                  value: day ? `${windowsOfDay(o.hours, day).join(" and ")} on the days it is open` : "No open days",
-                  setting: true,
-                  note: "From the outlet's opening hours: each day is split in two. Same-day collection closes 2 hours before a time ends.",
-                };
-              }),
-            {
-              label: "Checkout hold",
-              value: `${env.HOLD_MINUTES} ${env.HOLD_MINUTES === 1 ? "minute" : "minutes"}`,
-              setting: true,
-              note: "Set on the server (HOLD_MINUTES).",
-            },
-          ]}
-        />
-        <h3 className="mt-4 font-semibold">Policies</h3>
-        <Facts facts={POLICIES} />
+        <StoreDetailsForm initial={storeDetails.form} />
+        <h3 className="mt-8 font-semibold">Not changed here</h3>
+        <Facts facts={FIXED} />
       </Section>
 
       <Card className="mt-6">
