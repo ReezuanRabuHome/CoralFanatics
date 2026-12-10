@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
-import { ErrorScreen, safeDigest } from "@/components/ErrorScreen";
+import { ErrorScreen, safeDigest, shopContactLine } from "@/components/ErrorScreen";
 import RootError from "@/app/error";
 import StoreError from "@/app/(store)/error";
 import AdminError from "@/app/admin/(app)/error";
@@ -33,10 +33,19 @@ describe("the error pages", () => {
     expect(html).toContain("Please try again in a moment.");
     expect(html).toMatch(/<button[^>]*class="btn btn-primary"[^>]*>Try again<\/button>/);
     expect(html).toContain('href="/"');
-    expect(html).toContain(store.phone);
-    expect(html).toContain(store.email);
+    // While the phone and email are still the code's "to be confirmed", the page points to the home page's details.
+    expect(html).not.toContain("to be confirmed");
+    expect(html).not.toContain(store.phone);
+    expect(html).toMatch(/Our contact details are at the bottom of the <a[^>]*href="\/"[^>]*>home page<\/a>\./);
     expect(html).toContain("Reference: 2468013579");
     leaks(html);
+  });
+
+  test("the contact line names only confirmed details", () => {
+    expect(shopContactLine({ phone: "Phone to be confirmed", email: "Email to be confirmed" })).toBeNull();
+    expect(shopContactLine({ phone: "+65 6123 4567", email: "shop@example.com" })).toBe("call us on +65 6123 4567 or email shop@example.com");
+    expect(shopContactLine({ phone: "+65 6123 4567", email: "Email to be confirmed" })).toBe("call us on +65 6123 4567");
+    expect(shopContactLine({ phone: "Phone to be confirmed", email: "shop@example.com" })).toBe("email shop@example.com");
   });
 
   test("global-error brings its own document and the Deep sea surface", () => {

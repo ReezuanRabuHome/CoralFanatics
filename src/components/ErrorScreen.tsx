@@ -16,6 +16,17 @@ export const safeDigest = (error: unknown): string | null => {
   return typeof d === "string" && /^[A-Za-z0-9]{1,40}$/.test(d) ? d : null;
 };
 
+/**
+ * "call us on … or email …" with only the details that are confirmed. The code defaults read "to be confirmed" until the
+ * developer changes them, and the Owner's saved details need the database, which an error page can't count on: null
+ * then, and the page points to the home page's footer, which shows the saved details.
+ */
+export function shopContactLine(c: { phone: string; email: string }): string | null {
+  const known = (v: string) => !/to be confirmed/i.test(v);
+  const parts = [known(c.phone) && `call us on ${c.phone}`, known(c.email) && `email ${c.email}`].filter(Boolean);
+  return parts.length ? parts.join(" or ") : null;
+}
+
 export type ErrorScreenProps = {
   error: unknown;
   /** Retries the failed part of the page (Next's `retry`, else `reset`). */
@@ -27,13 +38,25 @@ export type ErrorScreenProps = {
 export function ErrorScreen({ error, onRetry, variant = "shop" }: ErrorScreenProps) {
   const digest = safeDigest(error);
   const admin = variant === "admin";
+  const contact = shopContactLine(store);
   return (
     <div data-error-screen="" className="mx-auto w-full max-w-[1200px] px-4 py-20 sm:px-6 md:py-28">
       <h1 className="t-section max-w-[18ch]">Something went wrong on our side</h1>
       <p className="t-sub mt-4 max-w-[40ch] text-fg-2">Please try again in a moment.</p>
       {!admin && (
         <p className="mt-4 max-w-[52ch] text-fg-2">
-          If it keeps happening, call us on {store.phone} or email {store.email}.
+          {contact ? (
+            `If it keeps happening, ${contact}.`
+          ) : (
+            <>
+              If it keeps happening, let us know. Our contact details are at the bottom of the{" "}
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- a full page load, in case the app itself is what failed */}
+              <a href="/" className="underline hover:text-fg">
+                home page
+              </a>
+              .
+            </>
+          )}
         </p>
       )}
       <div className="mt-8 flex flex-wrap items-center gap-4">

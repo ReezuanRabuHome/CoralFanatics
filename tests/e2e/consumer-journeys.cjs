@@ -1626,6 +1626,10 @@ async function payAtHitPay(page) {
     expect(await e.getByRole("button", { name: "Try again" }).isVisible(), "no Try again button");
     expect(await e.locator("main").getByRole("link", { name: "Go to the homepage" }).isVisible(), "no way home");
     expect(await e.locator("header").first().isVisible(), "the shop's header is gone");
+    // The code's "to be confirmed" phone and email aren't printed; the page points to the home page's details instead.
+    const screen = (await e.locator("[data-error-screen]").textContent()) || "";
+    expect(!screen.includes("to be confirmed"), `the error page reads: ${screen}`);
+    expect(screen.includes("Our contact details are at the bottom of the home page."), `no pointer to the contact details: ${screen}`);
     // The thrown text is nowhere: not on the page, not in the HTML or the data the browser was sent.
     const html = await e.content();
     const body = await res.text();
