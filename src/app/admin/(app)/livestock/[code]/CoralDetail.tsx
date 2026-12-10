@@ -26,10 +26,13 @@ import {
 } from "@/modules/livestock/actions";
 import type { CoralAction, SpecimenStatus } from "@/modules/livestock/transitions";
 import { ACTION_FAILED } from "@/lib/action-failed";
+import { CoralDangerZone } from "./CoralDangerZone";
 import { MoveToOutlet } from "./MoveToOutlet";
 
 type Coral = {
   code: string;
+  /** Why this coral can't be deleted, or null. */
+  deleteBlock: string | null;
   status: SpecimenStatus;
   priceCents: number;
   sizeNote: string | null;
@@ -72,12 +75,15 @@ export function CoralDetail({
   canSetSalePrice,
   outlets,
   canMove,
+  canDelete,
 }: {
   coral: Coral;
   /** The open outlets, for "Move to outlet". */
   outlets: { id: string; name: string }[];
   /** May move the piece (livestock.status). */
   canMove: boolean;
+  /** May delete for good (catalog.delete). */
+  canDelete: boolean;
   allowed: Record<CoralAction, boolean>;
   editable: boolean;
   canEditPrice: boolean;
@@ -376,6 +382,7 @@ export function CoralDetail({
               </ol>
             )}
           </Card>
+          {canDelete && c.firstPublishedAt !== null && <CoralDangerZone code={c.code} deleteBlock={c.deleteBlock} />}
         </div>
       </div>
 

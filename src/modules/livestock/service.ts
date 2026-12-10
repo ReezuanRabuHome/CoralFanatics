@@ -8,6 +8,7 @@ import { deleteQuietly } from "@/modules/media/storage";
 import { attachUploads, MAX_PHOTOS } from "@/modules/media/attach";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { lockOpenOutlet } from "@/modules/outlets/service";
+import { coralDeleteBlock, NO_DELETE } from "@/modules/catalog/delete-rules";
 import { codedCategory, needsCodeMessage } from "@/modules/catalog/species";
 import { takeSpecimenCode } from "./codes";
 import type { CoralQuery, CoralSortKey } from "./list-query";
@@ -400,6 +401,44 @@ export function discardDraft(actor: Actor, input: unknown): Promise<Result> {
       return images.map((i) => i.r2KeyBase);
     });
     // After the commit: a storage failure is logged and leaves orphan files, never a failed discard.
+    for (const k of keys) await deleteQuietly(k);
+    return {};
+  });
+}
+
+/**
+ * Deletes a coral nothing depends on, with its photos, cart lines and ledger rows. Its ID stays used: SpecimenSequence is
+ * never touched. Locks species (share) then coral, as ADR 0006 orders them.
+ */
+export function deleteCoral(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "catalog.delete", NO_DELETE);
+    const d = parse(z.object({ code }), input);
+    const keys = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT p.id FROM "Product" p JOIN "Specimen" s ON s."productId" = p.id WHERE s.code = ${d.code} FOR SHARE OF p`;
+      const s = await loadCoralLocked(tx, d.code);
+      const block = coralDeleteBlock({
+        orderCount: await tx.orderItem.count({ where: { specimenId: s.id } }),
+        status: s.status,
+        reservedOrderId: s.reservedOrderId,
+      });
+      if (block) refuse(block);
+      const images = await tx.productImage.findMany({ where: { specimenId: s.id }, select: { r2KeyBase: true } });
+      await tx.cartItem.deleteMany({ where: { specimenId: s.id } });
+      await tx.productImage.deleteMany({ where: { specimenId: s.id } });
+      await tx.inventoryMovement.deleteMany({ where: { specimenId: s.id } });
+      const r = await tx.specimen.deleteMany({ where: { id: s.id, status: s.status } });
+      if (r.count !== 1) refuse(CHANGED);
+      await audit(
+        tx,
+        actor,
+        "coral.deleted",
+        s.code,
+        { species: s.product.name, status: s.status, priceCents: s.priceCents, outlet: s.outlet.name, photos: images.length },
+        undefined,
+      );
+      return images.map((i) => i.r2KeyBase);
+    }, TX);
     for (const k of keys) await deleteQuietly(k);
     return {};
   });
@@ -808,6 +847,11 @@ export function getCoral(actor: Actor, coralCode: string) {
         ? prisma.orderItem.findUnique({ where: { id: s.soldOrderItemId }, select: { order: { select: { number: true } } } })
         : null,
     ]);
+    const deleteBlock = coralDeleteBlock({
+      orderCount: await prisma.orderItem.count({ where: { specimenId: s.id } }),
+      status: s.status,
+      reservedOrderId: s.reservedOrderId,
+    });
     const users = new Map(
       (
         await prisma.user.findMany({ where: { id: { in: logs.map((l) => l.actorUserId).filter((x): x is string => !!x) } }, select: { id: true, name: true } })
@@ -817,6 +861,7 @@ export function getCoral(actor: Actor, coralCode: string) {
       coral: {
         id: s.id,
         code: s.code,
+        deleteBlock,
         status: s.status,
         priceCents: s.priceCents,
         sizeNote: s.sizeNote,

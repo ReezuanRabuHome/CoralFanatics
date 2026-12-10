@@ -45,6 +45,7 @@ export default async function CoralPage({ params }: { params: Promise<{ code: st
       canSetSalePrice={canPrice}
       outlets={(await activeOutlets()).map((o) => ({ id: o.id, name: o.name }))}
       canMove={can(actor, "livestock.status", toggles)}
+      canDelete={can(actor, "catalog.delete", toggles)}
     />
   );
 }

@@ -52,6 +52,13 @@ export async function discardDraftAction(input: unknown) {
   return r;
 }
 
+export async function deleteCoralAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await corals.deleteCoral(actor, input);
+  refresh();
+  return r;
+}
+
 export async function addCoralPhotosAction(input: unknown) {
   const actor = await requireActor();
   const r = await corals.addCoralPhotos(actor, input);

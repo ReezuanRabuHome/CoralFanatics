@@ -3,8 +3,9 @@ import { afterAll, beforeEach, describe, expect, test } from "vitest";
 const { seed } = await import("../../prisma/seed");
 const { createCategory, deleteCategory, listCategoryTree, renameCategory, setCategoryHidden } = await import("@/modules/catalog/categories");
 const { createSpecies, deleteSpecies, getSpecies } = await import("@/modules/catalog/species");
-const { GROUP_KEPT, HELD, LAST_SIZE, NO_DELETE } = await import("@/modules/catalog/delete-rules");
+const { GROUP_KEPT, HELD, IN_ORDER_CORAL, LAST_SIZE, NO_DELETE, SOLD_KEPT } = await import("@/modules/catalog/delete-rules");
 const products = await import("@/modules/catalog/products");
+const livestock = await import("@/modules/livestock/service");
 const { receiveStock, transferStock } = await import("@/modules/inventory/service");
 const { resolveBag } = await import("@/modules/storefront/bag");
 const { actorOf, CHANGI_ROAD, createUser, db, resetData, YISHUN } = await import("./helpers");
@@ -358,5 +359,111 @@ describe("products and sizes", () => {
     expect(await db.productVariant.count({ where: { productId: id } })).toBe(0);
     expect(await db.inventoryItem.count({ where: { id: item.id } })).toBe(0);
     expect(await db.inventoryMovement.count({ where: { inventoryItemId: item.id } })).toBe(0);
+  });
+});
+
+describe("corals", () => {
+  const newCoral = async (publish = true) => {
+    const species = await db.product.findUniqueOrThrow({ where: { slug: "fox-flame-acropora" } });
+    const { code } = ok(await livestock.createCoral(actorOf(owner), { speciesId: species.id, priceCents: 8500, uploadIds: [], publish: false }));
+    const row = await db.specimen.findUniqueOrThrow({ where: { code } });
+    await db.productImage.create({ data: { specimenId: row.id, r2KeyBase: `test/${code}`, width: 800, height: 600, altText: "" } });
+    if (publish) ok(await livestock.changeCoralStatus(actorOf(owner), { code, action: "publish" }));
+    return { code, id: row.id };
+  };
+  const next = async () => (await db.specimenSequence.findUniqueOrThrow({ where: { prefix: "SPS" } })).nextValue;
+
+  test("an unordered coral goes with its photos and movements; its ID is never given again", async () => {
+    const { code, id } = await newCoral();
+    expect(await db.inventoryMovement.count({ where: { specimenId: id } })).toBeGreaterThan(0);
+    const before = await next();
+
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: true });
+    expect(await db.specimen.findUnique({ where: { code } })).toBeNull();
+    expect(await db.productImage.count({ where: { specimenId: id } })).toBe(0);
+    expect(await db.inventoryMovement.count({ where: { specimenId: id } })).toBe(0);
+    expect(await next()).toBe(before);
+
+    const again = ok(
+      await livestock.createCoral(actorOf(owner), {
+        speciesId: (await db.specimen.findFirstOrThrow({ where: { code: "CF-SPS-0142" } })).productId,
+        priceCents: 100,
+        uploadIds: [],
+        publish: false,
+      }),
+    );
+    expect(again.code > code).toBe(true);
+    expect(await db.specimen.findUnique({ where: { code } })).toBeNull();
+
+    const rows = await db.auditLog.findMany({ where: { action: "coral.deleted" } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ entityType: "coral", entityId: code, actorUserId: owner.id });
+    expect(rows[0]!.before).toMatchObject({
+      species: "Fox Flame Acropora",
+      status: "AVAILABLE",
+      priceCents: 8500,
+      outlet: "Changi Road (Hexacube)",
+      photos: 1,
+    });
+  });
+
+  test("a reserved coral can't go", async () => {
+    const { code } = await newCoral();
+    const order = await db.order.findFirstOrThrow();
+    // The table's rule: RESERVED goes with a holding order and an expiry, and neither is allowed otherwise.
+    await db.specimen.update({ where: { code }, data: { status: "RESERVED", reservedOrderId: order.id, reservedUntil: new Date(Date.now() + 600_000) } });
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: false, error: HELD });
+    expect(await db.specimen.findUnique({ where: { code } })).not.toBeNull();
+  });
+
+  test("a coral on an order can't go", async () => {
+    const { code, id } = await newCoral();
+    const order = await db.order.findFirstOrThrow();
+    const species = await db.product.findUniqueOrThrow({ where: { slug: "fox-flame-acropora" } });
+    await db.orderItem.create({
+      data: {
+        orderId: order.id,
+        productId: species.id,
+        specimenId: id,
+        productName: species.name,
+        specimenCode: code,
+        isLivestock: true,
+        unitPriceCents: 8500,
+        quantity: 1,
+        lineTotalCents: 8500,
+      },
+    });
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: false, error: IN_ORDER_CORAL });
+    expect(await db.specimen.findUnique({ where: { code } })).not.toBeNull();
+  });
+
+  test("a coral sold in store stays as the record of the sale", async () => {
+    const { code } = await newCoral();
+    ok(await livestock.changeCoralStatus(actorOf(owner), { code, action: "markSoldInStore" }));
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: false, error: SOLD_KEPT });
+  });
+
+  test("a lost coral can go", async () => {
+    const { code } = await newCoral();
+    ok(await livestock.changeCoralStatus(actorOf(owner), { code, action: "markUnavailable", reason: "LOST" }));
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: true });
+    expect(await db.specimen.findUnique({ where: { code } })).toBeNull();
+  });
+
+  test("Staff are refused; deleting twice says it no longer exists", async () => {
+    const { code } = await newCoral();
+    expect(await livestock.deleteCoral(actorOf(staff), { code })).toEqual({ ok: false, error: NO_DELETE });
+    expect(await livestock.deleteCoral(actorOf(developer), { code })).toEqual({ ok: true });
+    expect(await livestock.deleteCoral(actorOf(owner), { code })).toEqual({ ok: false, error: "That coral no longer exists." });
+  });
+
+  test("a deleted coral drops out of a shopper's bag; the page shows the block", async () => {
+    const { code } = await newCoral();
+    expect(ok(await livestock.getCoral(actorOf(owner), code)).coral.deleteBlock).toBeNull();
+    ok(await livestock.changeCoralStatus(actorOf(owner), { code, action: "markSoldInStore" }));
+    expect(ok(await livestock.getCoral(actorOf(owner), code)).coral.deleteBlock).toBe(SOLD_KEPT);
+    const b = await newCoral();
+    ok(await livestock.deleteCoral(actorOf(owner), { code: b.code }));
+    expect(await resolveBag([{ kind: "specimen", code: b.code }])).toEqual({ lines: [], removed: 1, capped: 0 });
   });
 });
