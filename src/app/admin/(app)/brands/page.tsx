@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requirePermission } from "@/modules/auth/session";
+import { isActorAllowed, requirePermission } from "@/modules/auth/session";
 import { listBrands } from "@/modules/catalog/brands";
 import { BrandList } from "./BrandList";
 
@@ -15,7 +15,7 @@ export default async function BrandsPage() {
       <p className="mt-1 text-fg-2">
         Makers of equipment, additives and food. Pick one on a product. A brand that products use can be renamed but not deleted.
       </p>
-      <BrandList brands={r.brands} />
+      <BrandList brands={r.brands} canDelete={await isActorAllowed(actor, "catalog.delete")} />
     </div>
   );
 }

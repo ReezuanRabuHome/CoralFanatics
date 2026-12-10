@@ -24,7 +24,12 @@ export default async function EditSpeciesPage({ params, searchParams }: { params
           This product is now sold as unique pieces. Add pieces on the Livestock page.
         </Alert>
       )}
-      <SpeciesForm categories={uniqueCategoryOptions(tree.groups)} species={r.species} canArchive={await isActorAllowed(actor, "catalog.archive")} />
+      <SpeciesForm
+        categories={uniqueCategoryOptions(tree.groups)}
+        species={r.species}
+        canArchive={await isActorAllowed(actor, "catalog.archive")}
+        canDelete={await isActorAllowed(actor, "catalog.delete")}
+      />
     </div>
   );
 }

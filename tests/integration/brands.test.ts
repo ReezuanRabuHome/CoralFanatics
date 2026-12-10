@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect, test } from "vitest";
 
 const { seed } = await import("../../prisma/seed");
 const { createBrand, renameBrand, deleteBrand, listBrands } = await import("@/modules/catalog/brands");
+const { NO_DELETE } = await import("@/modules/catalog/delete-rules");
 const { actorOf, createUser, db, resetData } = await import("./helpers");
 
 type U = Awaited<ReturnType<typeof createUser>>;
@@ -37,8 +38,9 @@ test("brands: unique names, rename, refuse deleting a used brand", async () => {
   await db.product.createMany({
     data: [1, 2].map((n) => ({ categoryId: cat.id, brandId: a.id, name: `P${n}`, slug: `p${n}`, inventoryModel: "QUANTITY" as const })),
   });
-  expect(await deleteBrand(actorOf(staff), { id: a.id })).toEqual({ ok: false, error: "This brand is used by 2 products." });
-  ok(await deleteBrand(actorOf(staff), { id: b.id }));
+  expect(await deleteBrand(actorOf(owner), { id: a.id })).toEqual({ ok: false, error: "Used by 2 products." });
+  expect(await deleteBrand(actorOf(staff), { id: b.id })).toEqual({ ok: false, error: NO_DELETE });
+  ok(await deleteBrand(actorOf(owner), { id: b.id }));
   expect(await db.brand.findUnique({ where: { id: b.id } })).toBeNull();
 
   const list = ok(await listBrands(actorOf(staff)));

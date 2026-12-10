@@ -9,11 +9,12 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createBrandAction, deleteBrandAction, renameBrandAction } from "@/modules/catalog/actions";
+import { brandDeleteBlock } from "@/modules/catalog/delete-rules";
 import { ACTION_FAILED } from "@/lib/action-failed";
 
 type Brand = { id: string; name: string; productCount: number };
 
-export function BrandList({ brands }: { brands: Brand[] }) {
+export function BrandList({ brands, canDelete = false }: { brands: Brand[]; canDelete?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -77,18 +78,20 @@ export function BrandList({ brands }: { brands: Brand[] }) {
                   <Pencil aria-hidden />
                   Rename
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-11"
-                  aria-label={`Delete ${b.name}`}
-                  disabled={b.productCount > 0}
-                  title={b.productCount > 0 ? "Products use this brand" : undefined}
-                  onClick={() => (setError(undefined), setRemove(b))}
-                >
-                  <Trash2 aria-hidden />
-                  Delete
-                </Button>
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-11"
+                    aria-label={`Delete ${b.name}`}
+                    disabled={b.productCount > 0}
+                    title={brandDeleteBlock(b) ?? undefined}
+                    onClick={() => (setError(undefined), setRemove(b))}
+                  >
+                    <Trash2 aria-hidden />
+                    Delete
+                  </Button>
+                )}
               </div>
             </li>
           ))}

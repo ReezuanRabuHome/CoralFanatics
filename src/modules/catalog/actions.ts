@@ -71,6 +71,13 @@ export async function archiveSpeciesAction(input: unknown) {
   return r;
 }
 
+export async function deleteSpeciesAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await species.deleteSpecies(actor, input);
+  revalidatePath("/admin/species");
+  return r;
+}
+
 export async function createBrandAction(input: unknown) {
   const actor = await requireActor();
   const r = await brands.createBrand(actor, input);

@@ -5,7 +5,10 @@ import type { Prisma } from "@/generated/prisma/client";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
+import { deleteQuietly } from "@/modules/media/storage";
 import { slugify } from "./categories";
+import { NO_DELETE, speciesDeleteBlock } from "./delete-rules";
+import { TX, lockProduct } from "./product-common";
 
 /**
  * A species is the template every coral of that kind inherits (name, Latin name, care, description).
@@ -177,6 +180,10 @@ export function getSpecies(actor: Actor, id: string) {
     await requireCan(actor, "catalog.edit", NO_PERMISSION);
     const p = (await prisma.product.findFirst({ where: { id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
     const care = (p.careProfile ?? {}) as SpeciesInput["care"];
+    const [coralCount, orderCount] = await Promise.all([
+      prisma.specimen.count({ where: { productId: p.id } }),
+      prisma.orderItem.count({ where: { productId: p.id } }),
+    ]);
     return {
       species: {
         id: p.id,
@@ -188,6 +195,7 @@ export function getSpecies(actor: Actor, id: string) {
         description: ((p.descriptionJson as { text?: string } | null)?.text ?? "") as string,
         highlights: p.highlights,
         status: p.status,
+        deleteBlock: speciesDeleteBlock({ coralCount, orderCount }),
       },
     };
   });
@@ -255,5 +263,38 @@ export function archiveSpecies(actor: Actor, input: unknown): Promise<Result> {
       await audit(tx, actor, "species.archived", id, { status: p.status }, { status: "ARCHIVED" });
       return {};
     });
+  });
+}
+
+/**
+ * Deletes a species that has no corals and is on no order, with its photos. The product row is taken FOR UPDATE
+ * first: a new coral takes it FOR SHARE, so it either waits for this delete or is counted. Files go after the commit.
+ */
+export function deleteSpecies(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "catalog.delete", NO_DELETE);
+    const { id } = parse(z.object({ id: z.string().min(1) }), input);
+    const keys = await prisma.$transaction(async (tx) => {
+      await lockProduct(tx, id);
+      const p = (await tx.product.findFirst({ where: { id, inventoryModel: "SPECIMEN" } })) ?? refuse("That species no longer exists.");
+      const [coralCount, orderCount] = await Promise.all([tx.specimen.count({ where: { productId: id } }), tx.orderItem.count({ where: { productId: id } })]);
+      const block = speciesDeleteBlock({ coralCount, orderCount });
+      if (block) refuse(block);
+      const images = await tx.productImage.findMany({ where: { productId: id }, select: { r2KeyBase: true } });
+      await tx.productImage.deleteMany({ where: { productId: id } });
+      await tx.product.delete({ where: { id } });
+      await audit(
+        tx,
+        actor,
+        "species.deleted",
+        id,
+        { name: p.name, scientificName: p.scientificName, categoryId: p.categoryId, photos: images.length },
+        undefined,
+      );
+      return images.map((i) => i.r2KeyBase);
+    }, TX);
+    // After the commit: a storage failure is logged and leaves orphan files, never a failed delete.
+    for (const key of keys) await deleteQuietly(key);
+    return {};
   });
 }

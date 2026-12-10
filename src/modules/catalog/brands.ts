@@ -6,6 +6,7 @@ import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
 import { parse, refuse, requireCan, run, type Result } from "@/modules/shared/service";
 import { slugify } from "./categories";
+import { NO_DELETE, brandDeleteBlock } from "./delete-rules";
 
 type Tx = Prisma.TransactionClient;
 const NO_PERMISSION = "You don't have permission to edit the catalogue.";
@@ -71,16 +72,17 @@ export function renameBrand(actor: Actor, input: unknown): Promise<Result> {
 
 export function deleteBrand(actor: Actor, input: unknown): Promise<Result> {
   return run(async () => {
-    await requireCan(actor, "catalog.edit", NO_PERMISSION);
+    await requireCan(actor, "catalog.delete", NO_DELETE);
     const d = parse(z.object({ id: z.string().min(1) }), input);
     return prisma.$transaction(async (tx) => {
       // Lock the brand, so a product being saved with it can't slip in between the count and the delete.
       await tx.$queryRaw`SELECT id FROM "Brand" WHERE id = ${d.id} FOR UPDATE`;
       const b = (await tx.brand.findUnique({ where: { id: d.id } })) ?? refuse("That brand no longer exists.");
       const n = await tx.product.count({ where: { brandId: b.id } });
-      if (n) refuse(`This brand is used by ${n} product${n === 1 ? "" : "s"}.`);
+      const block = brandDeleteBlock({ productCount: n });
+      if (block) refuse(block);
       await tx.brand.delete({ where: { id: b.id } });
-      await audit(tx, actor, "brand.deleted", b.id, { name: b.name }, undefined);
+      await audit(tx, actor, "brand.deleted", b.id, { name: b.name, slug: b.slug }, undefined);
       return {};
     });
   });
