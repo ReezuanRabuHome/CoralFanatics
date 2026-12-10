@@ -21,6 +21,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "postinstall": "prisma generate",
     "admin:create-owner": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-create-owner.ts",
+    "admin:reset-password": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-reset-password.ts",
     "admin:reset-two-factor": "tsx --env-file-if-exists=.env --conditions=react-server scripts/admin-reset-two-factor.ts",
     "catalogue:base": "tsx --env-file-if-exists=.env --conditions=react-server scripts/catalogue-base.ts",
     "launch:clear-test-orders": "tsx --env-file-if-exists=.env --conditions=react-server scripts/launch-clear-test-orders.ts",

@@ -27,6 +27,16 @@
 2. Copy the link and send it to them. It works once and lasts 2 hours.
 3. They choose a new password.
 
+**If the person who forgot is the only Owner** (nobody can send them a link), whoever runs the server prints one, after checking with the Owner directly:
+
+```bash
+cd /opt/coralfanatics
+docker compose -f deploy/docker-compose.prod.yml run --rm worker npm run admin:reset-password                          # lists the active accounts, if the email is forgotten too
+docker compose -f deploy/docker-compose.prod.yml run --rm worker npm run admin:reset-password -- --email <their email>  # prints the link
+```
+
+The link works once, for 2 hours, and is recorded in the audit log. Send it to the Owner privately (not in a group chat). Two-factor login stays as it was.
+
 ## Steps: lost two-factor (phone lost, no backup codes)
 
 - **A Staff member:** their row, **Clear two-factor**. They are signed out and set it up again at their next sign-in.

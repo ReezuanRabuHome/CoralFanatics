@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { acceptInvite, consumeResetLink, createInvite, createResetLink, peekToken, revokeInvite } from "@/modules/users/tokens";
 import { main as createOwner } from "../../scripts/admin-create-owner";
+import { main as resetPassword } from "../../scripts/admin-reset-password";
 import { main as resetTwoFactor } from "../../scripts/admin-reset-two-factor";
 import { createUser, db, enableTwoFactor, resetData, signIn } from "./helpers";
 
@@ -139,6 +140,41 @@ describe("server commands", () => {
   test("reset-two-factor fails for an unknown email", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await resetTwoFactor(["--email", "nobody@example.test"])).toBe(1);
+    err.mockRestore();
+  });
+
+  test("reset-password with no email lists the active admin accounts", async () => {
+    await createUser({ email: "owner@example.test", role: "OWNER" });
+    await createUser({ email: "gone@example.test", role: "STAFF", status: "DISABLED" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await resetPassword([])).toBe(0);
+    const out = log.mock.calls.flat().join("\n");
+    expect(out).toContain("owner@example.test (Owner)");
+    expect(out).not.toContain("gone@example.test");
+    expect(await db.userToken.count()).toBe(0);
+    log.mockRestore();
+  });
+
+  test("reset-password prints a working reset link and writes an audit row", async () => {
+    const u = await createUser({ email: "owner@example.test", role: "OWNER" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await resetPassword(["--email", "Owner@example.test"])).toBe(0);
+    const url = log.mock.calls
+      .flat()
+      .join(" ")
+      .match(/\S+\/admin\/reset\/\S+/)![0];
+    expect(await db.auditLog.count({ where: { action: "user.reset_link_cli", actorType: "SYSTEM", entityId: u.id } })).toBe(1);
+    await consumeResetLink({ token: tokenOf(url), password: NEW_PASSWORD });
+    expect((await signIn("owner@example.test", NEW_PASSWORD)).status).toBe(200);
+    log.mockRestore();
+  });
+
+  test("reset-password refuses an unknown or disabled account", async () => {
+    await createUser({ email: "gone@example.test", role: "STAFF", status: "DISABLED" });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await resetPassword(["--email", "nobody@example.test"])).toBe(1);
+    expect(await resetPassword(["--email", "gone@example.test"])).toBe(1);
+    expect(await db.userToken.count()).toBe(0);
     err.mockRestore();
   });
 });
