@@ -22,12 +22,12 @@ One page for the night the shop goes live, from the pre-launch site as it is now
 Without this, no customer gets an order email. (Staging was set up with `EMAIL_TRANSPORT=log`, which only writes emails to the log.)
 
 1. In Resend (the shop's account): **Domains > Add domain** > `coralfanatics.com.sg`, region nearest Singapore.
-2. In Cloudflare, **DNS > Records**, add exactly the records Resend lists, all **DNS only** (grey cloud):
-   - TXT `resend._domainkey`, the DKIM value Resend shows;
-   - MX `send`, Resend's feedback address, priority as shown;
-   - TXT `send`, Resend's SPF value.
+2. In Cloudflare, **DNS > Records**, add exactly the records Resend lists, all **DNS only** (grey cloud). Resend's **Auto configure** button does this for a Cloudflare domain. What it lists depends on the account:
+   - always TXT `resend._domainkey`, the DKIM value Resend shows;
+   - then either CNAME `send` and CNAME `rsend` (newer accounts, "Resend Forge"; the shop's account shows these),
+   - or MX `send` (Resend's feedback address, priority as shown) and TXT `send` (Resend's SPF value).
 
-   Don't touch the existing apex MX, apex SPF or `_dmarc` records. Never add a second `v=spf1` at the apex or a second `_dmarc`.
+   Don't touch the existing apex MX, apex SPF or `_dmarc` records. Never add a second `v=spf1` at the apex or a second `_dmarc`. Leave **Enable receiving** off: replies to the sending address go to the shop's normal mailbox, so make sure that address (e.g. `orders@`) exists there or forwards somewhere read.
 3. In Resend, click **Verify**. Carry on with part 2; come back when it is green.
 4. In Resend, **API Keys > Create API key** (sending access, this domain only). Save it in the password manager.
 
