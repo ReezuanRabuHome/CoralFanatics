@@ -413,7 +413,8 @@ async function noSidewaysScroll(page, label) {
     const dialog = owner.getByRole("dialog", { name: "Delete CF-LPS-0091?" });
     await dialog.getByText("Its ID is never used again.", { exact: false }).waitFor();
     await dialog.getByRole("button", { name: "Delete coral" }).click();
-    await owner.waitForURL(/\/admin\/livestock$/);
+    // The bare board address redirects to its Available default: wait for that, or the next goto races the redirect (WebKit).
+    await owner.waitForURL(/\/admin\/livestock\?status=AVAILABLE$/);
     const res = await owner.goto(BASE + "/admin/livestock/CF-LPS-0091");
     expect(res.status() === 404, `the deleted coral's page returned ${res.status()}`);
     // The next LPS coral takes the next number, not the deleted one's.
