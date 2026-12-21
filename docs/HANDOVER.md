@@ -1,6 +1,8 @@
 # Handover: project status (2 Dec 2026, updated with the owner's decisions and the outlets work of 2 Dec)
 
-The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vlqq6`**, frozen at the owner-approved Phase 1 design (`6220c0c`, release `Phase1-Approved`) until the Phase 7 staging server. All Phase 2 work is on **`claude/magical-mayer-s0l9n4`**. There is no `main` yet (created in Phase 7 for the deploy flow).
+The owner's Cloudflare preview builds from **`claude/coral-fanatics-planning-6vlqq6`**, frozen at the owner-approved Phase 1 design (`6220c0c`, release `Phase1-Approved`) until the Phase 7 staging server. All Phase 2 work is on **`claude/magical-mayer-s0l9n4`**.
+
+**`main` (21 Dec 2026): approved.** The developer marked the work up to commit `2180302` (Phases 2 to 8, outlets, photo inbox, memberships, owner controls; CI green, WebKit included) as approved and created `main` from it. `main` is the approved baseline; work continues on `claude/magical-mayer-s0l9n4` and goes to `main` when approved.
 
 **First setup of the droplet (7 Dec):** every step from the empty droplet to the pre-launch site at `staging.coralfanatics.com.sg`, on one page with full paths: `docs/runbooks/first-setup-one-page.md`.
 
