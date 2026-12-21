@@ -70,7 +70,8 @@ Staging is the pre-launch site on the shop's one droplet: the shop on the HitPay
 - [ ] **The shop's product groups.** *Ready in code* (`npm run catalogue:base`, in the launch fixes); *needs the developer* to run it once on each new database ([deploy](runbooks/deploy.md), first deploy step 5b). A fresh database has no product groups, and the admin can't create top-level ones, so without it there is nothing to file corals and products under and the menu's links find nothing. Check: the admin's **Categories** lists the groups and their sub-categories. The import template's example rows then import on the fresh shop once a brand called "Sample Brand" exists (they use the groups Equipment and Additives).
 - [ ] **Products and corals entered.** *Needs the owner.* Products with **New product** on the Products page and corals with **New coral**, on a computer or phone (`docs/adding-items/` says what to prepare for each). Real photos only; every published item has one.
 - [ ] **Training.** *Needs the developer* (with the owner and staff). Two sessions of about two hours on staging, daily tasks and owner tasks, using `docs/guide/` (also in the admin under **Help**).
-- [ ] **The owner's sign-off** on the open look-and-wording questions in `docs/design-issues-for-review.md` and on the placeholder answers. *Needs the owner.*
+- [x] **The owner's sign-off** on the open look-and-wording questions in `docs/design-issues-for-review.md` (approved 21 Dec 2026). *Needs the owner.*
+- [ ] **The placeholder answers** (the "to be confirmed" business facts in `docs/planning/placeholders.md`, entered in Settings → Store details). *Needs the owner.*
 
 ## 3. Before launch
 

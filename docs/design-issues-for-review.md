@@ -2,6 +2,8 @@
 
 Collected while the developer was asleep (night of 30 Nov – 1 Dec 2026). Nothing here blocks the build. Each item says what was built, so it can be changed after review. The newest items are at the bottom of each section.
 
+**Approved 21 Dec 2026:** everything in this file was approved as built (commit `2180302`, `main`).
+
 ## Admin
 
 1. **Taller filter headers.** The column headers on the Livestock table are a little taller now that their menu buttons meet the 44 px tap size (better on iPad, slightly less compact on desktop).
