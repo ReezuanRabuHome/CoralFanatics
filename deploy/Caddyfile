@@ -3,6 +3,7 @@
 # comes from deploy/.env, which compose passes in (Caddy reads {$NAME} from its environment before parsing this file):
 #   CF_SITE_HOST       staging.coralfanatics.com.sg before launch, coralfanatics.com.sg from launch day
 #   CF_REDIRECT_HOSTS  empty before launch, www.coralfanatics.com.sg from launch day (sent on to CF_SITE_HOST)
+#   CF_ORIGIN_PULL     on: web visitors must come through the shop's own Cloudflare zone; empty or off: not checked
 # Compose refuses to start Caddy while CF_SITE_HOST is empty. docs/runbooks/launch-switch.md has the switch.
 # The app sends its own security headers (security-headers.mjs); Caddy passes them through unchanged.
 # Check after any change, then recreate Caddy (it reads this file only when its container is created):
@@ -26,6 +27,23 @@
 	# 443. ufw on the droplet can't do it: Docker's published ports bypass ufw's rules.
 }
 
+# ── Cloudflare Authenticated Origin Pulls ──
+# The Cloud Firewall lets in all of Cloudflare, including someone else's Cloudflare account pointed at this droplet.
+# With CF_ORIGIN_PULL=on in deploy/.env, Caddy accepts an HTTPS connection only with the client certificate that the
+# shop's own zone shows, signed by deploy/origin-pull/ca.pem. Turn on Cloudflare's side first, or the shop goes down:
+# docs/runbooks/origin-pull.md. Anything but on or off stops Caddy at start, so a typing mistake never passes as off.
+# Plain HTTP (the redirect and Let's Encrypt's check, so renewals too) isn't affected.
+(origin-pull-off) {
+}
+(origin-pull-on) {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/origin-pull/ca.pem
+		}
+	}
+}
+
 # The shop. Caddy gets and renews the certificate itself (Let's Encrypt), through the plain-HTTP check that Cloudflare
 # passes on. Cloudflare's SSL/TLS mode must be Full (strict): with Flexible, Cloudflare sends plain HTTP, Caddy redirects
 # it to HTTPS and browsers loop ("too many redirects"). Keep Cloudflare's "Always Use HTTPS" off (Caddy redirects
@@ -33,6 +51,8 @@
 # CA certificate: put the two files next to this one, mount them in the compose file and uncomment the tls line.
 {$CF_SITE_HOST} {$CF_REDIRECT_HOSTS} {
 	# tls /etc/caddy/origin.pem /etc/caddy/origin-key.pem
+
+	import origin-pull-{$CF_ORIGIN_PULL:off}
 
 	# Any other address this block answers for (www from launch day) goes to the shop's one address. With
 	# CF_REDIRECT_HOSTS empty (before launch) the block has one address and this never matches.

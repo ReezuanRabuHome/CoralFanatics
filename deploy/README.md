@@ -10,7 +10,7 @@ The shop runs on its own DigitalOcean droplet (2 GB, Singapore) with Docker Comp
 | `.env.production.example` | The app's and the worker's settings, with no secrets. Copied to `.env.production` |
 | `db.env.example` | The database password only. Copied to `db.env` |
 | `backup.env.example` | The backup settings, read by `backup.sh` on the server only. Copied to `backup.env` |
-| `.env.example` | What compose fills in: the image tag (`CF_IMAGE_TAG`) and the site's address (`CF_SITE_HOST`, `CF_REDIRECT_HOSTS`). Copied to `.env` |
+| `.env.example` | What compose fills in: the image tag (`CF_IMAGE_TAG`) and the site's address (`CF_SITE_HOST`, `CF_REDIRECT_HOSTS`), and the Cloudflare certificate check (`CF_ORIGIN_PULL`, off until [origin pulls](../docs/runbooks/origin-pull.md) is done). Copied to `.env` |
 | `backup.sh`, `restore.sh` | Encrypted database backups, and restoring one into a scratch database |
 
 Each container gets only its own file: the app and worker never see the database password file or the backup token, and the database never sees the app's keys. The real files are never committed (`.gitignore`); keep a copy of each in the shop's password manager.
@@ -155,6 +155,6 @@ The login and checkout limits count requests per visitor, so the app must see th
 
 If the app ever sees one address for everyone (Cloudflare's, or a Docker or private one), the limits count the whole shop as one visitor: if every visitor shares one address, the third unpaid order anywhere in the shop is refused, and twenty failed sign-ins from anyone block every sign-in for 15 minutes. The visitor-address check in the launch checklist catches this.
 
-To keep everyone except Cloudflare away from the website, use the DigitalOcean Cloud Firewall (First deploy, steps 2 and 7), not `ufw`.
+To keep everyone except Cloudflare away from the website, use the DigitalOcean Cloud Firewall (First deploy, steps 2 and 7), not `ufw`. To let in only the shop's own Cloudflare account, switch on [origin pulls](../docs/runbooks/origin-pull.md).
 
 The `Caddyfile` also has a commented-out check for Cloudflare Access on `/admin`. It only checks that Cloudflare's header is present, so it is documented, not enforced. The admin's own sign-in and two-factor are the lock.

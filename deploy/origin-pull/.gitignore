@@ -1,0 +1,3 @@
+# ca.pem goes here on the server only (docs/runbooks/origin-pull.md). Nothing else belongs in this folder: never the key.
+*
+!.gitignore
