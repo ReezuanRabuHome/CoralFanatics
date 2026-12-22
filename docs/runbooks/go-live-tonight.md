@@ -76,6 +76,8 @@ curl -fsS https://staging.coralfanatics.com.sg/api/health
 
 The last line must show `"db":"ok"` and, after the first minute, `"worker":"ok"`. If not: `dc logs --tail 50 app` and `dc logs --tail 50 worker`, and stop.
 
+**Then the Cloudflare certificate check** (a security gate, once): [origin pulls](origin-pull.md), here on the pre-launch site. It carries over to the live address.
+
 ## Part 3. Turn on email (once Resend shows the domain verified)
 
 **On the server:**
