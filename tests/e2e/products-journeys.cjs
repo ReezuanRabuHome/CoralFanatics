@@ -739,12 +739,8 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
   });
 
   await check("A fish product switched to unique pieces opens its species page", async () => {
+    // Fish has the FSH code from the base catalogue (22 Dec): nothing to set up on the Categories page first.
     await go(staff, BASE + "/admin/categories");
-    await staff.getByRole("button", { name: "Add ID code for Fish" }).click();
-    await staff.getByRole("dialog").getByLabel("ID code").fill("FSH");
-    await staff.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-    await staff.getByText("Code saved.").waitFor();
-    await staff.getByRole("dialog").waitFor({ state: "detached" });
     await staff.getByRole("button", { name: "Change ID code for Fish" }).waitFor();
     await go(staff, BASE + "/admin/products/new");
     await staff.getByLabel("Product name").fill("Journey Single Tang");
@@ -936,6 +932,18 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     expect(!names.includes("Six-line Wrasse") && !names.includes("Skunk Cleaner Shrimp"), "a deleted product is still listed");
     expect(names.includes("Regal Blue Tang"), "the ordered product was deleted");
     await noSidewaysScroll(p, "bulk delete summary on a phone");
+  });
+
+  await check("A product with one size saves without a size name, as Standard", async () => {
+    await go(staff, BASE + "/admin/products/new");
+    await staff.getByLabel("Product name").fill("Journey Glue Stick");
+    await chooseCategory(staff, "Equipment");
+    await size(staff, 1).getByLabel("Size name (optional)").waitFor();
+    await size(staff, 1).getByLabel("Price (S$)", { exact: true }).fill("9.50");
+    await staff.getByRole("button", { name: "Create product" }).click();
+    await staff.waitForURL(/\/admin\/products\/(?!new$)[^/]+$/);
+    await staff.getByRole("heading", { level: 1, name: "Journey Glue Stick" }).waitFor();
+    expect((await size(staff, 1).getByLabel("Size name").inputValue()) === "Standard", "the one size wasn't saved as Standard");
   });
 
   await check("No JavaScript errors during the product journeys", async () => {

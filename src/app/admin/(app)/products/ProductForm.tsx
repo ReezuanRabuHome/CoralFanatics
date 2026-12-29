@@ -53,7 +53,9 @@ function sizesInput(rows: Row[], openingOutletId: string): { variants: Record<st
   for (const [i, r] of rows.entries()) {
     const n = `Size ${i + 1}: `;
     const price = parseDollars(r.price);
-    if (!r.name.trim()) return { error: `${n}give the size a name.` };
+    // One size needs no name: the shop doesn't show it then, so it's saved as "Standard" (22 Dec, simpler adding).
+    const name = r.name.trim() || (rows.length === 1 ? "Standard" : "");
+    if (!name) return { error: `${n}give the size a name.` };
     if (price === null) return { error: `${n}enter the price in dollars, e.g. 85 or 85.50.` };
     const compare = r.compare.trim() ? parseDollars(r.compare) : null;
     if (r.compare.trim() && compare === null) return { error: `${n}enter the compare-at price in dollars, or leave it blank.` };
@@ -61,7 +63,7 @@ function sizesInput(rows: Row[], openingOutletId: string): { variants: Record<st
     if (!r.id && r.opening.trim() && !WHOLE.test(r.opening.trim())) return { error: `${n}opening stock is a whole number.` };
     variants.push({
       ...(r.id ? { id: r.id } : {}),
-      name: r.name.trim(),
+      name,
       sku: r.sku.trim() || undefined,
       priceCents: price,
       compareAtPriceCents: compare,

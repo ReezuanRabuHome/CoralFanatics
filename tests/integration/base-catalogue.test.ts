@@ -54,10 +54,12 @@ describe("the base catalogue (npm run catalogue:base)", () => {
       else if (group === "marine-life") expect(tree.sectionRoot(sub as "fish" | "invertebrates"), href).toBeDefined();
       else expect(tree.sectionRoot(group as "equipment" | "additives"), href).toBeDefined();
     }
-    // The coral pages carry their ID codes, and nothing but categories was made.
+    // The coral, fish and invertebrate pages carry their ID codes, and nothing but categories was made.
     expect(
       (await db.category.findMany({ where: { specimenCode: { not: null } }, orderBy: { specimenCode: "asc" } })).map((c) => [c.slug, c.specimenCode]),
     ).toEqual([
+      ["fish", "FSH"],
+      ["invertebrates", "INV"],
       ["lps", "LPS"],
       ["soft-corals", "SFT"],
       ["sps", "SPS"],

@@ -18,7 +18,7 @@ Each coral is a single piece with its own ID, for example `CF-SPS-0142`. The ID 
 
 1. Press **New coral** at the top of any admin page.
 2. Under **1. Photos**, press **Take photos** to use the camera, or **Choose from library**. Up to 8. They upload while you carry on. Photos are never recoloured or cropped, so take them under the light you want shoppers to see.
-3. Under **2. Species**, type part of the name, for example "fox flame", and pick it from the list. If it isn't there, press **New species** and fill in its details once; every coral of that species then shares them.
+3. Under **2. Species**, type part of the name, for example "fox flame", and pick it from the list. If it isn't there, press **Add "…" as a new species** at the bottom of the list, check the **Category** (it starts at the one you used last) and press **Add species**. That's all it needs; care details and a description can be added later on the **Species** page, and every coral of that species then shares them.
 4. Under **3. Price and details**, choose the **Outlet** where the piece is (it starts at the outlet you used last), then enter the **Price (S$)**, and if you like the **Approximate size** and **Notes for this piece** (notes are shown on the shop).
 5. Press **Publish now** to put it on sale, or **Save as draft** to finish later. Publishing needs at least one photo. Staff can publish new corals, with the price they set, unless the Owner has turned off **Publish** for Staff; then **Publish now** isn't there, so press **Save as draft** and the Owner publishes it. Once a coral has been on sale, only the Owner (or Staff with **Change prices**) can change its price.
 6. You land on the coral's page, with its new ID.
@@ -36,7 +36,7 @@ Equipment, additives, food, and fish and invertebrates sold by quantity are prod
 1. **Products**, then **New product**.
 2. Under **Basics**, enter the **Product name**, and choose the **Category** and the **Brand**. If the brand isn't in the list, press **New brand**.
 3. Under **Photos**, add up to 8. The first one is the main photo.
-4. Under **Sizes and options**, fill in each size: **Size name**, **Price (S$)**, **Low-stock number** and **Opening stock**. Leave **SKU** blank to use the suggestion. Press **Add size** for another one.
+4. Under **Sizes and options**, fill in each size: **Size name** (only needed when there is more than one size), **Price (S$)**, **Low-stock number** and **Opening stock**. Leave **SKU** blank to use the suggestion. Press **Add size** for another one.
 5. Choose the outlet under **Opening stock goes to**.
 6. Add the description, highlights, specifications and, for livestock, the care details, then press **Create product**. It is saved as a draft.
 7. On the product's page, press **Publish** under **Visibility** to put it on sale. Publishing needs at least one photo and one size.

@@ -10,7 +10,7 @@ For each product, note down:
 - **Category**: for example Equipment, Additives, Fish or Invertebrates, or one of their sub-categories. The list in the admin shows every category.
 - **Brand** (optional). Pick it from the list. If it is not there yet, press **New brand** beside the list and type its name. Brands are shared by every product, and they can also be added or renamed on the **Brands** page (from **Products**).
 - **Sizes**: most products have one. Add more for pack sizes (for example 1 kg and 4 kg) or fish sizes (Small, Medium). Up to 20. For each size:
-  - **Size name**, for example "20 kg bucket" or "Small".
+  - **Size name**, for example "20 kg bucket" or "Small". Leave it empty when the product has only one size.
   - **SKU** (optional). Leave it blank and the admin suggests one from the name, such as `RED-SEA-REE-20`. Use your own if your supplier or till already has one.
   - **Price (S$)**, for example 85.00.
   - **Compare-at price (S$)** (optional): the usual price, for an item on offer. It is saved with the size, but the shop does not show it yet.

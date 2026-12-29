@@ -162,8 +162,14 @@ export function VariantRows({
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="col-span-2 sm:col-span-1">
-                  <Label htmlFor={`${id}-name`}>Size name</Label>
-                  <Input id={`${id}-name`} value={r.name} maxLength={60} placeholder="e.g. Small" onChange={(e) => set(r.key, { name: e.target.value })} />
+                  <Label htmlFor={`${id}-name`}>{rows.length === 1 ? "Size name (optional)" : "Size name"}</Label>
+                  <Input
+                    id={`${id}-name`}
+                    value={r.name}
+                    maxLength={60}
+                    placeholder={rows.length === 1 ? "Only needed for more than one size" : "e.g. Small"}
+                    onChange={(e) => set(r.key, { name: e.target.value })}
+                  />
                 </div>
                 <div className="col-span-2 sm:col-span-1">
                   <Label htmlFor={`${id}-sku`}>SKU</Label>

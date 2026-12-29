@@ -8,17 +8,33 @@ import { PhotoPicker } from "@/components/admin/PhotoPicker";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { parseDollars } from "@/lib/money";
+import { createSpeciesAction } from "@/modules/catalog/actions";
 import { createCoralAction } from "@/modules/livestock/actions";
 import { missingNote, type InboxPick } from "@/modules/media/inbox-rules";
 import type { CategoryOption } from "../../species/unique-category-options";
-import { SpeciesForm } from "../../species/SpeciesForm";
 import { ACTION_FAILED } from "@/lib/action-failed";
 
 type SpeciesOption = { id: string; name: string; scientificName: string | null; categoryPath: string };
+
+/** The category the last quick-added species went in, on this device: the likeliest one for the next. */
+const LAST_CATEGORY = "cf.newSpeciesCategory";
+function lastCategory(): string | null {
+  try {
+    return localStorage.getItem(LAST_CATEGORY);
+  } catch {
+    return null;
+  }
+}
+function rememberCategory(id: string) {
+  try {
+    localStorage.setItem(LAST_CATEGORY, id);
+  } catch {
+    // Private browsing or storage off: the next one starts at the first category instead.
+  }
+}
 
 /** Phone- and iPad-first: photos → species → price → save as draft or publish. */
 export function NewCoralFlow({
@@ -44,7 +60,9 @@ export function NewCoralFlow({
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<SpeciesOption>();
   const [open, setOpen] = useState(false);
-  const [newSpecies, setNewSpecies] = useState(false);
+  /** The name being added as a new species, with the category chosen for it. */
+  const [adding, setAdding] = useState<{ name: string; categoryId: string }>();
+  const [addingBusy, setAddingBusy] = useState(false);
   const [uploads, setUploads] = useState<{ ids: string[]; busy: boolean }>({ ids: [], busy: false });
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -54,6 +72,38 @@ export function NewCoralFlow({
     const q = query.trim().toLowerCase();
     return (q ? species.filter((s) => `${s.name} ${s.scientificName ?? ""}`.toLowerCase().includes(q)) : species).slice(0, 8);
   }, [query, species]);
+  const typed = query.trim();
+  const exact = species.some((s) => s.name.toLowerCase() === typed.toLowerCase());
+  const coded = categories.filter((c) => c.coded);
+
+  function startAdding() {
+    const last = lastCategory();
+    setAdding({ name: typed, categoryId: coded.some((c) => c.id === last) ? last! : (coded[0]?.id ?? "") });
+    setOpen(false);
+    setError(undefined);
+  }
+
+  async function addSpecies() {
+    if (!adding) return;
+    if (!adding.categoryId) return setError("Choose a category for the new species.");
+    setAddingBusy(true);
+    setError(undefined);
+    try {
+      const r = await createSpeciesAction({ name: adding.name, categoryId: adding.categoryId });
+      if (!r.ok) return setError(r.error);
+      const { id } = r as unknown as { id: string };
+      const option = { id, name: adding.name, scientificName: null, categoryPath: categories.find((c) => c.id === adding.categoryId)?.label ?? "" };
+      rememberCategory(adding.categoryId);
+      setSpecies((list) => [option, ...list]);
+      setChosen(option);
+      setQuery(option.name);
+      setAdding(undefined);
+    } catch {
+      setError(ACTION_FAILED);
+    } finally {
+      setAddingBusy(false);
+    }
+  }
 
   async function save(e: React.FormEvent<HTMLFormElement>, publish: boolean, next: boolean) {
     e.preventDefault();
@@ -131,6 +181,7 @@ export function NewCoralFlow({
               onChange={(e) => {
                 setQuery(e.target.value);
                 setChosen(undefined);
+                setAdding(undefined);
                 setOpen(true);
               }}
             />
@@ -158,15 +209,59 @@ export function NewCoralFlow({
                     <span className="ml-2 text-[13px] text-fg-2">{s.categoryPath}</span>
                   </li>
                 ))}
-                {matches.length === 0 && <li className="px-3 py-2.5 text-fg-2">No species match.</li>}
+                {typed && !exact && (
+                  <li
+                    role="option"
+                    aria-selected={false}
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={startAdding}
+                    className="flex cursor-pointer items-center gap-2 border-t border-line px-3 py-2.5 font-semibold hover:bg-surface-3"
+                  >
+                    <Plus className="size-4" aria-hidden />
+                    Add &ldquo;{typed}&rdquo; as a new species
+                  </li>
+                )}
+                {matches.length === 0 && !typed && <li className="px-3 py-2.5 text-fg-2">No species yet. Type a name to add one.</li>}
               </ul>
             )}
           </div>
           {chosen && <p className="mt-2 text-[13px] text-fg-2">{chosen.categoryPath}: the ID will start with that category&apos;s letters.</p>}
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setNewSpecies(true)}>
-            <Plus aria-hidden />
-            New species
-          </Button>
+          {adding && (
+            <div className="mt-3 rounded-[6px] border border-field p-3" role="group" aria-label="New species">
+              <p className="font-semibold">New species: {adding.name}</p>
+              <Label htmlFor="new-species-category" className="mt-3">
+                Category
+              </Label>
+              <select
+                id="new-species-category"
+                value={adding.categoryId}
+                onChange={(e) => setAdding({ ...adding, categoryId: e.target.value })}
+                className="h-11 w-full rounded-[6px] border border-field bg-surface-2 px-3 text-[15px] text-fg focus:border-focus focus:outline-none"
+              >
+                {[...new Set(categories.map((c) => c.group))].map((g) => (
+                  <optgroup key={g} label={g}>
+                    {categories
+                      .filter((c) => c.group === g)
+                      .map((c) => (
+                        <option key={c.id} value={c.id} disabled={!c.coded}>
+                          {c.coded ? c.label : `${c.label} (needs an ID code first)`}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[13px] text-fg-2">Care details and a description can be added later on the Species page.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button type="button" size="sm" disabled={addingBusy} onClick={addSpecies}>
+                  Add species
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={addingBusy} onClick={() => setAdding(undefined)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
 
         <Card className="space-y-4 p-4 sm:p-5">
@@ -240,30 +335,6 @@ export function NewCoralFlow({
                   : ""}
           </p>
         </div>
-
-        <Dialog open={newSpecies} onOpenChange={setNewSpecies}>
-          <DialogContent
-            title="New species"
-            description="Every coral of this species inherits these details."
-            className="max-h-[90dvh] max-w-[760px] overflow-y-auto"
-          >
-            <SpeciesForm
-              categories={categories}
-              onCreated={(s) => {
-                const option = {
-                  id: s.id,
-                  name: s.name,
-                  scientificName: s.scientificName || null,
-                  categoryPath: categories.find((c) => c.id === s.categoryId)?.label ?? "",
-                };
-                setSpecies((list) => [option, ...list]);
-                setChosen(option);
-                setQuery(s.name);
-                setNewSpecies(false);
-              }}
-            />
-          </DialogContent>
-        </Dialog>
       </form>
     </>
   );

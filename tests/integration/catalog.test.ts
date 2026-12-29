@@ -76,6 +76,8 @@ describe("categories", () => {
 
   test("a fish species without a coded category can't get unique pieces", async () => {
     const fish = await cat({ slug: "fish" });
+    // Fish has FSH from the base catalogue; a database set up before that (or a code taken off) has none.
+    await db.category.update({ where: { id: fish.id }, data: { specimenCode: null } });
     const body = { name: "Yellow Tang", categoryId: fish.id, care: {}, colourTags: [], description: "", highlights: [] };
     expect(await createSpecies(actorOf(staff), body)).toEqual({ ok: false, error: "Give Fish an ID code on the Categories page first." });
     // A fish product that is already there can't be switched to unique pieces either.

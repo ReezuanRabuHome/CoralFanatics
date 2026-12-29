@@ -17,7 +17,7 @@ export type BaseCategory = {
   slug: string;
   isLivestock: boolean;
   sortOrder: number;
-  /** The three-letter coral ID code (CF-<code>-NNNN), on the coral categories only. */
+  /** The three-letter ID code (CF-<code>-NNNN) for unique pieces: the coral categories, Fish and Invertebrates. */
   specimenCode?: string;
   children?: BaseCategory[];
 };
@@ -40,8 +40,10 @@ export const BASE_CATALOGUE: readonly BaseCategory[] = [
     isLivestock: true,
     sortOrder: 2,
     children: [
-      { name: "Fish", slug: "fish", isLivestock: true, sortOrder: 1 },
-      { name: "Invertebrates", slug: "invertebrates", isLivestock: true, sortOrder: 2 },
+      // Coded from the start, so a unique fish or invert needs no setup on the Categories page first (22 Dec). A code
+      // only lets the category hold unique pieces: counted fish and inverts are unaffected.
+      { name: "Fish", slug: "fish", isLivestock: true, sortOrder: 1, specimenCode: "FSH" },
+      { name: "Invertebrates", slug: "invertebrates", isLivestock: true, sortOrder: 2, specimenCode: "INV" },
     ],
   },
   { name: "Equipment", slug: "equipment", isLivestock: false, sortOrder: 3 },

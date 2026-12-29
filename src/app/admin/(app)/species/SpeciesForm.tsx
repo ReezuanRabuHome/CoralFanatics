@@ -152,7 +152,8 @@ export function SpeciesForm({
             ))}
           </select>
           <p className="mt-1.5 text-[13px] text-fg-2">
-            Pieces of this species get their ID letters from this category (e.g. CF-SFT-…). Fish and Invertebrates need an ID code on the Categories page first.
+            Pieces of this species get their ID letters from this category (e.g. CF-SFT-…). A category you added yourself needs an ID code on the Categories
+            page first.
           </p>
         </div>
 

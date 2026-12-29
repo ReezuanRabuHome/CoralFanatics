@@ -1,6 +1,6 @@
 /**
- * Adds the base catalogue to a fresh shop: Corals (SPS, LPS, Soft corals, with their coral ID codes), Marine life
- * (Fish, Invertebrates), Equipment and Additives. Safe to run in production and to run again: it only adds what is
+ * Adds the base catalogue to a fresh shop: Corals (SPS, LPS, Soft corals) and Marine life (Fish, Invertebrates), with
+ * their ID codes (SPS, LPS, SFT, FSH, INV), Equipment and Additives. Safe to run in production and to run again: it only adds what is
  * missing and never changes a category that is already there. No products, species, photos or users.
  *   npm run catalogue:base
  *   dc run --rm worker npm run catalogue:base      (on the server, after migrate deploy)

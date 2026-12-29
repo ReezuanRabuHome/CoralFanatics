@@ -274,7 +274,7 @@ describe("products", () => {
 
   // Unique pieces take their ID letters from the category, so these tests use a fish with a coded Fish category.
   const fishBase = async () => {
-    await db.category.update({ where: { id: fishId }, data: { specimenCode: "FSH" } });
+    // fishId sits under Fish, which has the FSH code from the base catalogue: no setup needed.
     return { ...base(), isLivestock: true, categoryId: fishId };
   };
 
@@ -473,7 +473,7 @@ describe("products", () => {
 
 describe("review fixes", () => {
   const fishBase = async () => {
-    await db.category.update({ where: { id: fishId }, data: { specimenCode: "FSH" } });
+    // fishId sits under Fish, which has the FSH code from the base catalogue: no setup needed.
     return { ...base(), isLivestock: true, categoryId: fishId };
   };
   const oneSize = (name: string, extra = {}) => ({ name, priceCents: 100, lowStockThreshold: 0, ...extra });

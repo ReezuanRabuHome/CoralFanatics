@@ -282,12 +282,13 @@ async function noSidewaysScroll(page, label) {
     await staff.goto(BASE + "/admin/livestock/new");
     await staff.getByLabel("Choose from library").setInputFiles("public/photos/ricordea-yuma-orange.jpg");
     await staff.getByRole("img", { name: /Photo 1/ }).waitFor();
-    await staff.getByRole("button", { name: "New species" }).click();
-    const dialog = staff.getByRole("dialog");
-    await dialog.getByLabel("Species name").fill("Green Toadstool Leather");
-    await dialog.getByLabel("Category").selectOption({ label: "Soft corals › Mushrooms" });
-    await dialog.getByRole("button", { name: "Create species" }).click();
-    await dialog.waitFor({ state: "detached" });
+    // A new species is added from the search itself: its name and a category, nothing else.
+    await staff.getByLabel("Species", { exact: true }).fill("Green Toadstool Leather");
+    await staff.getByRole("option", { name: /Add .Green Toadstool Leather. as a new species/ }).click();
+    const adding = staff.getByRole("group", { name: "New species" });
+    await adding.getByLabel("Category").selectOption({ label: "Soft corals › Mushrooms" });
+    await adding.getByRole("button", { name: "Add species" }).click();
+    await adding.waitFor({ state: "detached" });
     expect((await staff.getByLabel("Species").inputValue()) === "Green Toadstool Leather", "new species not selected");
     await staff.getByLabel("Price (S$)").fill("45");
     // Staff publish new corals with "Publish" alone, "Change prices" off (the owner's decision, 2 Dec).
@@ -366,26 +367,19 @@ async function noSidewaysScroll(page, label) {
     expect(u.searchParams.get("status") === "SOLD" && u.searchParams.get("view") === "table", `kept status/view: ${u.search}`);
   });
 
-  await check("Owner gives Fish a code and lists a unique fish", async () => {
+  await check("Fish come with their FSH code; the Owner lists a unique fish with a new species", async () => {
+    // No setup first: the base catalogue gives Fish the FSH code (22 Dec, simpler adding).
     await go(owner, BASE + "/admin/categories");
-    await owner.getByRole("button", { name: "Add ID code for Fish" }).click();
-    const code = owner.getByRole("dialog").getByLabel("ID code");
-    expect((await code.getAttribute("placeholder")) === "FSH", "FSH not suggested in the code field");
-    await code.fill("fsh");
-    await owner.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-    await owner.getByText("Code saved.").waitFor();
-    await owner.getByRole("dialog").waitFor({ state: "detached" });
-    // The category row shows the code once the page has refreshed.
     await owner.getByRole("button", { name: "Change ID code for Fish" }).waitFor();
     await go(owner, BASE + "/admin/livestock/new");
     await owner.getByLabel("Choose from library").setInputFiles("public/photos/hammer-green.jpg");
     await owner.getByText("Smaller than recommended for zoom").first().waitFor();
-    await owner.getByRole("button", { name: "New species" }).click();
-    const dialog = owner.getByRole("dialog");
-    await dialog.getByLabel("Species name").fill("Yellow Tang");
-    await dialog.getByLabel("Category").selectOption({ label: "Fish" });
-    await dialog.getByRole("button", { name: "Create species" }).click();
-    await dialog.waitFor({ state: "detached" });
+    await owner.getByLabel("Species", { exact: true }).fill("Yellow Tang");
+    await owner.getByRole("option", { name: /Add .Yellow Tang. as a new species/ }).click();
+    const adding = owner.getByRole("group", { name: "New species" });
+    await adding.getByLabel("Category").selectOption({ label: "Fish" });
+    await adding.getByRole("button", { name: "Add species" }).click();
+    await adding.waitFor({ state: "detached" });
     await owner.getByLabel("Price (S$)").fill("55");
     await owner.getByRole("button", { name: "Save as draft" }).click();
     await owner.waitForURL(/\/admin\/livestock\/CF-FSH-0001$/);

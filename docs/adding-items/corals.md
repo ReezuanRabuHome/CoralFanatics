@@ -1,12 +1,12 @@
 # Adding corals
 
-Each coral is a single piece with its own ID, price and photos, so each one is added in the admin with **New coral**, on a computer or a phone. It takes a minute or two per piece once the species are in. The steps on screen are in the admin guide, under "Adding a coral" ([daily.md](../guide/daily.md)).
+Each coral is a single piece with its own ID, price and photos, so each one is added in the admin with **New coral**, on a computer or a phone. It takes a minute or two per piece. The steps on screen are in the admin guide, under "Adding a coral" ([daily.md](../guide/daily.md)).
 
-You can get everything ready now, before the admin is running: the species list, the photos, and a note of each piece's price and outlet.
+You can get everything ready now, before the admin is running: the photos, and a note of each piece's species, price and outlet.
 
-## 1. The species list (once per species)
+## 1. Species
 
-Every coral belongs to a species, for example "Fox flame tort". Each species is entered once, and every piece of it shares its details. Prepare a list with, for each species:
+Every coral belongs to a species, for example "Fox flame tort", and every piece of it shares the species' details. There is nothing to set up first: on **New coral**, type the species name, and if it isn't there yet, add it on the spot with its **Category** (SPS, LPS or Soft corals; Fish or Invertebrates for a unique fish or invert). The rest below is optional and can be filled in later on the **Species** page, so the shop has care details to show:
 
 - **Species name**: the name shoppers know it by. Up to 100 characters.
 - **Latin name** (optional): for example _Acropora tortuosa_.
@@ -26,7 +26,7 @@ Every coral belongs to a species, for example "Fox flame tort". Each species is 
 
 Write down, for each coral:
 
-- **Species**: from your list.
+- **Species**: its name.
 - **Outlet**: Changi Road or Yishun, where the piece sits. Shoppers see it. You can move a piece later with **Move to outlet**.
 - **Price** in Singapore dollars, for example 85.00.
 - **Approximate size** (optional): up to 40 characters, for example "3 cm".
