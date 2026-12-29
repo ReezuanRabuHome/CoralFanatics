@@ -1,0 +1,2 @@
+# Shell scripts run in bash on the server and in Git Bash on Windows: always LF, or bash stops at the first line.
+*.sh text eol=lf

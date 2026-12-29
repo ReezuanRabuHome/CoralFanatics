@@ -2,8 +2,8 @@
 #   docker compose -f deploy/docker-compose.prod.yml up -d
 # Settings, one file per container (templates deploy/*.example; the real files are never committed):
 #   deploy/.env.production  the app and the worker      deploy/db.env  the database password only
-#   deploy/.env             the image tag (CF_IMAGE_TAG) and the site's address (CF_SITE_HOST, CF_REDIRECT_HOSTS), read
-#                           by compose itself. The address reaches Caddy, and the app and worker as BETTER_AUTH_URL, so
+#   deploy/.env             the image tag (CF_IMAGE_TAG), the site's address (CF_SITE_HOST, CF_REDIRECT_HOSTS) and the
+#                           origin pull switch (CF_ORIGIN_PULL), read by compose itself. The address reaches Caddy, and the app and worker as BETTER_AUTH_URL, so
 #                           the pre-launch site and the live shop differ by these lines (docs/runbooks/launch-switch.md).
 # deploy/backup.env is read by deploy/backup.sh on the host; no container gets it.
 # Migrations are a one-off step before starting a new version, never part of the app's start (deploy/README.md):
@@ -123,8 +123,12 @@ services:
     environment:
       CF_SITE_HOST: ${CF_SITE_HOST:?set CF_SITE_HOST in deploy/.env to the site's address}
       CF_REDIRECT_HOSTS: ${CF_REDIRECT_HOSTS:-}
+      # on: only the shop's own Cloudflare zone gets in (docs/runbooks/origin-pull.md). Empty or missing: off.
+      CF_ORIGIN_PULL: ${CF_ORIGIN_PULL:-off}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # ca.pem, put there by hand on the server. The folder, not the file: Docker makes a folder of a file that isn't there.
+      - ./origin-pull:/etc/caddy/origin-pull:ro
       - caddy_data:/data
       - caddy_config:/config
     deploy:

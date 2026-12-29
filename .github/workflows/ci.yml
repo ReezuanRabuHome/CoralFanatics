@@ -97,6 +97,17 @@ jobs:
             .emails/
           retention-days: 7
 
+  # Cloudflare Authenticated Origin Pulls: the real Caddy image with deploy/Caddyfile lets in only the shop's certificate.
+  origin-pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: node tests/deploy/origin-pull.cjs
+
   # The production images (Dockerfile): both targets must build. Nothing is pushed; a separate job, so the long
   # check job above isn't slowed down.
   image:

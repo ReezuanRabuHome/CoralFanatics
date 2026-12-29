@@ -480,9 +480,9 @@ dc config --quiet && echo "compose settings OK"
 
 You should see:
 
-- The first command lists exactly four lines: `HITPAY_WEBHOOK_SALT=` (filled in step 21b), `RESEND_API_KEY=` and `EMAIL_FROM=` (both fine while `EMAIL_TRANSPORT=log`) in `.env.production`, and `CF_REDIRECT_HOSTS=` in `.env`. Anything else listed is a value still to fill.
+- The first command lists exactly five lines: `HITPAY_WEBHOOK_SALT=` (filled in step 21b), `RESEND_API_KEY=` and `EMAIL_FROM=` (both fine while `EMAIL_TRANSPORT=log`) in `.env.production`, and `CF_REDIRECT_HOSTS=` and `CF_ORIGIN_PULL=` in `.env` (the second stays empty until [origin pulls](origin-pull.md)). Anything else listed is a value still to fill.
 - `HITPAY_API_BASE=https://api.sandbox.hit-pay.com`, `EMAIL_TRANSPORT=log`, `MEDIA_DRIVER=r2`, `R2_BUCKET=cf-photos`, `SITE_INDEXABLE=false`.
-- `.env` shows `CF_IMAGE_TAG=<TAG>`, `CF_SITE_HOST=staging.coralfanatics.com.sg` (no `https://`, no `/`), `CF_REDIRECT_HOSTS=`.
+- `.env` shows `CF_IMAGE_TAG=<TAG>`, `CF_SITE_HOST=staging.coralfanatics.com.sg` (no `https://`, no `/`), `CF_REDIRECT_HOSTS=`, `CF_ORIGIN_PULL=`.
 - `compose settings OK`.
 
 **Save a copy of each of the four files** in the password manager (`cat /opt/coralfanatics/deploy/.env.production` and so on; copy from the terminal straight into the password manager, nowhere else).

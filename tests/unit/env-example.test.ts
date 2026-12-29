@@ -7,7 +7,7 @@ import { ENV_KEYS } from "@/env";
  * - .env.production: the app and the worker, every setting src/env.ts reads, nothing else;
  * - db.env: the database container, its password only;
  * - backup.env: deploy/backup.sh on the host only, never a container;
- * - .env: what docker compose fills into the compose file (the image tag and the site's address).
+ * - .env: what docker compose fills into the compose file (the image tag, the site's address, the origin pull switch).
  * A line is `KEY=value` or, for an optional setting left at its default, `# KEY=`.
  */
 const setting = /^(# )?([A-Z][A-Z0-9_]*)=(.*)$/;
@@ -101,8 +101,8 @@ describe("deploy/backup.env.example (backup.sh on the host)", () => {
 });
 
 describe("deploy/.env.example (compose's own variables)", () => {
-  test("holds the image tag and the site's address only, with no defaults", () => {
-    expect(COMPOSE_VARS.keys).toEqual(["CF_IMAGE_TAG", "CF_SITE_HOST", "CF_REDIRECT_HOSTS"]);
+  test("holds the image tag, the site's address and the origin pull switch only, with no defaults", () => {
+    expect(COMPOSE_VARS.keys).toEqual(["CF_IMAGE_TAG", "CF_SITE_HOST", "CF_REDIRECT_HOSTS", "CF_ORIGIN_PULL"]);
     for (const e of COMPOSE_VARS.entries) expect(e.value, e.key).toBe("");
   });
 });
