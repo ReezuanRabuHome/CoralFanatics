@@ -31,6 +31,9 @@ export type EditorProduct = {
   inventoryModel: "QUANTITY" | "SPECIMEN";
   maxPerOrder: number | null;
   collectionOnly: boolean;
+  /** Ordered in for each customer, never stocked (pre-order design). */
+  preOrder: boolean;
+  preOrderWait: string | null;
   careProfile: Record<string, string | boolean | undefined> | null;
   description: string;
   highlights: string[];

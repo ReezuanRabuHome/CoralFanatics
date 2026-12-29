@@ -16,8 +16,9 @@ export function BuyBox({ p }: { p: ProductView }) {
   // "Only N left" when this size's own low-stock number is set and what is left is at or below it.
   // Where this size can be had (outlets design, decision 4): plain words, the outlets' short names.
   const where = v.stockAt.length ? ` at ${v.stockAt.join(", ")}` : "";
-  const availability =
-    v.stock <= 0
+  const availability = p.preOrderWait
+    ? `Pre-order: ordered in for you, ${p.preOrderWait}.`
+    : v.stock <= 0
       ? "Currently sold out."
       : v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold
         ? `Only ${v.stock} left${where && `,${where}`}.`
@@ -27,6 +28,7 @@ export function BuyBox({ p }: { p: ProductView }) {
     <div>
       <p className="tabular text-[28px] font-semibold tracking-[-0.02em]">{formatPrice(v.priceCents)}</p>
       <p className="t-small mt-1 text-fg-2">{availability}</p>
+      {p.preOrderWait && <p className="t-small mt-1 text-fg-2">Pre-orders can&apos;t be cancelled once paid. Your whole order is ready when it arrives.</p>}
       <p className="t-small mt-1 text-fg-3">{policies.priceNote}</p>
 
       {p.variants.length > 1 && (

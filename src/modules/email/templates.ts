@@ -6,6 +6,7 @@ import {
   ORDER_PAID_LATE_TEMPLATE,
   OUT_FOR_DELIVERY_TEMPLATE,
   READY_FOR_COLLECTION_TEMPLATE,
+  PRE_ORDER_ARRIVED_TEMPLATE,
   type OrderEmailAddress,
   type OrderEmailPayload,
   type OrderEmailTemplate,
@@ -47,7 +48,9 @@ function paidOn(iso: string): string {
   return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Singapore" }).format(d) + " (Singapore time)";
 }
 
-const itemName = (i: OrderEmailPayload["items"][number]) => [i.title, i.code ?? i.size].filter(Boolean).join(", ");
+const itemName = (i: OrderEmailPayload["items"][number]) => [i.title, i.code ?? i.size, i.preOrder ? "pre-order" : null].filter(Boolean).join(", ");
+/** No day yet on an order with a pre-order: the shop arranges it when the item arrives (pre-order design). */
+const PRE_ORDER_DAY = "We'll contact you to arrange the day when your pre-order item arrives";
 
 const addressLines = (a: OrderEmailAddress): string[] =>
   [
@@ -63,7 +66,7 @@ function fulfilmentRows(p: OrderEmailPayload, audience: "customer" | "owner"): {
   const f = p.fulfilment;
   const when = [day(f.date), f.window].filter(Boolean).join(", ");
   if (f.method === "COLLECTION") {
-    const rows = [{ label: "Collect in store", lines: [when || "Date and time to be confirmed"] }];
+    const rows = [{ label: "Collect in store", lines: [when || (p.preOrder ? PRE_ORDER_DAY : "Date and time to be confirmed")] }];
     // The outlet the shopper chose at checkout (outlets design, decision 5), with its address and opening hours. An
     // email queued before that (no collectFrom) lists the outlets instead.
     const at = p.collectFrom;
@@ -72,7 +75,7 @@ function fulfilmentRows(p: OrderEmailPayload, audience: "customer" | "owner"): {
     return rows;
   }
   return [
-    { label: "Delivery", lines: [when || "Date and time to be confirmed"] },
+    { label: "Delivery", lines: [when || (p.preOrder ? PRE_ORDER_DAY : "Date and time to be confirmed")] },
     { label: "Deliver to", lines: addressLines(f.address) },
   ];
 }
@@ -258,6 +261,23 @@ function outForDelivery(p: OrderEmailPayload, c: ShopContact): RenderedEmail {
   return { subject: title, html, text };
 }
 
+function preOrderArrived(p: OrderEmailPayload, c: ShopContact): RenderedEmail {
+  const how = p.fulfilment.method === "COLLECTION" ? "collection" : "delivery";
+  const blocks: Block[] = [
+    {
+      lines: [
+        `Hi ${p.customer.name},`,
+        `Good news: the pre-order item in your order ${p.number} has arrived, so your whole order is ready to go. Please reply to this email or contact us to arrange a day for ${how}.`,
+      ],
+    },
+    "items",
+    contactBlock(p, c),
+  ];
+  const title = `Your pre-order has arrived (order ${p.number})`;
+  const { html, text } = layout(title, p, blocks);
+  return { subject: title, html, text };
+}
+
 /**
  * What the cancelled email says about money: what was refunded already, what is still to come, or that nothing was
  * charged. An email queued before `refundableCents` existed reads as nothing refunded yet.
@@ -288,6 +308,7 @@ const RENDER: Record<OrderEmailTemplate, (p: OrderEmailPayload, c: ShopContact) 
   [ORDER_PAID_LATE_TEMPLATE]: paidLate,
   [READY_FOR_COLLECTION_TEMPLATE]: readyForCollection,
   [OUT_FOR_DELIVERY_TEMPLATE]: outForDelivery,
+  [PRE_ORDER_ARRIVED_TEMPLATE]: preOrderArrived,
   [ORDER_CANCELLED_TEMPLATE]: cancelled,
 };
 

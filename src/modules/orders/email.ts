@@ -19,7 +19,9 @@ export async function emailPayload(tx: Tx, orderId: string, now: Date): Promise<
   const full = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
     include: {
-      items: { select: { productName: true, specimenCode: true, variantName: true, quantity: true, unitPriceCents: true, lineTotalCents: true } },
+      items: {
+        select: { productName: true, specimenCode: true, variantName: true, quantity: true, unitPriceCents: true, lineTotalCents: true, preOrder: true },
+      },
     },
   });
   full.items.sort(

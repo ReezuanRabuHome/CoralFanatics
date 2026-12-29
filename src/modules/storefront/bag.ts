@@ -98,6 +98,7 @@ export async function resolveBag(lines: BagLine[], opts: { heldOrderId?: string 
         isLivestock: p.isLivestock,
         photoLabel: p.name,
         ...(p.photo ? { photo: p.photo } : {}),
+        ...(p.preOrderWait ? { preOrderWait: p.preOrderWait } : {}),
       });
     }
   }

@@ -108,6 +108,8 @@ export type ProductView = {
   representativePhoto: boolean;
   /** The open outlets where any size can be bought now, in the shop's order (empty when sold out). */
   stockAt: OutletRef[];
+  /** A pre-order, ordered in for each customer: what shoppers read about the wait. Its sizes never sell out. */
+  preOrderWait?: string;
 };
 
 /** A coral page (a category directly under Corals) with its approved words. */

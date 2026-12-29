@@ -5,7 +5,8 @@ import { prisma } from "@/lib/db";
 import { formatPrice } from "@/lib/money";
 import { writeAudit } from "@/modules/audit/audit";
 import type { Actor } from "@/modules/auth/session";
-import { ORDER_CANCELLED_TEMPLATE, OUT_FOR_DELIVERY_TEMPLATE, READY_FOR_COLLECTION_TEMPLATE } from "@/modules/checkout/order-email";
+import { ORDER_CANCELLED_TEMPLATE, OUT_FOR_DELIVERY_TEMPLATE, PRE_ORDER_ARRIVED_TEMPLATE, READY_FOR_COLLECTION_TEMPLATE } from "@/modules/checkout/order-email";
+import { sgDay } from "@/modules/shared/table-query";
 import { withDeadlockRetry } from "@/lib/db-retry";
 import { closeOpenRequests, paymentsForClosing } from "@/modules/checkout/order-access";
 import { ascending, releaseOrder } from "@/modules/checkout/service";
@@ -93,6 +94,8 @@ type LockedOrder = {
   customerId: string;
   contactEmail: string;
   totalCents: number;
+  hasPreOrder: boolean;
+  preOrderArrivedAt: Date | null;
 };
 
 /** The Order row, FOR UPDATE: whoever holds it decides (releaseOrder and the webhook take it first too). */
@@ -100,7 +103,7 @@ async function lockOrder(tx: Tx, orderNumber: string): Promise<LockedOrder | nul
   const rows = await tx.$queryRaw<LockedOrder[]>`
     SELECT id, number, "status"::text AS status, "paymentStatus"::text AS "paymentStatus",
       "fulfilmentStatus"::text AS "fulfilmentStatus", "fulfilmentMethod"::text AS "fulfilmentMethod",
-      "needsReview", "reviewReason", "customerId", "contactEmail", "totalCents"
+      "needsReview", "reviewReason", "customerId", "contactEmail", "totalCents", "hasPreOrder", "preOrderArrivedAt"
     FROM "Order" WHERE number = ${orderNumber} FOR UPDATE`;
   return rows[0] ?? null;
 }
@@ -198,6 +201,7 @@ export function advanceOrder(actor: Actor, input: unknown): Promise<Result<{ ful
         if (o.paymentStatus === "REFUNDED") refuse("This order was refunded in full, so it can't be fulfilled.");
         if (o.paymentStatus !== "PAID" && o.paymentStatus !== "PARTIALLY_REFUNDED") refuse("This order isn't paid yet.");
         if (o.needsReview) refuse(NEEDS_REVIEW);
+        if (o.hasPreOrder && !o.preOrderArrivedAt) refuse(PRE_ORDER_WAITING);
         if (o.fulfilmentStatus !== from) refuse(CHANGED);
 
         const finishing = d.to === "COLLECTED" || d.to === "DELIVERED";
@@ -214,6 +218,78 @@ export function advanceOrder(actor: Actor, input: unknown): Promise<Result<{ ful
         const emailQueued = !!template && d.emailCustomer && (await queueCustomerEmail(tx, o, template));
         await audit(tx, actor, "order.advanced", o, { fulfilmentStatus: from }, { number: o.number, fulfilmentStatus: d.to, emailed: emailQueued });
         return { fulfilmentStatus: d.to, emailQueued };
+      }, TX),
+    );
+  });
+}
+
+// ── Pre-orders (pre-order design) ──
+
+const PRE_ORDER_WAITING = "This order is waiting for its pre-order item. Mark it arrived first.";
+
+/** Paid, open, and holding a pre-order line: the only orders the two pre-order actions apply to. */
+function openPreOrder(o: LockedOrder) {
+  if (!o.hasPreOrder) refuse("This order has no pre-order item.");
+  if (o.status !== "CONFIRMED" || (o.paymentStatus !== "PAID" && o.paymentStatus !== "PARTIALLY_REFUNDED")) refuse("This order isn't open and paid.");
+  if (o.needsReview) refuse(NEEDS_REVIEW);
+}
+
+/**
+ * The pre-order item came in: the order stops waiting and joins To fulfil, and the customer is emailed to arrange the
+ * day (unless `emailCustomer` is false). A second press is told the order changed.
+ */
+export function markPreOrderArrived(actor: Actor, input: unknown): Promise<Result<{ emailQueued: boolean }>> {
+  return run(async () => {
+    await requireCan(actor, "orders.fulfil", NO_FULFIL);
+    const d = parse(z.object({ number, emailCustomer: z.boolean().default(true) }), input);
+    return withDeadlockRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const o = (await lockOrder(tx, d.number)) ?? refuse(NOT_FOUND);
+        openPreOrder(o);
+        if (o.preOrderArrivedAt) refuse(CHANGED);
+        const now = new Date();
+        changedUnless((await tx.order.updateMany({ where: { id: o.id, preOrderArrivedAt: null }, data: { preOrderArrivedAt: now } })).count);
+        await tx.orderStatusHistory.create({
+          data: { orderId: o.id, field: "ORDER", fromValue: o.status, toValue: o.status, ...user(actor), note: "Pre-order item arrived" },
+        });
+        const emailQueued = d.emailCustomer && (await queueCustomerEmail(tx, o, PRE_ORDER_ARRIVED_TEMPLATE));
+        await audit(tx, actor, "order.pre_order_arrived", o, { preOrderArrivedAt: null }, { number: o.number, emailed: emailQueued });
+        return { emailQueued };
+      }, TX),
+    );
+  });
+}
+
+const daySchema = z.object({
+  number,
+  date: z.string({ error: "Choose the day." }).regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the day."),
+  window: z.string().trim().max(40, "Keep the time under 40 characters.").default(""),
+});
+
+/**
+ * The day agreed with the customer for an arrived pre-order: it then shows in the Today tabs and on the packing slip.
+ * Today or later (Singapore day); can be changed until the order is handed over.
+ */
+export function setOrderDay(actor: Actor, input: unknown): Promise<Result> {
+  return run(async () => {
+    await requireCan(actor, "orders.fulfil", NO_FULFIL);
+    const d = parse(daySchema, input);
+    const day = new Date(`${d.date}T00:00:00Z`);
+    if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== d.date) refuse("Choose the day.");
+    if (d.date < sgDay(new Date())) refuse("Choose today or a later day.");
+    return withDeadlockRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const o = (await lockOrder(tx, d.number)) ?? refuse(NOT_FOUND);
+        openPreOrder(o);
+        if (!o.preOrderArrivedAt) refuse(PRE_ORDER_WAITING);
+        if (LEFT_THE_SHOP.includes(o.fulfilmentStatus)) refuse("This order has left the shop.");
+        await tx.order.update({ where: { id: o.id }, data: { scheduledDate: day, scheduledWindow: d.window || null } });
+        const when = `${day.toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}${d.window ? `, ${d.window}` : ""}`;
+        await tx.orderStatusHistory.create({
+          data: { orderId: o.id, field: "ORDER", fromValue: o.status, toValue: o.status, ...user(actor), note: `Day arranged: ${when}` },
+        });
+        await audit(tx, actor, "order.day_set", o, {}, { number: o.number, scheduledDate: d.date, scheduledWindow: d.window || null });
+        return {};
       }, TX),
     );
   });
@@ -371,6 +447,7 @@ async function cancelPaidTx(
       sku: true,
       productName: true,
       variantName: true,
+      preOrder: true,
     },
   });
   // Where each size's units were taken from: the sale's CONSUMED reservations, one per stock row (a line can span
@@ -396,7 +473,8 @@ async function cancelPaidTx(
   const stock = new Map<string, { qty: number; label: string }>();
   const kept = new Map<string, { item: string; qty: number }>();
   for (const l of lines) {
-    if (l.specimenId || !l.variantId) continue;
+    // A pre-order line took no stock, so none goes back (pre-order design).
+    if (l.specimenId || !l.variantId || l.preOrder) continue;
     const label = l.sku ?? `${l.productName} (${l.variantName ?? ""})`;
     for (const c of consumed.filter((x) => x.inventoryItem.variantId === l.variantId)) {
       const itemId = c.inventoryItemId;

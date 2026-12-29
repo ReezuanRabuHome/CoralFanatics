@@ -10,6 +10,9 @@ import {
   audit,
   CHANGED,
   CORALS_ELSEWHERE,
+  PRE_ORDER_LIVESTOCK,
+  PRE_ORDER_UNIQUE,
+  PRE_ORDER_WAIT,
   UNIQUE_ELSEWHERE,
   loadProductLocked,
   lockProduct,
@@ -75,6 +78,9 @@ const productFields = z.object({
   isLivestock: z.boolean().optional(),
   maxPerOrder: z.number().int().min(1, "At least 1.").max(999).nullable().optional(),
   collectionOnly: z.boolean().default(false),
+  /** Ordered in for each customer, never stocked (pre-order design, 29 Dec). Counted, non-livestock products only. */
+  preOrder: z.boolean().default(false),
+  preOrderWait: z.string().trim().max(60, "Keep the wait under 60 characters, e.g. usually 2–3 weeks.").default(""),
   careProfile: careSchema.nullable().optional(),
   description: z.string().max(5000, "Keep the description under 5000 characters.").default(""),
   highlights: z.array(z.string().trim().min(1).max(80)).max(6, "Up to 6 highlights.").default([]),
@@ -148,6 +154,9 @@ const dataOf = (d: Fields, livestock: boolean) => ({
   isLivestock: livestock,
   maxPerOrder: d.maxPerOrder ?? null,
   collectionOnly: d.collectionOnly,
+  // Livestock is never a pre-order; a product that becomes livestock stops being one (the database check agrees).
+  preOrder: !livestock && d.preOrder,
+  preOrderWait: !livestock && d.preOrder ? d.preOrderWait : null,
   careProfile: careOf(d, livestock),
   descriptionJson: d.description ? { text: d.description } : null,
   highlights: d.highlights,
@@ -222,8 +231,16 @@ async function createVariant(
 
 // ── Create ──
 
+/** Refuses a pre-order that can't be one: livestock, or no wait to show shoppers. */
+function checkPreOrder(d: Fields, livestock: boolean) {
+  if (!d.preOrder) return;
+  if (livestock) refuse(PRE_ORDER_LIVESTOCK);
+  if (!d.preOrderWait) refuse(PRE_ORDER_WAIT);
+}
+
 /** A new counted product as a draft, with its sizes and their opening stock. The caller has checked the category and brand. */
 async function insertDraft(tx: Tx, actor: Actor, d: Fields, livestock: boolean, taken: Set<string>) {
+  checkPreOrder(d, livestock);
   const fields = dataOf(d, livestock);
   const p = await tx.product.create({
     data: {
@@ -416,6 +433,8 @@ export function updateProduct(actor: Actor, input: unknown): Promise<Result<{ no
         if (!livestock) refuse("Only livestock photos can be marked representative.");
         if (d.representative.some((r) => !d.uploadIds.includes(r))) refuse("Mark representative photos from the ones you're adding.");
       }
+      if (d.preOrder && before.inventoryModel === "SPECIMEN") refuse(PRE_ORDER_UNIQUE);
+      checkPreOrder(d, livestock);
       const next = dataOf(d, livestock);
       const prev: Data = {
         name: before.name,
@@ -424,6 +443,8 @@ export function updateProduct(actor: Actor, input: unknown): Promise<Result<{ no
         isLivestock: before.isLivestock,
         maxPerOrder: before.maxPerOrder,
         collectionOnly: before.collectionOnly,
+        preOrder: before.preOrder,
+        preOrderWait: before.preOrderWait,
         careProfile: (before.careProfile ?? null) as Data["careProfile"],
         descriptionJson: (before.descriptionJson ?? null) as Data["descriptionJson"],
         highlights: before.highlights,
@@ -485,6 +506,7 @@ export function setInventoryModel(actor: Actor, input: unknown): Promise<Result>
       if (p.inventoryModel === d.model) return {};
       if (d.model === "SPECIMEN") {
         if (!p.isLivestock) refuse("Only fish and inverts can be sold as unique pieces.");
+        if (p.preOrder) refuse(PRE_ORDER_UNIQUE);
         await requireCodedCategory(tx, p.categoryId);
         if (p.status === "PUBLISHED") refuse("Unpublish this product before changing its type.");
         if (p.firstPublishedAt) await requireCan(actor, "catalog.publish", "You don't have permission to publish.");
@@ -744,6 +766,8 @@ export function getProduct(actor: Actor, id: string) {
         inventoryModel: p.inventoryModel,
         maxPerOrder: p.maxPerOrder,
         collectionOnly: p.collectionOnly,
+        preOrder: p.preOrder,
+        preOrderWait: p.preOrderWait,
         careProfile: (p.careProfile ?? null) as Data["careProfile"],
         description: ((p.descriptionJson as { text?: string } | null)?.text ?? "") as string,
         highlights: p.highlights,
@@ -1066,7 +1090,13 @@ async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): 
   const care = careFor(p.careProfile as object | null, isLivestock);
   const r = await tx.product.updateMany({
     where: { id: p.id, categoryId: p.categoryId },
-    data: { categoryId, isLivestock, ...(care === null && p.careProfile !== null ? { careProfile: Prisma.DbNull } : {}) },
+    data: {
+      categoryId,
+      isLivestock,
+      ...(care === null && p.careProfile !== null ? { careProfile: Prisma.DbNull } : {}),
+      // Moved among livestock, a pre-order stops being one: livestock is never ordered in (pre-order design).
+      ...(isLivestock && p.preOrder ? { preOrder: false, preOrderWait: null } : {}),
+    },
   });
   if (r.count !== 1) refuse(CHANGED);
   const unmarked = p.isLivestock && !isLivestock ? await clearRepresentative(tx, p.id) : 0;
@@ -1081,6 +1111,7 @@ async function applyMove(tx: Tx, actor: Actor, id: string, categoryId: string): 
       isLivestock,
       ...(care === null && p.careProfile !== null ? { careProfile: null } : {}),
       ...(unmarked ? { representativeCleared: unmarked } : {}),
+      ...(isLivestock && p.preOrder ? { preOrder: false } : {}),
       bulk: true,
     },
   );

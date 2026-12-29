@@ -95,7 +95,7 @@ _Returning equipment, additives and food, and how refunds are paid._
 
 You can return a dry-goods item within **7 days (to be confirmed)** of delivery or collection if it is unopened, unused and in its original packaging. Bring it to one of our outlets with your order number, or email **Email to be confirmed** first.
 
-We can't take back opened additives, food or other chemicals. Livestock can't be returned for a change of mind: see the livestock guarantee (/policies/livestock).
+We can't take back opened additives, food or other chemicals. Livestock can't be returned for a change of mind: see the livestock guarantee (/policies/livestock). Pre-ordered items can't be returned or cancelled for a change of mind either, because we order them in for you (see the terms of sale (/policies/terms)).
 
 ### Faulty or damaged items
 
@@ -194,6 +194,12 @@ Prices are in Singapore dollars (SGD). Coral Fanatics is not GST-registered, so 
 - Payment is through HitPay. When you go to pay, we hold your items for 15 minutes. If payment isn't completed in that time, the hold ends and the items go back on sale.
 - Your order is confirmed only once HitPay tells us payment was received. We then send a confirmation email.
 - If your payment arrives after the hold ended, we'll contact you. If the items are still here, we complete the order; if not, we refund you in full.
+
+### Pre-orders
+
+- Some large equipment is marked as a pre-order: we don't keep it in the shop and order it in for you. Its page shows the usual wait.
+- An order with a pre-order item goes out together when that item arrives, including anything else in it. We'll contact you then to arrange delivery or collection.
+- A pre-order can't be cancelled once you've paid, because we order it from the supplier for you. If the supplier can't supply it, we refund you in full.
 
 ### If we have to cancel
 

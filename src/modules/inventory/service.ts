@@ -662,7 +662,17 @@ export function lowStockSummary(
     await requireCan(actor, "inventory.adjust", "You don't have permission to see stock.");
     // Published products' active sizes at open outlets only: a draft that was never stocked, or old stock, isn't a
     // shortage. Each outlet's row counts on its own: low at Yishun is low, whatever Changi holds.
-    const { rows } = await stockRows({ published: true });
+    const all = (await stockRows({ published: true })).rows;
+    // A pre-order keeps no stock, so its empty rows are never a shortage (pre-order design).
+    const preOrders = new Set(
+      (
+        await prisma.productVariant.findMany({
+          where: { id: { in: [...new Set(all.map((r) => r.variantId))] }, product: { preOrder: true } },
+          select: { id: true },
+        })
+      ).map((v) => v.id),
+    );
+    const rows = all.filter((r) => !preOrders.has(r.variantId));
     const flagged = rows.filter((r) => r.state !== "ok").sort((a, b) => a.available - b.available || cmp(a.productName, b.productName));
     return {
       low: rows.filter((r) => r.state === "low").length,

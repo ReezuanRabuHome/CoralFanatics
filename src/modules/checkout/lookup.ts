@@ -102,6 +102,7 @@ export async function lookupOrder(input: unknown): Promise<{ ok: true; order: Or
       fulfilmentMethod: true,
       scheduledDate: true,
       scheduledWindow: true,
+      hasPreOrder: true,
       totalCents: true,
       discountCents: true,
       memberRatePercent: true,
@@ -117,7 +118,7 @@ export async function lookupOrder(input: unknown): Promise<{ ok: true; order: Or
       steps: steps(full),
       placedOn: full.createdAt.toLocaleDateString("en-SG", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Singapore" }),
       method: full.fulfilmentMethod,
-      when: whenLabel(full.scheduledDate, full.scheduledWindow),
+      when: whenLabel(full.scheduledDate, full.scheduledWindow, full.hasPreOrder),
       items: sortItems(full.items).map((i) => ({
         title: i.productName,
         detail: i.specimenCode ?? i.variantName ?? "",

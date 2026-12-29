@@ -539,9 +539,10 @@ async function sell(tx: Tx, o: LockedOrder, mode: "held" | "free", now: Date): P
     ORDER BY p.id FOR SHARE OF p`;
   const lines = await tx.orderItem.findMany({
     where: { orderId: o.id },
-    select: { id: true, specimenId: true, variantId: true, quantity: true, unitPriceCents: true, lineTotalCents: true },
+    select: { id: true, specimenId: true, variantId: true, quantity: true, unitPriceCents: true, lineTotalCents: true, preOrder: true },
   });
-  const sizeLines = lines.flatMap((l) => (l.variantId && !l.specimenId ? [{ ...l, variantId: l.variantId }] : []));
+  // A pre-order line holds and takes no stock: it is ordered in for the customer (pre-order design).
+  const sizeLines = lines.flatMap((l) => (l.variantId && !l.specimenId && !l.preOrder ? [{ ...l, variantId: l.variantId }] : []));
   const corals = lines.flatMap((l) => (l.specimenId ? [{ ...l, specimenId: l.specimenId }] : [])).sort((a, b) => ascending(a.specimenId, b.specimenId));
   const holds =
     mode === "held"

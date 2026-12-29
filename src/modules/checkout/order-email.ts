@@ -18,6 +18,8 @@ export const ORDER_PAID_LATE_TEMPLATE = "order-paid-late";
 /** To the customer when staff advance the order (Phase 6), unless they tick "Don't email the customer". */
 export const READY_FOR_COLLECTION_TEMPLATE = "ready-for-collection";
 export const OUT_FOR_DELIVERY_TEMPLATE = "out-for-delivery";
+/** To the customer when staff mark an order's pre-order item arrived, unless they tick "Don't email the customer". */
+export const PRE_ORDER_ARRIVED_TEMPLATE = "pre-order-arrived";
 /**
  * To the customer when staff cancel the order (Phase 6). `paidCents` says what was paid (0: nothing was charged) and
  * `refundableCents` what of it is still to be refunded.
@@ -29,6 +31,7 @@ export type OrderEmailTemplate =
   | typeof ORDER_PAID_LATE_TEMPLATE
   | typeof READY_FOR_COLLECTION_TEMPLATE
   | typeof OUT_FOR_DELIVERY_TEMPLATE
+  | typeof PRE_ORDER_ARRIVED_TEMPLATE
   | typeof ORDER_CANCELLED_TEMPLATE;
 
 export type OrderEmailItem = {
@@ -41,6 +44,8 @@ export type OrderEmailItem = {
   qty: number;
   unitCents: number;
   lineCents: number;
+  /** Ordered in for the customer (pre-order design). */
+  preOrder?: true;
 };
 
 export type OrderEmailAddress = {
@@ -106,6 +111,8 @@ export type OrderEmailPayload = {
    * without a code, and on emails queued before memberships.
    */
   memberDiscount?: { ratePercent: number; code: string; cents: number };
+  /** Holds a pre-order: no day yet, the shop arranges it when the item arrives. */
+  preOrder?: true;
 };
 
 /** The order as the webhook loads it (column names as in the Order and OrderItem tables). */
@@ -133,11 +140,13 @@ export type OrderForEmail = {
   memberRatePercent: number | null;
   customerNote: string | null;
   reviewReason: string | null;
+  hasPreOrder?: boolean;
   items: {
     productName: string;
     specimenCode: string | null;
     variantName: string | null;
     quantity: number;
+    preOrder?: boolean;
     unitPriceCents: number;
     lineTotalCents: number;
   }[];
@@ -175,6 +184,7 @@ export function orderEmailPayload(o: OrderForEmail, paidAt: Date): OrderEmailPay
       qty: i.quantity,
       unitCents: i.unitPriceCents,
       lineCents: i.lineTotalCents,
+      ...(i.preOrder ? { preOrder: true as const } : {}),
     })),
     subtotalCents: o.subtotalCents,
     deliveryFeeCents: o.deliveryFeeCents,
@@ -183,6 +193,7 @@ export function orderEmailPayload(o: OrderForEmail, paidAt: Date): OrderEmailPay
     fulfilment,
     customerNote: o.customerNote,
     reviewReason: o.reviewReason,
+    ...(o.hasPreOrder ? { preOrder: true as const } : {}),
     ...(o.memberCode && o.memberRatePercent !== null
       ? { memberDiscount: { ratePercent: o.memberRatePercent, code: o.memberCode, cents: o.discountCents } }
       : {}),

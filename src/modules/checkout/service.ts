@@ -90,6 +90,8 @@ const EMAIL = "Please enter a valid email address.";
 const COLLECT_FROM = "Please choose the outlet you'll collect from.";
 const PHONE = PHONE_MESSAGE;
 const ITEM = "Something in your bag isn't valid. Please refresh the page.";
+const CHOOSE_DATE = "Please choose a date from the list.";
+const CHOOSE_TIME = "Please choose a time from the list.";
 export const lineSchema = z.discriminatedUnion(
   "kind",
   [
@@ -119,8 +121,9 @@ const inputSchema = z.object({
   method: z.enum(["COLLECTION", "DELIVERY"], { error: "Please choose collection or delivery." }),
   /** Where to collect (outlets design, decision 5). Left out on a collection: the first open outlet. */
   collectionOutletId: z.string({ error: COLLECT_FROM }).max(40, COLLECT_FROM).optional(),
-  date: z.string({ error: "Please choose a date from the list." }).max(10, "Please choose a date from the list."),
-  window: z.string({ error: "Please choose a time from the list." }).max(40, "Please choose a time from the list."),
+  /** Left out when the bag holds a pre-order: the day is arranged when it arrives (pre-order design). Otherwise required. */
+  date: z.string({ error: "Please choose a date from the list." }).max(10, "Please choose a date from the list.").optional(),
+  window: z.string({ error: "Please choose a time from the list." }).max(40, "Please choose a time from the list.").optional(),
   address: z
     .object({
       postalCode: z.string().trim(),
@@ -158,9 +161,12 @@ function checkDetails(d: z.output<typeof inputSchema>, now: Date, collectAt: Col
     if (!d.address || !isPostalCode(d.address.postalCode)) refuse(POSTAL_MESSAGE);
     if (!d.address!.street) refuse("Please enter your block and street.");
   }
-  const hours = collectAt?.hours ?? {};
-  if (!checkoutDates(now, d.method, hours).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
-  if (!windowsFor(d.method, d.date, now, hours, deliverySlots).includes(d.window)) refuse("Please choose a time from the list.");
+  // No day sent: only a bag with a pre-order may do that, which the order's transaction checks (pre-order design).
+  if (d.date !== undefined || d.window !== undefined) {
+    const hours = collectAt?.hours ?? {};
+    if (!checkoutDates(now, d.method, hours).some((x) => x.value === d.date)) refuse(CHOOSE_DATE);
+    if (!windowsFor(d.method, d.date ?? "", now, hours, deliverySlots).includes(d.window ?? "")) refuse(CHOOSE_TIME);
+  }
   return { ...d, phone, collectAt: d.method === "COLLECTION" ? collectAt : null };
 }
 
@@ -191,8 +197,8 @@ function requestHash(d: z.output<typeof inputSchema>): string {
       sizes: [...qty].sort(([x], [y]) => ascending(x, y)),
       method: d.method,
       outlet: d.method === "COLLECTION" ? (d.collectionOutletId ?? null) : null,
-      date: d.date,
-      window: d.window,
+      date: d.date ?? null,
+      window: d.window ?? null,
       email: d.email,
       address: a ? [a.postalCode, a.street, a.unit ?? "", a.building ?? ""] : null,
       ...(member ? { member } : {}),
@@ -266,7 +272,11 @@ export type PricedItem = {
   imageKey: string | null;
   /** The item's top-level category (Corals, Marine life, Equipment, Additives…): what a membership's coverage is chosen from. */
   sectionId: string | null;
-} & ({ kind: "specimen"; specimenId: string; code: string } | { kind: "variant"; variantId: string; variantName: string; sku: string });
+} & (
+  | { kind: "specimen"; specimenId: string; code: string }
+  /** `preOrder`: ordered in for the customer; the line never holds or takes stock (pre-order design). */
+  | { kind: "variant"; variantId: string; variantName: string; sku: string; preOrder: boolean }
+);
 
 /** Merges repeated lines: one coral once, one size with its quantities added. Request order is kept. */
 function mergeLines(lines: Line[]): { codes: string[]; qty: Map<string, number>; keys: string[] } {
@@ -314,10 +324,12 @@ export async function priceOrder(
   totalCents: number;
   containsLivestock: boolean;
   collectionOnly: boolean;
+  /** A line is a pre-order: the order waits for it and has no day picked at checkout. */
+  hasPreOrder: boolean;
 }> {
   const { codes, qty, keys } = mergeLines(lines);
   const variantIds = [...qty.keys()];
-  const productSelect = { name: true, isLivestock: true, categoryId: true, maxPerOrder: true, collectionOnly: true, images: firstImage };
+  const productSelect = { name: true, isLivestock: true, categoryId: true, maxPerOrder: true, collectionOnly: true, preOrder: true, images: firstImage };
   const [tree, corals, sizes] = await Promise.all([
     tx.category
       .findMany({ select: { id: true, parentId: true, name: true, slug: true, status: true, specimenCode: true, description: true, sortOrder: true } })
@@ -393,6 +405,7 @@ export async function priceOrder(
         variantId,
         variantName: v.name,
         sku: v.sku,
+        preOrder: v.product.preOrder,
         productId: v.productId,
         productName: v.product.name,
         label,
@@ -445,7 +458,18 @@ export async function priceOrder(
     totalCents: totals.totalCents,
     containsLivestock: items.some((i) => i.isLivestock),
     collectionOnly: items.some((i) => i.collectionOnly),
+    hasPreOrder: items.some((i) => i.kind === "variant" && i.preOrder),
   };
+}
+
+/**
+ * Whether any size asked for belongs to a pre-order product: a plain read before the locks, so the day can be checked
+ * (or skipped) where it always was. priceOrder reads it again under the product locks, and a change in between is
+ * refused as a changed bag.
+ */
+async function asksForPreOrder(tx: Tx, variantIds: string[]): Promise<boolean> {
+  if (!variantIds.length) return false;
+  return (await tx.productVariant.count({ where: { id: { in: variantIds }, product: { preOrder: true } } })) > 0;
 }
 
 // ── Placing ──
@@ -534,10 +558,13 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   // The collection outlet, FOR SHARE (ADR 0006, step 0): a close waits for this order, or goes first and we refuse.
   // Its hours are read again under the lock: the day and time must still be on offer (review M2; the page's list
   // came from a cache that can be a few seconds old).
+  // A bag with a pre-order has no day: the shop arranges it when the item arrives. Any other order needs one.
+  const preOrder = await asksForPreOrder(tx, [...mergeLines(d.lines).qty.keys()]);
+  const day = preOrder ? null : d.date && d.window ? { date: d.date, window: d.window } : refuse(d.date ? CHOOSE_TIME : CHOOSE_DATE);
   if (d.collectAt) {
     const at = await lockOpenOutlet(tx, d.collectAt.id);
-    if (!checkoutDates(now, "COLLECTION", at.hours).some((x) => x.value === d.date)) refuse("Please choose a date from the list.");
-    if (!windowsFor("COLLECTION", d.date, now, at.hours).includes(d.window)) refuse("Please choose a time from the list.");
+    if (day && !checkoutDates(now, "COLLECTION", at.hours).some((x) => x.value === day.date)) refuse(CHOOSE_DATE);
+    if (day && !windowsFor("COLLECTION", day.date, now, at.hours).includes(day.window)) refuse(CHOOSE_TIME);
   }
   // A member code's membership, FOR SHARE (ADR 0006, step 0): checked on the Singapore day, whatever the page was told
   // at Apply. Ended, changed, unknown or not started: refused with its words (MemberCodeRefusal), nothing held.
@@ -546,7 +573,7 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   // The Store details as they are now, in this transaction (a plain read, no lock, so ADR 0006 is unchanged): the fee
   // charged, the delivery times and the livestock terms are what is saved at Pay, whatever the page showed.
   const shop = await readStoreDetails(tx);
-  if (d.method === "DELIVERY" && !windowsFor("DELIVERY", d.date, now, {}, shop.deliverySlots).includes(d.window)) refuse("Please choose a time from the list.");
+  if (day && d.method === "DELIVERY" && !windowsFor("DELIVERY", day.date, now, {}, shop.deliverySlots).includes(day.window)) refuse(CHOOSE_TIME);
 
   // 1. Product share locks, ascending, through the lines; then read product and size state.
   const { codes, qty } = mergeLines(d.lines);
@@ -558,6 +585,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
     )
     ORDER BY p.id FOR SHARE OF p`;
   const priced = await priceOrder(tx, d.lines, d.method, member, shop.deliveryFee);
+  // Switched to or from a pre-order since the plain read above: the day rules no longer fit this bag.
+  if (priced.hasPreOrder !== preOrder) refuse(BAG_CHANGED);
   const terms = priced.containsLivestock ? termsVersion(livestockTermsAccepted(shop)) : null;
 
   // Rules on what is in the order (only when every line is still for sale; a gone line is reported first).
@@ -592,8 +621,9 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       contactPhone: d.phone,
       fulfilmentMethod: d.method,
       collectionOutletId: d.collectAt?.id ?? null,
-      scheduledDate: new Date(`${d.date}T00:00:00Z`),
-      scheduledWindow: d.window,
+      scheduledDate: day ? new Date(`${day.date}T00:00:00Z`) : null,
+      scheduledWindow: day?.window ?? null,
+      hasPreOrder: preOrder,
       ...(delivery
         ? {
             deliveryRecipient: d.name,
@@ -628,7 +658,8 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
   // 3. Stock: every row of these sizes at an open outlet, locked in ascending id in one statement; then each line takes
   //    its units (allocate: the collection outlet first, then the most stocked), one conditional UPDATE per row used.
   const gone = new Map<string, GoneLine>(priced.unavailable.map((g) => [g.key, g]));
-  const sizes = priced.items.flatMap((i) => (i.kind === "variant" ? [i] : []));
+  // A pre-order line holds no stock: it is ordered in for the customer.
+  const sizes = priced.items.flatMap((i) => (i.kind === "variant" && !i.preOrder ? [i] : []));
   // A collection takes stock from its own outlet first (outlets design, decision 5); delivery, the most stocked first.
   const preferOutletId = d.collectAt?.id ?? null;
   const stock = await planStock(tx, sizes, preferOutletId);
@@ -671,7 +702,9 @@ async function reserve(tx: Tx, d: Details, now: Date, holdEndsAt: Date, hashes: 
       unitPriceCents: i.unitCents,
       quantity: i.qty,
       lineTotalCents: i.unitCents * i.qty,
-      ...(i.kind === "specimen" ? { specimenId: i.specimenId, specimenCode: i.code } : { variantId: i.variantId, variantName: i.variantName, sku: i.sku }),
+      ...(i.kind === "specimen"
+        ? { specimenId: i.specimenId, specimenCode: i.code }
+        : { variantId: i.variantId, variantName: i.variantName, sku: i.sku, preOrder: i.preOrder }),
     })),
   });
   if (taken.length)

@@ -466,6 +466,49 @@ const money = (cents) => `S$${(cents / 100).toFixed(2)}`;
     mixedPage = p;
   });
 
+  /* ───────── A pre-order (pre-order design, 29 Dec) ───────── */
+  await check("Pre-order: sells with none in stock, no day at checkout, delivered with the rest; stock untouched", async () => {
+    // The skimmer becomes a pre-order with nothing in stock, for this check only.
+    await q(`UPDATE "Product" SET "preOrder" = true, "preOrderWait" = 'usually 2–3 weeks' WHERE slug = 'nyos-quantum-protein-skimmer'`);
+    await q(
+      `UPDATE "InventoryItem" SET "onHand" = 0 WHERE "variantId" IN (SELECT v.id FROM "ProductVariant" v JOIN "Product" p ON p.id = v."productId" WHERE p.slug = 'nyos-quantum-protein-skimmer')`,
+    );
+    try {
+      const p = await fresh(desktop);
+      await p.goto(BASE + "/equipment/nyos-quantum-protein-skimmer", { waitUntil: "load" });
+      await p.getByText("Pre-order: ordered in for you, usually 2–3 weeks.").waitFor();
+      await p.getByText("Pre-orders can't be cancelled once paid.", { exact: false }).waitFor();
+      const drawer = await addToBag(p, "/equipment/nyos-quantum-protein-skimmer", { name: "Quantum Protein Skimmer" });
+      await drawer.getByText("Pre-order, usually 2–3 weeks").waitFor();
+      await addToBag(p, "/additives/coral-frag-glue", { name: "Coral Frag Glue" });
+      await drawer.getByText("This order will be ready when the pre-order item arrives", { exact: false }).waitFor();
+      await toCheckout(p);
+      await p.getByText("Deliver to me").click();
+      await p.getByTestId("pre-order-day").waitFor();
+      expect((await p.locator("#date").count()) === 0, "a date is asked for an order with a pre-order");
+      await p.getByText("Pre-orders are ordered in for you and can’t be cancelled once paid.").waitFor();
+      await fillContact(p, { email: "preorder@example.com", name: "Ali Rahman" });
+      await p.fill("#postal", "018956");
+      await p.fill("#street", "10 Bayfront Avenue");
+      const { panel, number } = await placeOrder(p);
+      await payAtHitPay(p, panel);
+      await confirmationFor(p, number);
+      await p.getByText("We'll contact you to arrange the day when your pre-order item arrives", { exact: false }).first().waitFor();
+      const [o] = await q(`SELECT "hasPreOrder", "scheduledDate", "deliveryFeeCents", "paymentStatus"::text AS paid FROM "Order" WHERE number = $1`, [number]);
+      expect(o.hasPreOrder === true && o.scheduledDate === null, `order is ${JSON.stringify(o)}`);
+      expect(o.deliveryFeeCents === 0 && o.paid === "PAID", `fee or payment is ${JSON.stringify(o)} (69,000 + 1,200 is over S$200: free)`);
+      const [held] = await q(
+        `SELECT COALESCE(SUM(r.quantity), 0)::int AS n FROM "StockReservation" r JOIN "InventoryItem" i ON i.id = r."inventoryItemId" JOIN "ProductVariant" v ON v.id = i."variantId" JOIN "Product" p ON p.id = v."productId" JOIN "Order" o ON o.id = r."orderId" WHERE o.number = $1 AND p.slug = 'nyos-quantum-protein-skimmer'`,
+        [number],
+      );
+      expect(held.n === 0, "stock was held for the pre-order line");
+      const skimmer = await stock("nyos-quantum-protein-skimmer", "Model to be confirmed");
+      expect(skimmer.onHand === 0, `the pre-order's stock row moved: ${JSON.stringify(skimmer)}`);
+    } finally {
+      await q(`UPDATE "Product" SET "preOrder" = false, "preOrderWait" = NULL WHERE slug = 'nyos-quantum-protein-skimmer'`);
+    }
+  });
+
   /* ───────── A failed payment, then Try again ───────── */
   await check("Payment fails, then succeeds on Try again", async () => {
     const p = await fresh(desktop);

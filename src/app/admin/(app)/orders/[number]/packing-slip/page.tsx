@@ -123,7 +123,7 @@ export default async function PackingSlip({ params }: { params: Promise<{ number
                     {i.code ? (
                       <p className="t-id text-[13px]">{i.code}</p>
                     ) : (
-                      <p className="text-[13px] text-fg-2">{[i.size, i.sku].filter(Boolean).join(" · ")}</p>
+                      <p className="text-[13px] text-fg-2">{[i.size, i.sku, i.preOrder ? "Pre-order" : null].filter(Boolean).join(" · ")}</p>
                     )}
                     {i.heldAt.length > 0 && (
                       <p className="text-[13px] text-fg-2" data-held-at="">

@@ -43,6 +43,8 @@ Equipment, additives, food, and fish and invertebrates sold by quantity are prod
 
 Stock at the other outlet is added with **Receive stock** (see "Receiving a delivery").
 
+**Big items you don't stock** (large tanks, cabinets, chillers): under **Fulfilment**, tick **Pre-order** and fill in **Expected wait**, for example "usually 2–3 weeks". Shoppers see "Pre-order" and the wait instead of stock, it never sells out, and no stock is needed. Livestock can't be a pre-order. On the Inventory page its sizes show as out of stock; that's expected, and the Overview leaves them out of its low-stock count. See "Orders with a pre-order item" for what happens after it is bought.
+
 Only the Owner deletes. To take something off the shop, archive a product or hide a category; the Owner can delete it later if nothing depends on it.
 
 ## Photo inbox
@@ -129,6 +131,17 @@ Each step goes one at a time, in order. Write anything others should know under 
 ![An order on a phone](../design/phase6/3-order-detail-phone.jpg)
 
 If an order shows **Needs review** (for example it was paid twice, or paid after the hold ended), don't prepare it: the Owner decides what happens. A paid order is cancelled by the Owner too.
+
+## Orders with a pre-order item
+
+Some large equipment is sold as a **pre-order**: the shop doesn't keep it and orders it in for each customer. An order with a pre-order item waits, as a whole, under **Orders > Waiting for pre-orders**, and doesn't appear under **To fulfil** until the item arrives. Anything else in the order (dry goods, livestock) is set aside and goes out with it.
+
+1. Order the item from the supplier as usual (outside the admin).
+2. When it arrives, open the order and press **Mark arrived** in the **Pre-order** box. The customer gets an email asking them to arrange a day. Tick **Don't email the customer** first if you'll call them instead.
+3. When you've agreed a day, enter it under **Day** (and a time if you like) and press **Set the day**. The order then shows under **Today's collections** or **Today's deliveries** on that day, and on the packing slip.
+4. From there it is a normal order: **Mark preparing**, then ready for collection or out for delivery, then handed over.
+
+Pre-order lines say "Pre-order" on the order and the packing slip. Customers can't cancel a pre-order once they've paid. If the supplier can't supply it, tell the Owner: they cancel and refund the order.
 
 ## Counting stock
 

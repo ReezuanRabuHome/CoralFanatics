@@ -296,6 +296,11 @@ model Product {
   colourTags       String[]                 @default([])
   maxPerOrder      Int?
   collectionOnly   Boolean                  @default(false)
+  /// Ordered in for each customer, never stocked (pre-order design, 29 Dec): checkout and payment take no stock for it.
+  /// A check allows it only on a counted, non-livestock product, with a wait text.
+  preOrder         Boolean                  @default(false)
+  /// What shoppers read about the wait, e.g. "usually 2–3 weeks".
+  preOrderWait     String?
   featured         Boolean                  @default(false)
   seoTitle         String?
   seoDescription   String?
@@ -711,6 +716,10 @@ model Order {
   totalCents            Int
   currency              String               @default("SGD")
   containsLivestock     Boolean              @default(false)
+  /// Holds a pre-order line: the whole order waits for it, with no day picked at checkout (pre-order design).
+  hasPreOrder           Boolean              @default(false)
+  /// When staff marked the pre-order item arrived; null while the order waits for it.
+  preOrderArrivedAt     DateTime?
   livestockTermsVersion String?
   termsAcceptedAt       DateTime?
   reservationExpiresAt  DateTime?
@@ -767,6 +776,8 @@ model OrderItem {
   sku            String?
   imageKey       String?
   isLivestock    Boolean         @default(false)
+  /// The line was a pre-order when placed: it never holds or takes stock.
+  preOrder       Boolean         @default(false)
   unitPriceCents Int
   quantity       Int
   lineTotalCents Int

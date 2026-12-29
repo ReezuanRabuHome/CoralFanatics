@@ -126,6 +126,8 @@ export function ProductForm({
   const [specs, setSpecs] = useState<Spec[]>(product?.specs ?? []);
   const [maxPerOrder, setMaxPerOrder] = useState(product?.maxPerOrder ? String(product.maxPerOrder) : "");
   const [collectionOnly, setCollectionOnly] = useState(product?.collectionOnly ?? false);
+  const [preOrder, setPreOrder] = useState(product?.preOrder ?? false);
+  const [preOrderWait, setPreOrderWait] = useState(product?.preOrderWait ?? "");
   const [uploads, setUploads] = useState<{ ids: string[]; busy: boolean }>({ ids: [], busy: false });
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState<string[]>();
@@ -171,6 +173,7 @@ export function ProductForm({
     if ("error" in sizes) return setError(sizes.error);
     const max = maxPerOrder.trim();
     if (max && !/^\d{1,3}$/.test(max)) return setError("The per-order limit is a whole number, or leave it blank.");
+    if (preOrder && !livestock && !preOrderWait.trim()) return setError("Say how long the pre-order wait usually is, e.g. usually 2–3 weeks.");
     const careProfile = livestock ? Object.fromEntries(Object.entries(care).filter(([, v]) => v !== undefined && v !== "")) : null;
     const input = {
       name,
@@ -179,6 +182,8 @@ export function ProductForm({
       isLivestock: livestock,
       maxPerOrder: max ? Number(max) : null,
       collectionOnly,
+      preOrder: preOrder && !livestock,
+      preOrderWait: preOrder && !livestock ? preOrderWait.trim() : "",
       careProfile,
       description,
       highlights: highlights
@@ -354,6 +359,42 @@ export function ProductForm({
               <span>Collection only (no delivery)</span>
             </label>
           </div>
+          {!livestock && product?.inventoryModel !== "SPECIMEN" && (
+            <div className="mt-5 space-y-3 border-t border-line pt-5">
+              <label className="flex min-h-11 items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={preOrder}
+                  onChange={(e) => setPreOrder(e.target.checked)}
+                  className="mt-0.5 size-5 accent-[var(--color-accent)]"
+                  aria-describedby="p-preorder-hint"
+                />
+                <span>
+                  <span className="font-semibold">Pre-order</span>
+                  <span id="p-preorder-hint" className="block text-[13px] text-fg-2">
+                    Ordered in for each customer, for items too big to keep in the shop. No stock is kept: it can always be ordered, and the whole order waits
+                    until it arrives. Customers can&apos;t cancel once they&apos;ve paid.
+                  </span>
+                </span>
+              </label>
+              {preOrder && (
+                <div className="max-w-md">
+                  <Label htmlFor="p-preorder-wait">Expected wait</Label>
+                  <Input
+                    id="p-preorder-wait"
+                    value={preOrderWait}
+                    maxLength={60}
+                    placeholder="e.g. usually 2–3 weeks"
+                    aria-describedby="p-preorder-wait-hint"
+                    onChange={(e) => setPreOrderWait(e.target.value)}
+                  />
+                  <p id="p-preorder-wait-hint" className="mt-1.5 text-[13px] text-fg-2">
+                    Shown to shoppers on the item, in the bag and at checkout.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </Section>
 
         <div className="flex flex-wrap items-center gap-3">

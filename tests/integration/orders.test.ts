@@ -887,7 +887,7 @@ describe("the list", () => {
 
     // The counts for every tab come with the list.
     const r = ok(await listOrders(staff(), { tab: "all" }, { now: NOW }));
-    expect(r.counts).toEqual({ fulfil: 6, "collections-today": 2, "deliveries-today": 1, "awaiting-payment": 1, review: 2, all: 12 });
+    expect(r.counts).toEqual({ fulfil: 6, "collections-today": 2, "deliveries-today": 1, "pre-orders": 0, "awaiting-payment": 1, review: 2, all: 12 });
     // Just after midnight UTC on 2 Dec it is 08:xx in Singapore: still 2 Dec.
     expect(new Set(ok(await listOrders(staff(), { tab: "collections-today" }, { now: new Date("2026-12-02T01:00:00Z") })).orders.map((o) => o.number))).toEqual(
       new Set([todayCollect, todayPreparing]),

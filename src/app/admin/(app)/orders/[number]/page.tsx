@@ -12,6 +12,7 @@ import { getOrder } from "@/modules/orders/read";
 import { FulfilmentPill, PaymentPill } from "../../pills";
 import { addressLines, placedAt, placedAtLong, scheduledText } from "../format";
 import { NoteForm, OrderActions } from "./OrderActions";
+import { PreOrderPanel } from "./PreOrderPanel";
 import { Timeline } from "./Timeline";
 import { paymentMethodLabel } from "@/modules/payments/method-label";
 
@@ -75,9 +76,22 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
         </div>
         <div>
           <p className="text-xs text-fg-2">{o.method === "COLLECTION" ? "Collection" : "Delivery"}</p>
-          <p className="mt-1 font-semibold">{scheduledText(o.scheduledDate, o.scheduledWindow)}</p>
+          <p className="mt-1 font-semibold">
+            {o.preOrder && !o.scheduledDate ? "To arrange when the pre-order arrives" : scheduledText(o.scheduledDate, o.scheduledWindow)}
+          </p>
         </div>
       </div>
+
+      {o.preOrder && (
+        <PreOrderPanel
+          number={o.number}
+          method={o.method}
+          arrivedAt={o.preOrder.arrivedAt}
+          scheduledDate={o.scheduledDate}
+          scheduledWindow={o.scheduledWindow}
+          can={{ markArrived: o.can.markArrived, setDay: o.can.setDay }}
+        />
+      )}
 
       <OrderActions
         order={{
@@ -91,7 +105,8 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
           reviewReason: o.reviewReason,
           refundableCents: o.refundableCents,
           extraCents: o.extraCents,
-          items: o.items.map((i) => ({ title: i.title, code: i.code, size: i.size, variantId: i.variantId, quantity: i.quantity })),
+          // A pre-order line took no stock, so cancelling has nothing to keep off the shelf for it.
+          items: o.items.map((i) => ({ title: i.title, code: i.code, size: i.size, variantId: i.preOrder ? null : i.variantId, quantity: i.quantity })),
           can: { advance: o.can.advance, cancel: o.can.cancel, refund: o.can.refund, resolveReview: o.can.resolveReview },
         }}
       />
@@ -119,7 +134,7 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
                     {i.code ? (
                       <p className="t-id text-fg-2">{i.code}</p>
                     ) : (
-                      <p className="text-[13px] text-fg-2">{[i.size, i.sku].filter(Boolean).join(" · ")}</p>
+                      <p className="text-[13px] text-fg-2">{[i.size, i.sku, i.preOrder ? "Pre-order" : null].filter(Boolean).join(" · ")}</p>
                     )}
                     {i.heldAt.length > 0 && (
                       <p className="text-[13px] text-fg-2" data-held-at="">
@@ -206,7 +221,9 @@ export default async function OrderPage({ params }: { params: Promise<{ number: 
 
           <Card className="p-5">
             <CardTitle>{o.method === "COLLECTION" ? "Collection" : "Delivery"}</CardTitle>
-            <p className="mt-3">{scheduledText(o.scheduledDate, o.scheduledWindow)}</p>
+            <p className="mt-3">
+              {o.preOrder && !o.scheduledDate ? "To arrange when the pre-order arrives" : scheduledText(o.scheduledDate, o.scheduledWindow)}
+            </p>
             {o.collectFrom && (
               <p className="mt-1" data-collect-from="">
                 At <span className="font-semibold">{o.collectFrom.name}</span>

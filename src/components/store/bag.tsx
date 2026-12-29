@@ -29,6 +29,8 @@ interface BagCtx {
   count: number;
   subtotalCents: number;
   containsLivestock: boolean;
+  /** The bag holds a pre-order: its wait (the first one's), so the whole order is ready when it arrives. Null otherwise. */
+  preOrderWait: string | null;
   open: boolean;
   setOpen: (v: boolean) => void;
   /**
@@ -313,6 +315,7 @@ export function BagProvider({ children }: { children: React.ReactNode }) {
       count: raw.reduce((n, l) => n + (shown.get(lineKey(l)) ?? qtyOf(l)), 0),
       subtotalCents: lines.reduce((n, l) => n + l.unitCents * l.qty, 0),
       containsLivestock: lines.some((l) => l.isLivestock),
+      preOrderWait: lines.find((l) => l.preOrderWait)?.preOrderWait ?? null,
       open,
       setOpen,
       add,
@@ -372,7 +375,7 @@ export function QtyStepper({ value, max, onChange, size = "md" }: { value: numbe
 }
 
 function BagDrawer() {
-  const { lines, open, setOpen, subtotalCents, setQty, remove, notice, status, count, refresh } = useBag();
+  const { lines, open, setOpen, subtotalCents, preOrderWait, setQty, remove, notice, status, count, refresh } = useBag();
   // Lines added or kept that the server hasn't answered for yet.
   const waiting = status === "loading" && count > lines.reduce((n, l) => n + l.qty, 0);
   const failed = status === "error";
@@ -463,6 +466,7 @@ function BagDrawer() {
                       <span className="tabular font-semibold">{formatPrice(l.unitCents * l.qty)}</span>
                     </div>
                     <span className={l.kind === "specimen" ? "t-id text-fg-2" : "text-sm text-fg-2"}>{l.subtitle}</span>
+                    {l.preOrderWait && <span className="text-sm text-fg-2">Pre-order, {l.preOrderWait}</span>}
                     <div className="mt-auto flex items-center justify-between pt-2">
                       {l.kind === "variant" ? (
                         <QtyStepper size="sm" value={l.qty} max={l.maxQty} onChange={(n) => setQty(l.key, n)} />
@@ -482,7 +486,11 @@ function BagDrawer() {
                 <span>Subtotal</span>
                 <span className="tabular">{formatPrice(subtotalCents)}</span>
               </div>
-              <p className="mb-4 text-sm text-fg-2">Delivery or collection is chosen at checkout.</p>
+              <p className="mb-4 text-sm text-fg-2">
+                {preOrderWait
+                  ? `This order will be ready when the pre-order item arrives (${preOrderWait}). Delivery or collection is chosen at checkout.`
+                  : "Delivery or collection is chosen at checkout."}
+              </p>
               <Link href="/checkout" className="btn btn-primary btn-lg w-full" onClick={() => setOpen(false)}>
                 Checkout
               </Link>

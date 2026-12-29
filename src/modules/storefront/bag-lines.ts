@@ -22,6 +22,8 @@ export type ResolvedLine = {
   isLivestock: boolean;
   photoLabel: string;
   photo?: PhotoRef;
+  /** A pre-order: ordered in for the customer, with this wait ("usually 2–3 weeks"). The whole order waits for it. */
+  preOrderWait?: string;
 };
 
 export type BagResolution = { lines: ResolvedLine[]; removed: number; capped: number };

@@ -228,8 +228,13 @@ export function toSpecimenView(row: SpecimenRow, tree: CategoryTree, now: Date =
   };
 }
 
+/** What a pre-order size reads as "left": the bag's own per-line cap, so it never sells out (pre-order design). */
+export const PRE_ORDER_STOCK = 99;
+
 export function toProductView(row: ProductRow, section: Section, tree: CategoryTree): ProductView {
   const photos = row.images.map(photoRef);
+  // A pre-order keeps no stock: it can always be ordered, and it is in stock at no outlet.
+  const preOrder = row.preOrder && !!row.preOrderWait;
   return {
     id: row.id,
     slug: row.slug,
@@ -244,9 +249,9 @@ export function toProductView(row: ProductRow, section: Section, tree: CategoryT
       name: v.name,
       priceCents: v.priceCents,
       // What can be bought: the sum across open outlets of each one's on hand less what checkouts hold there.
-      stock: v.inventoryItems.reduce((n, i) => n + Math.max(0, i.onHand - i.reserved), 0),
-      lowStockThreshold: v.inventoryItems.reduce((n, i) => Math.max(n, i.lowStockThreshold), 0),
-      stockAt: [...v.inventoryItems]
+      stock: preOrder ? PRE_ORDER_STOCK : v.inventoryItems.reduce((n, i) => n + Math.max(0, i.onHand - i.reserved), 0),
+      lowStockThreshold: preOrder ? 0 : v.inventoryItems.reduce((n, i) => Math.max(n, i.lowStockThreshold), 0),
+      stockAt: [...(preOrder ? [] : v.inventoryItems)]
         .filter((i) => i.onHand - i.reserved > 0)
         .sort((a, b) => a.outlet.sortOrder - b.outlet.sortOrder)
         .map((i) => i.outlet.shortName),
@@ -259,7 +264,8 @@ export function toProductView(row: ProductRow, section: Section, tree: CategoryT
     ...(photos[0] ? { photo: photos[0] } : {}),
     photos,
     representativePhoto: row.images[0]?.isRepresentative ?? false,
-    stockAt: stockAt(row),
+    stockAt: preOrder ? [] : stockAt(row),
+    ...(preOrder ? { preOrderWait: row.preOrderWait! } : {}),
   };
 }
 

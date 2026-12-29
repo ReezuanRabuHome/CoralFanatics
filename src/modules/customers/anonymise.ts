@@ -67,6 +67,9 @@ export const KEPT_ORDER_FIELDS = [
   "totalCents",
   "currency",
   "containsLivestock",
+  // Whether it held a pre-order and when that arrived (pre-order design): the shop's record, not the customer's.
+  "hasPreOrder",
+  "preOrderArrivedAt",
   "livestockTermsVersion",
   "termsAcceptedAt",
   "reservationExpiresAt",

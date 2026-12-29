@@ -201,9 +201,13 @@ async function shopperItems(items: ItemRow[]): Promise<ShopperItem[]> {
   });
 }
 
-/** "Wednesday 3 December, 12:00 – 16:00" from the order's Singapore day and window. */
-export function whenLabel(date: Date | null, window: string | null): string {
+/**
+ * "Wednesday 3 December, 12:00 – 16:00" from the order's Singapore day and window. An order waiting for a pre-order item
+ * has no day yet: it says the shop will arrange one (pre-order design).
+ */
+export function whenLabel(date: Date | null, window: string | null, hasPreOrder = false): string {
   const day = date ? date.toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : "";
+  if (!day && hasPreOrder) return "We'll contact you to arrange the day when your pre-order item arrives";
   return [day, window].filter(Boolean).join(", ");
 }
 
@@ -471,6 +475,7 @@ export async function confirmationView(cookie: string | null | undefined, number
       fulfilmentMethod: true,
       scheduledDate: true,
       scheduledWindow: true,
+      hasPreOrder: true,
       deliveryPostalCode: true,
       deliveryStreet: true,
       deliveryUnit: true,
@@ -495,7 +500,7 @@ export async function confirmationView(cookie: string | null | undefined, number
     firstName: o.contactName.split(/\s+/)[0] ?? "",
     email: o.contactEmail,
     method: o.fulfilmentMethod,
-    when: whenLabel(o.scheduledDate, o.scheduledWindow),
+    when: whenLabel(o.scheduledDate, o.scheduledWindow, o.hasPreOrder),
     address:
       o.fulfilmentMethod === "DELIVERY"
         ? [o.deliveryStreet, o.deliveryUnit, o.deliveryBuilding, o.deliveryPostalCode ? `Singapore ${o.deliveryPostalCode}` : null].filter(Boolean).join(", ")

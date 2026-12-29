@@ -59,3 +59,17 @@ export async function markMoveDoneAction(input: unknown) {
   refresh(input);
   return r;
 }
+
+export async function markPreOrderArrivedAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await orders.markPreOrderArrived(actor, input);
+  refresh(input);
+  return r;
+}
+
+export async function setOrderDayAction(input: unknown) {
+  const actor = await requireActor();
+  const r = await orders.setOrderDay(actor, input);
+  refresh(input);
+  return r;
+}

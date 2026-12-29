@@ -10,6 +10,7 @@ import { sgDay } from "@/modules/shared/table-query";
 import { allows, NO_VIEW, NOT_FOUND, orderNumber, paidOf, refundableOf, refundedOf, takenOf } from "./common";
 import {
   cancelPermission,
+  LEFT_THE_SHOP,
   nextFulfilment,
   OPEN_FULFILMENT,
   type FulfilmentMethod,
@@ -30,11 +31,15 @@ import { ORDER_TABS, runsSoonestFirst, type OrderQuery, type OrderTab } from "./
 /** Midnight UTC of the Singapore day: the form a DATE column (scheduledDate) holds that day in. */
 const dateOf = (sgDayText: string) => new Date(`${sgDayText}T00:00:00Z`);
 
-const TO_FULFIL: Prisma.OrderWhereInput = {
+const OPEN_PAID: Prisma.OrderWhereInput = {
   status: "CONFIRMED",
   paymentStatus: { in: ["PAID", "PARTIALLY_REFUNDED"] },
   fulfilmentStatus: { in: [...OPEN_FULFILMENT] },
 };
+/** Waiting for a pre-order item: paid and open, the item not marked arrived yet (pre-order design). */
+const WAITING_FOR_PRE_ORDER: Prisma.OrderWhereInput = { ...OPEN_PAID, hasPreOrder: true, preOrderArrivedAt: null };
+/** Paid orders still to hand over, except those still waiting for a pre-order item (they have their own tab). */
+const TO_FULFIL: Prisma.OrderWhereInput = { ...OPEN_PAID, NOT: { hasPreOrder: true, preOrderArrivedAt: null } };
 
 /** Each saved tab (spec Decision 5). "Today" is the Singapore day. */
 export function tabWhere(tab: OrderTab, now: Date): Prisma.OrderWhereInput {
@@ -46,6 +51,8 @@ export function tabWhere(tab: OrderTab, now: Date): Prisma.OrderWhereInput {
       return { ...TO_FULFIL, fulfilmentMethod: "COLLECTION", scheduledDate: today };
     case "deliveries-today":
       return { ...TO_FULFIL, fulfilmentMethod: "DELIVERY", scheduledDate: today };
+    case "pre-orders":
+      return WAITING_FOR_PRE_ORDER;
     case "awaiting-payment":
       return { status: "PENDING_PAYMENT" };
     case "review":
@@ -256,6 +263,8 @@ export function getOrder(actor: Actor, number: string) {
     const money = o.payments.filter((p) => p.status === "COMPLETED" || p.status === "REFUNDED").map((p) => ({ ...p, amountCents: takenOf(p) }));
     const refundableCents = refundableOf(money);
     const nextStep = nextFulfilment(o.fulfilmentMethod, o.fulfilmentStatus);
+    const paidOpen = o.status === "CONFIRMED" && (o.paymentStatus === "PAID" || o.paymentStatus === "PARTIALLY_REFUNDED");
+    const waitingForPreOrder = paidOpen && o.hasPreOrder && !o.preOrderArrivedAt;
     const sold = o.status === "CONFIRMED" || o.status === "COMPLETED";
     const closed = o.status === "CANCELLED" || o.status === "EXPIRED";
     const items = [...o.items].sort(
@@ -301,6 +310,8 @@ export function getOrder(actor: Actor, number: string) {
         needsReview: o.needsReview,
         reviewReason: o.reviewReason,
         customerNote: o.customerNote,
+        /** Holds a pre-order line; `arrivedAt` is null while the order waits for it (pre-order design). */
+        preOrder: o.hasPreOrder ? { arrivedAt: o.preOrderArrivedAt } : null,
         customer: {
           id: o.customer.id,
           name: o.contactName,
@@ -333,6 +344,7 @@ export function getOrder(actor: Actor, number: string) {
           quantity: i.quantity,
           unitCents: i.unitPriceCents,
           lineCents: i.lineTotalCents,
+          preOrder: i.preOrder,
           heldAt: heldAt(i).map(({ outlet, quantity }) => ({ outlet, quantity })),
         })),
         /** The outlet a collection is collected from, with its address and hours; null for delivery. */
@@ -383,7 +395,15 @@ export function getOrder(actor: Actor, number: string) {
         notes: o.notes.map((n) => ({ id: n.id, body: n.body, by: names.get(n.userId) ?? ACTOR_WORD.USER, at: n.createdAt })),
         nextStep,
         can: {
-          advance: may("orders.fulfil") && !!nextStep && sold && !o.needsReview && (o.paymentStatus === "PAID" || o.paymentStatus === "PARTIALLY_REFUNDED"),
+          advance:
+            may("orders.fulfil") &&
+            !!nextStep &&
+            sold &&
+            !o.needsReview &&
+            !waitingForPreOrder &&
+            (o.paymentStatus === "PAID" || o.paymentStatus === "PARTIALLY_REFUNDED"),
+          markArrived: may("orders.fulfil") && waitingForPreOrder && !o.needsReview,
+          setDay: may("orders.fulfil") && sold && o.hasPreOrder && !!o.preOrderArrivedAt && !o.needsReview && !LEFT_THE_SHOP.includes(o.fulfilmentStatus),
           cancel: !closed && may(cancelPermission(o.paymentStatus, { moneyTaken: money.length > 0, needsReview: o.needsReview })),
           // Not while the order still awaits payment: that money is settled through Needs review.
           refund: may("orders.refund") && refundableCents > 0 && o.status !== "PENDING_PAYMENT",

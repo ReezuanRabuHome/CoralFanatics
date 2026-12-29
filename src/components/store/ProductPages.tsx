@@ -119,7 +119,21 @@ export async function ProductDetailPage({ slug, section }: { slug: string; secti
   ).filter((r): r is [string, string] => Boolean(r[1]));
 
   const shop = await getStoreDetails();
-  const texts = fulfilmentTexts(shop);
+  const base = fulfilmentTexts(shop);
+  // A pre-order has no day to pick at checkout: the shop arranges it when the item arrives (pre-order design).
+  const texts = p.preOrderWait
+    ? {
+        ...base,
+        collection: {
+          ...base.collection,
+          detail: "Collect from one of our outlets once it arrives: choose which at checkout, and we'll arrange the day with you.",
+        },
+        deliveryDryGoods: {
+          ...base.deliveryDryGoods,
+          detail: `${base.deliveryDryGoods.detail.split(". ")[0]}. We'll arrange the day with you when it arrives.`,
+        },
+      }
+    : base;
   const fulfilmentTab = (delivery: string, extra?: string) => ({
     id: "fulfilment",
     label: "Collection and delivery",

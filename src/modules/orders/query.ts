@@ -25,13 +25,14 @@ import {
  * The Orders list's tab, filters and sort, as read (and checked) from the page address (Phase 6 spec, Goal 1 and
  * Decision 5). Pure, so the page, the export and the tests read the address the same way.
  */
-export const ORDER_TABS = ["fulfil", "collections-today", "deliveries-today", "awaiting-payment", "review", "all"] as const;
+export const ORDER_TABS = ["fulfil", "collections-today", "deliveries-today", "pre-orders", "awaiting-payment", "review", "all"] as const;
 export type OrderTab = (typeof ORDER_TABS)[number];
 
 export const TAB_LABEL: Record<OrderTab, string> = {
   fulfil: "To fulfil",
   "collections-today": "Today's collections",
   "deliveries-today": "Today's deliveries",
+  "pre-orders": "Waiting for pre-orders",
   "awaiting-payment": "Awaiting payment",
   review: "Needs review",
   all: "All",

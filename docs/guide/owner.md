@@ -130,6 +130,8 @@ Staff can cancel an order that hasn't been paid yet: the held items go back on s
 
 **Undoing an in-store sale or a loss:** open the coral and press **Undo sale** or **Restore lost coral**, and say why. It goes back on sale with the same ID, and the history keeps a record. Only an Owner can do this.
 
+**A pre-order the supplier can't supply:** customers can't cancel a pre-order once paid, but you can. Refund it in HitPay's dashboard, then press **Cancel order** with the reason (for example "Supplier can't supply"), and record the refund as above. The rest of the order's stock goes back on the shelf; the pre-order item had none. To refund only the pre-order item and send the rest, record a refund of that item's price, then press **Mark arrived** so the rest can go out.
+
 ## Reports
 
 **Reports** (Owner and Developer) has five tabs. Pick the dates (or **Last 30 days**, **This month**, **Last month**) and each tab has **Export to Excel** with the same rows and totals.

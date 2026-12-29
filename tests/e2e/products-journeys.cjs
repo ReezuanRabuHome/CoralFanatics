@@ -946,6 +946,29 @@ const size = (page, n) => page.getByRole("group", { name: `Size ${n}`, exact: tr
     expect((await size(staff, 1).getByLabel("Size name").inputValue()) === "Standard", "the one size wasn't saved as Standard");
   });
 
+  await check("Pre-order: the switch asks for the wait, saves, and isn't offered for livestock", async () => {
+    await go(staff, BASE + "/admin/products/new");
+    await staff.getByLabel("Product name").fill("Journey Giant Cabinet");
+    await chooseCategory(staff, "Equipment");
+    await size(staff, 1).getByLabel("Price (S$)", { exact: true }).fill("1200");
+    await staff.getByLabel("Pre-order", { exact: false }).first().check();
+    await staff.getByRole("button", { name: "Create product" }).click();
+    await staff.getByText("Say how long the pre-order wait usually is", { exact: false }).waitFor();
+    await staff.getByLabel("Expected wait").fill("usually 3–4 weeks");
+    await staff.getByRole("button", { name: "Create product" }).click();
+    await staff.waitForURL(/\/admin\/products\/(?!new$)[^/]+$/);
+    await staff.getByRole("heading", { level: 1, name: "Journey Giant Cabinet" }).waitFor();
+    expect(await staff.getByLabel("Pre-order", { exact: false }).first().isChecked(), "the pre-order switch wasn't saved");
+    expect((await staff.getByLabel("Expected wait").inputValue()) === "usually 3–4 weeks", "the wait wasn't saved");
+    // Livestock is never ordered in: the switch isn't there for a fish.
+    await go(staff, BASE + "/admin/products/new");
+    await chooseCategory(staff, "Tangs");
+    expect(
+      (await staff.getByLabel("Expected wait").count()) === 0 && (await staff.getByText("Ordered in for each customer", { exact: false }).count()) === 0,
+      "pre-order offered for livestock",
+    );
+  });
+
   await check("No JavaScript errors during the product journeys", async () => {
     const all = [...errors, ...strayLoadFailed()];
     expect(all.length === 0, all.slice(0, 3).join(" | "));

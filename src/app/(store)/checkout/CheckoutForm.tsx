@@ -110,7 +110,7 @@ export function CheckoutForm({
   livestockTerms: string;
   livestockTermsVersion: string;
 }) {
-  const { lines, subtotalCents, containsLivestock, ready, status, refresh, remove, setQty } = useBag();
+  const { lines, subtotalCents, containsLivestock, preOrderWait, ready, status, refresh, remove, setQty } = useBag();
   const router = useRouter();
   const hydrated = useSyncExternalStore(
     noop,
@@ -243,8 +243,8 @@ export function CheckoutForm({
       phone: text("phone"),
       method,
       ...(method === "COLLECTION" ? { collectionOutletId: outletId } : {}),
-      date: text("date"),
-      window: text("slot"),
+      // A pre-order has no day yet: the shop arranges it when the item arrives (pre-order design).
+      ...(preOrderWait ? {} : { date: text("date"), window: text("slot") }),
       ...(method === "DELIVERY"
         ? { address: { postalCode: text("postal"), street: text("street"), unit: text("unit") || undefined, building: text("building") || undefined } }
         : {}),
@@ -481,35 +481,44 @@ export function CheckoutForm({
                   </div>
                 </div>
               )}
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="date" className="label">
-                    Date
-                  </label>
-                  <select id="date" name="date" required className="field" value={day?.value ?? ""} onChange={(e) => setDate(e.target.value)}>
-                    {choices.map((d) => (
-                      <option key={d.value} value={d.value}>
-                        {d.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="slot" className="label">
-                    Time
-                  </label>
-                  <select id="slot" name="slot" required className="field" value={window_} onChange={(e) => setSlot(e.target.value)}>
-                    {windows.map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <p className="t-small mt-3 text-fg-2">
-                {method === "COLLECTION"
-                  ? `Times follow ${collectAt?.name ?? "the outlet"}'s opening hours. Same-day collection closes 2 hours before a time ends.`
-                  : "Delivery days and times are still to be confirmed by the shop."}
-              </p>
+              {preOrderWait ? (
+                <p className="text-[17px] text-fg-2" data-testid="pre-order-day">
+                  Your order includes a pre-order item ({preOrderWait}). We&rsquo;ll contact you to arrange{" "}
+                  {method === "COLLECTION" ? "collection" : "delivery"} when it arrives, and everything in your order comes together.
+                </p>
+              ) : (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="date" className="label">
+                        Date
+                      </label>
+                      <select id="date" name="date" required className="field" value={day?.value ?? ""} onChange={(e) => setDate(e.target.value)}>
+                        {choices.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="slot" className="label">
+                        Time
+                      </label>
+                      <select id="slot" name="slot" required className="field" value={window_} onChange={(e) => setSlot(e.target.value)}>
+                        {windows.map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <p className="t-small mt-3 text-fg-2">
+                    {method === "COLLECTION"
+                      ? `Times follow ${collectAt?.name ?? "the outlet"}'s opening hours. Same-day collection closes 2 hours before a time ends.`
+                      : "Delivery days and times are still to be confirmed by the shop."}
+                  </p>
+                </>
+              )}
             </Step>
 
             <Step title="How can we reach you?">
@@ -564,7 +573,9 @@ export function CheckoutForm({
                     checked={agreed}
                     onChange={(e) => setAgreed(e.target.checked)}
                   />
-                  I accept the livestock terms and will be ready to receive live animals on the date I chose.
+                  {preOrderWait
+                    ? "I accept the livestock terms and will be ready to receive live animals on the day we arrange."
+                    : "I accept the livestock terms and will be ready to receive live animals on the date I chose."}
                 </label>
               </Step>
             )}
@@ -635,6 +646,7 @@ export function CheckoutForm({
                   <>Pay {formatPrice(total)}</>
                 )}
               </button>
+              {preOrderWait && <p className="t-small mt-3 text-center text-fg-2">Pre-orders are ordered in for you and can&rsquo;t be cancelled once paid.</p>}
               {error && (
                 <p role="alert" className="t-small mt-3 text-center text-[#f5a090]">
                   {error}

@@ -100,7 +100,7 @@ export function SpecimenCard({ s, className = "", tabIndex, quickAdd = true }: {
 /** What a product card needs from the shop's view of a product. */
 export type CardProduct = Pick<
   ProductView,
-  "slug" | "name" | "section" | "isLivestock" | "brand" | "scientificName" | "variants" | "photo" | "photos" | "stockAt"
+  "slug" | "name" | "section" | "isLivestock" | "brand" | "scientificName" | "variants" | "photo" | "photos" | "stockAt" | "preOrderWait"
 >;
 
 /** `quickAdd` (default on) offers the quick add button when the product has exactly one size and it is in stock. */
@@ -109,7 +109,7 @@ export function ProductCard({ p, className = "", quickAdd = true }: { p: CardPro
   const multi = p.variants.length > 1;
   // "Only N left" when what is left is at or below the low-stock number of a size; none set means never.
   const low = Math.max(0, ...p.variants.map((v) => v.lowStockThreshold));
-  const note = stock <= 0 ? "Sold out" : low > 0 && stock <= low ? `Only ${stock} left` : null;
+  const note = p.preOrderWait ? `Pre-order, ${p.preOrderWait}` : stock <= 0 ? "Sold out" : low > 0 && stock <= low ? `Only ${stock} left` : null;
   // Quick add only when there is no size to choose: exactly one size, in stock.
   const only = p.variants.length === 1 && p.variants[0]!.stock > 0 ? p.variants[0]! : null;
   const quick = quickAdd && only !== null;

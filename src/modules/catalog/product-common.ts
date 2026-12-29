@@ -10,6 +10,9 @@ export const NO_EDIT = "You don't have permission to edit the catalogue.";
 export const CHANGED = "This product changed while you were working. Refresh and try again.";
 export const UNIQUE_ELSEWHERE = "This species is sold as unique pieces; manage it on the Livestock and Species pages.";
 export const CORALS_ELSEWHERE = "Corals are listed as unique pieces on the Livestock page.";
+export const PRE_ORDER_LIVESTOCK = "Livestock can't be a pre-order: fish and inverts come from the shop's tanks.";
+export const PRE_ORDER_WAIT = "Say how long the wait usually is, e.g. usually 2–3 weeks.";
+export const PRE_ORDER_UNIQUE = "Unique pieces can't be a pre-order.";
 
 export const audit = (tx: Tx, actor: Actor, action: string, productId: string, before?: unknown, after?: unknown) =>
   writeAudit({ actorUserId: actor.id, actorType: "USER", action, entityType: "product", entityId: productId, before, after }, tx);
