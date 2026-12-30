@@ -2,6 +2,8 @@
 
 One page for the night the shop goes live, from the pre-launch site as it is now (image `a810d81`) to real customers paying. It puts the steps from [deploy](deploy.md), [launch switch](launch-switch.md) and [Cloudflare setup](cloudflare-setup.md) in one order, with the commands. Those runbooks have the full explanations; when a step here says "stop", read the matching section there.
 
+**The live shop starts with a fresh database (decided 29 Dec):** do parts 1 to 4 here, then follow [live with fresh data](live-fresh-data.md) instead of parts 5 to 11 as written.
+
 **Placeholders:** replace `<DROPLET_IP>` with the server's address and `<TAG>` / `<LAUNCH_TAG>` with the tags you write down below. Never paste a key, salt or password into a chat or email: they go only into the server's settings files and the password manager.
 
 **Where commands run:**
