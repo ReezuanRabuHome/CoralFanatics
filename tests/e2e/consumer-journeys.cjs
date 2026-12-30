@@ -1450,7 +1450,7 @@ async function payAtHitPay(page) {
     const home = await d.goto(BASE + "/", { waitUntil: "load" });
     expect(/noindex/.test(home.headers()["x-robots-tag"] || ""), "X-Robots-Tag missing");
     expect(/noindex/.test(await d.locator('meta[name="robots"]').getAttribute("content")), "robots meta is not noindex");
-    expect(/Prototype · test data/.test(await d.locator("[data-prototype-marker]").innerText()), "marker text");
+    expect(!/Prototype · /.test(await d.locator("body").innerText()), "the prototype label is back (the shop is open to customers)");
     const map = await (await d.request.get(BASE + "/sitemap.xml")).text();
     expect(map.includes("/corals/sps/walt-disney-acropora/cf-sps-0141") && map.includes("/equipment/reef-salt-mix"), "sitemap misses what is on sale");
     expect(!map.includes("cf-sps-0131"), "sitemap lists a sold coral");
